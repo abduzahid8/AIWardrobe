@@ -719,3 +719,163 @@ test('Phase 13 parallel swaps keep candidates disjoint and recover single-slot d
   assert.equal(res.diagnostics.surgicalSwapsAccepted, 3);
   assert.equal(new Set(res.deck.outfits.flatMap((o) => o.items.map((it) => it.id))).size, 12, 'parallel swaps must maintain 12 distinct SKUs');
 });
+
+test('direct Gemini API key routes Act 1 to Google endpoint, Act 2 cross-lab with hedgeDelayMs:2500, and records non-PII integer timings', async () => {
+  const jpegBytes = await makeTestJpeg(42, 54, 70);
+  const vlmCalls = [];
+  const photoCache = createPhotoByteCache({ maxEntries: 128, maxBytes: 16 * 1024 * 1024 });
+
+  // Warm one swap candidate shoe in photoCache so cache-warmth tiebreak applies cleanly
+  const cachedShoe = makeCatalogItem('shoe-cached-loafer', 'shoes', 'loafer', 'Midnight Suede Penny Loafers', { color: 'navy', brand: 'Carmina', price: 240 });
+  const uncachedShoe = makeCatalogItem('shoe-uncached-loafer', 'shoes', 'loafer', 'Dark Brown Suede Loafers', { color: 'brown', brand: 'Meermin', price: 240 });
+  photoCache.set(cachedShoe.imageUrl, jpegBytes);
+
+  const fetchImpl = async (url, init = {}) => {
+    const u = new URL(String(url));
+    if (u.hostname === 'media.frgroup.uz') {
+      return new Response(jpegBytes, { status: 200, headers: { 'Content-Type': 'image/jpeg' } });
+    }
+    const payload = JSON.parse(init.body);
+    vlmCalls.push({ host: u.hostname, model: payload.model, hasChatTemplateKwargs: Object.hasOwn(payload, 'chat_template_kwargs') });
+    const promptText = payload.messages[0].content[0].text;
+    const jsonLine = promptText.split('\n').reverse().find((l) => l.trim().startsWith('{'));
+    const data = jsonLine ? JSON.parse(jsonLine) : {};
+
+    if (data.showroomRacks) {
+      const t = data.showroomRacks.top.map((x) => x.token);
+      const l = data.showroomRacks.outerwear.map((x) => x.token);
+      const b = data.showroomRacks.bottom.map((x) => x.token);
+      const s = data.showroomRacks.shoes.map((x) => x.token);
+      return new Response(JSON.stringify({
+        choices: [{
+          finish_reason: 'stop',
+          message: {
+            content: JSON.stringify({
+              outfits: [
+                { title: 'Navy Wool Tailoring', top: t[0], outerwear: l[0], bottom: b[0], shoes: s[0], stylistNote: 'Tailored evening proportions.', whyItFlattersYou: '', stylingTips: ['Wear open.'] },
+                { title: 'Espresso Suede Evening', top: t[1], outerwear: l[1], bottom: b[1], shoes: s[1], stylistNote: 'Warm suede evening balance.', whyItFlattersYou: '', stylingTips: ['Keep collar neat.'] },
+                { title: 'Charcoal Merino Depth', top: t[2], outerwear: l[2], bottom: b[2], shoes: s[2], stylistNote: 'Fine knit evening polish.', whyItFlattersYou: '', stylingTips: ['Clean hem break.'] },
+              ],
+            }),
+          },
+        }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+
+    if (promptText.includes('1400x900')) {
+      return new Response(JSON.stringify({
+        choices: [{
+          finish_reason: 'stop',
+          message: {
+            content: JSON.stringify({
+              selectedToken: data.candidates[0].token,
+              updatedTitle: 'Midnight Suede Tailoring',
+              updatedStylistNote: 'Refined suede footwear elevates the dark tailored trousers.',
+              updatedWhyItFlattersYou: '',
+              updatedStylingTips: ['Keep blazer open.'],
+              swapRationale: 'Upgrades footwear.',
+            }),
+          },
+        }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+
+    if (data.looks?.length === 3) {
+      // Simulate Kimi failing on Act 2 and Nemotron succeeding so we verify recheckRes prefers winning editorModel
+      if (payload.model === 'moonshotai/kimi-k3.1-pro') {
+        return new Response('kimi stalled', { status: 503 });
+      }
+      return new Response(JSON.stringify({
+        choices: [{
+          finish_reason: 'stop',
+          message: {
+            content: JSON.stringify({
+              reviews: [
+                { lookToken: 'L00', score: 9.0, approved: true, occasionFit: true, distinctFromOthers: true, photoClean: true, observedColors: { top: 'white', outerwear: 'navy', bottom: 'charcoal', shoes: 'brown' }, weakestSlot: 'none', repairBrief: '', critiqueSummary: 'Clean tailoring.' },
+                { lookToken: 'L01', score: 7.2, approved: false, occasionFit: true, distinctFromOthers: true, photoClean: true, observedColors: { top: 'cream', outerwear: 'brown', bottom: 'navy', shoes: 'black' }, weakestSlot: 'shoes', repairBrief: 'Upgrade shoes to suede loafers.', critiqueSummary: 'Needs stronger footwear.' },
+                { lookToken: 'L02', score: 8.6, approved: true, occasionFit: true, distinctFromOthers: true, photoClean: true, observedColors: { top: 'navy', outerwear: 'charcoal', bottom: 'beige', shoes: 'burgundy' }, weakestSlot: 'none', repairBrief: '', critiqueSummary: 'Balanced evening knit.' },
+              ],
+              portfolioNote: 'One footwear upgrade.',
+            }),
+          },
+        }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+
+    return new Response(JSON.stringify({
+      choices: [{
+        finish_reason: 'stop',
+        message: {
+          content: JSON.stringify({
+            reviews: [
+              { lookToken: 'L00', score: 9.0, approved: true, occasionFit: true, distinctFromOthers: true, photoClean: true, observedColors: { top: 'cream', outerwear: 'brown', bottom: 'navy', shoes: 'navy' }, weakestSlot: 'none', repairBrief: '', critiqueSummary: 'Elevated.' },
+            ],
+            portfolioNote: 'Approved.',
+          }),
+        },
+      }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+
+  // Spy on router.callVisionModel to verify exact timeout / hedgeDelayMs / winning-model preference
+  const { createProviderRouter } = await import('./ai_provider_router.mjs');
+  const realRouter = createProviderRouter({
+    geminiApiKey: 'AIzaSyTestAutonomousGeminiKey0123456',
+    nvidiaApiKey: 'nvapi-test-autonomous-0123456789abcdef',
+    fetchImpl,
+  });
+  const callArgs = [];
+  const spyRouter = {
+    ...realRouter,
+    callVisionModel: (req) => {
+      callArgs.push({
+        model: req.model,
+        provider: req.provider,
+        hedgeDelayMs: req.hedgeDelayMs,
+        providerTimeoutMs: req.providerTimeoutMs,
+        timeoutMs: req.timeoutMs,
+      });
+      return realRouter.callVisionModel(req);
+    },
+  };
+
+  const res = await runAutonomousVisualStylist({
+    request: { style: 'classic', occasion: 'Date night', weather: { temp: 18 } },
+    catalog: [...makeRichCatalog(), cachedShoe, uncachedShoe],
+    providerRouter: spyRouter,
+    photoCache,
+    timeoutMs: 45_000,
+    fetchImpl,
+  });
+
+  assert.equal(res.status, 'applied');
+  assert.equal(res.diagnostics.crossLabVerified, true);
+  assert.equal(vlmCalls[0].host, 'generativelanguage.googleapis.com');
+  assert.equal(vlmCalls[0].model, 'gemini-2.5-flash');
+  assert.equal(vlmCalls[0].hasChatTemplateKwargs, false);
+
+  // Act 1 call parameters
+  assert.equal(callArgs[0].model, 'gemini-2.5-flash');
+  assert.equal(callArgs[0].hedgeDelayMs, 6_500);
+  assert.equal(callArgs[0].providerTimeoutMs, 20_000);
+  assert.equal(callArgs[0].timeoutMs, 24_000);
+
+  // Act 2 call parameters (cross-lab Kimi with Nemotron hedge at 2500ms)
+  assert.equal(callArgs[1].model, 'moonshotai/kimi-k3.1-pro');
+  assert.equal(callArgs[1].hedgeDelayMs, 2_500);
+  assert.equal(callArgs[1].providerTimeoutMs, 18_000);
+
+  // Act 2b swapRes prefers winning fast act1Res.model (gemini-2.5-flash) and recheckRes prefers winning editorModel (Nemotron)
+  assert.equal(callArgs[2].model, 'gemini-2.5-flash');
+  assert.equal(callArgs[2].providerTimeoutMs, 14_000);
+  assert.equal(callArgs[3].model, 'nvidia/nemotron-3.5-super-vl-120b-a12b');
+  assert.equal(callArgs[3].providerTimeoutMs, 14_000);
+
+  // Non-PII integer timings recorded in diagnostics
+  const t = res.diagnostics.timings;
+  assert.ok(t && typeof t === 'object');
+  for (const key of ['filterMs', 'showroomBoardMs', 'act1VlmMs', 'portfolioSheetMs', 'act2EditorMs', 'act2bSwapsMs']) {
+    assert.equal(Number.isInteger(t[key]), true, `timings.${key} must be an integer`);
+    assert.ok(t[key] >= 0, `timings.${key} must be non-negative`);
+  }
+});
