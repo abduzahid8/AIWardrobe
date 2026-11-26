@@ -55,8 +55,8 @@ const PORTFOLIO_TARGET_MAX_BYTES = 520 * 1024;
 const SHOWROOM_TARGET_MAX_BYTES = 560 * 1024;
 const SWAP_TARGET_MAX_BYTES = 440 * 1024;
 const SHOWROOM_FETCH_CONCURRENCY = 32;
-const WAVE1_BACKFILL_FETCH_TIMEOUT_MS = 2000;
-const BACKFILL_FETCH_TIMEOUT_MS = 2000;
+const WAVE1_BACKFILL_FETCH_TIMEOUT_MS = 3500;
+const BACKFILL_FETCH_TIMEOUT_MS = 3200;
 const STREAMING_HEDGE_DELAY_MS = 850;
 const SWAP_QUEUE_MAX_CANDIDATES = 12;
 
@@ -1367,6 +1367,7 @@ async function runStreamingQueue({
 
   return new Promise((resolve) => {
     let settled = false;
+    const onAbort = () => finishNow();
     const finishNow = () => {
       if (settled) return;
       settled = true;
@@ -1374,6 +1375,7 @@ async function runStreamingQueue({
         clearTimeout(hedgeTimer);
         hedgeTimer = null;
       }
+      if (signal) signal.removeEventListener('abort', onAbort);
       rackController.abort();
       for (let k = 0; k < primaryItems.length; k++) {
         if (!primaryResults[k]) {
@@ -1382,6 +1384,13 @@ async function runStreamingQueue({
       }
       resolve([...primaryResults, ...backfillResults].filter(Boolean));
     };
+    if (signal) {
+      if (signal.aborted) {
+        finishNow();
+        return;
+      }
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
 
     const maybeFinish = () => {
       if (settled) return;
@@ -1434,7 +1443,7 @@ async function runStreamingQueue({
         hedgeFired = true;
         if (settled || queueSignal.aborted) return;
         const needed = Math.max(0, targetCount - okCount);
-        const burst = Math.min(needed, 3, backfillItems.length - nextBackfillIdx);
+        const burst = Math.min(needed, 2, backfillItems.length - nextBackfillIdx);
         for (let i = 0; i < burst; i++) {
           launchBackfillCandidate();
         }
@@ -1519,7 +1528,7 @@ export async function renderVisualShowroomBoard(slotPools, options = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), clampedDeadlineMs);
   const fetchBudgetController = new AbortController();
-  const fetchBudgetMs = Math.min(6_500, Math.max(250, Math.floor(clampedDeadlineMs * 0.72)));
+  const fetchBudgetMs = Math.min(9_500, Math.max(250, Math.floor(clampedDeadlineMs * 0.85)));
   const fetchTimer = setTimeout(() => fetchBudgetController.abort(), fetchBudgetMs);
   const combinedSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
   const fetchPhaseSignal = signal
@@ -1575,7 +1584,9 @@ export async function renderVisualShowroomBoard(slotPools, options = {}) {
 
   if (totalRequested === 0) {
     clearTimeout(timer);
+    clearTimeout(fetchTimer);
     controller.abort();
+    fetchBudgetController.abort();
     return {
       ok: false,
       error: 'empty_showroom_pool',
@@ -1604,24 +1615,43 @@ export async function renderVisualShowroomBoard(slotPools, options = {}) {
     const cap = Math.max(1, Math.floor(Number(concurrency) || SHOWROOM_FETCH_CONCURRENCY));
     let active = 0;
     const queue = [];
-    const acquire = () => new Promise((resolve) => {
-      if (active < cap) {
+    const dispatchNext = () => {
+      while (active < cap && queue.length > 0) {
+        const entry = queue.shift();
+        if (entry.aborted) continue;
+        if (entry.sig) entry.sig.removeEventListener('abort', entry.onAbort);
         active++;
-        resolve();
-      } else {
-        queue.push(resolve);
-      }
-    });
-    const release = () => {
-      active--;
-      if (queue.length > 0 && active < cap) {
-        active++;
-        const next = queue.shift();
-        next();
+        entry.resolve(true);
       }
     };
-    return async (fn) => {
-      await acquire();
+    const acquire = (sig) => {
+      if (sig?.aborted) return Promise.resolve(false);
+      if (active < cap) {
+        active++;
+        return Promise.resolve(true);
+      }
+      return new Promise((resolve) => {
+        const entry = { resolve, sig, aborted: false, onAbort: null };
+        if (sig) {
+          entry.onAbort = () => {
+            if (entry.aborted) return;
+            entry.aborted = true;
+            const idx = queue.indexOf(entry);
+            if (idx >= 0) queue.splice(idx, 1);
+            resolve(false);
+          };
+          sig.addEventListener('abort', entry.onAbort, { once: true });
+        }
+        queue.push(entry);
+      });
+    };
+    const release = () => {
+      active = Math.max(0, active - 1);
+      dispatchNext();
+    };
+    return async (fn, sig) => {
+      const acquired = await acquire(sig);
+      if (!acquired) return { ok: false, status: 'deadline' };
       try {
         return await fn();
       } finally {
@@ -1681,7 +1711,10 @@ export async function renderVisualShowroomBoard(slotPools, options = {}) {
           backfillTimeoutMs,
           signal: fetchPhaseSignal,
           onLaunch: () => { totalRequested++; },
-          worker: (item, itemIdx, timeoutMs, queueSignal) => limit(() => fetchAndDecodeItem(item, itemIdx, timeoutMs, queueSignal)),
+          worker: (item, itemIdx, timeoutMs, queueSignal) => limit(
+            () => fetchAndDecodeItem(item, itemIdx, timeoutMs, queueSignal),
+            queueSignal,
+          ).then((res) => (res && 'item' in res ? res : { ok: false, item, itemIdx, status: res?.status || 'deadline' })),
         });
 
         return {

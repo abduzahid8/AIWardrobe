@@ -1037,6 +1037,8 @@ export function createProviderRouter(config = {}) {
     maxResponseBytes,
     providerTimeoutMs,
     isFastPrimaryProbe = false,
+    isSpeculativeDuplicate = false,
+    rateLimitRecorded = null,
   }) {
     const providerState = providers[spec.provider];
     const metrics = providerState.metrics;
@@ -1168,9 +1170,13 @@ export function createProviderRouter(config = {}) {
           }
           if (callController.signal.aborted) {
             lastError = 'provider_deadline';
-            recordModelTimeout(spec, isFastPrimaryProbe);
-            if (isFastPrimaryProbe) providerState.breaker.releaseProbe();
-            else providerState.breaker.recordFailure('provider_deadline');
+            if (isSpeculativeDuplicate) {
+              providerState.breaker.releaseProbe();
+            } else {
+              recordModelTimeout(spec, isFastPrimaryProbe);
+              if (isFastPrimaryProbe) providerState.breaker.releaseProbe();
+              else providerState.breaker.recordFailure('provider_deadline');
+            }
             break;
           }
           lastError = 'provider_transport';
@@ -1178,7 +1184,8 @@ export function createProviderRouter(config = {}) {
             retried = true;
             continue;
           }
-          providerState.breaker.recordFailure('provider_transport');
+          if (isSpeculativeDuplicate) providerState.breaker.releaseProbe();
+          else providerState.breaker.recordFailure('provider_transport');
           break;
         }
 
@@ -1197,14 +1204,22 @@ export function createProviderRouter(config = {}) {
               retried = true;
               continue;
             }
-            providerState.breaker.recordFailure(`http_${httpStatus}`);
+            if (isSpeculativeDuplicate) providerState.breaker.releaseProbe();
+            else providerState.breaker.recordFailure(`http_${httpStatus}`);
             break;
           }
           if (httpStatus === 429) {
             metrics.totalRateLimits++;
-            semaphore.onRateLimit();
             lastError = 'rate_limited';
-            providerState.breaker.recordFailure('rate_limited');
+            if (!rateLimitRecorded || !rateLimitRecorded.hit) {
+              if (rateLimitRecorded) rateLimitRecorded.hit = true;
+              semaphore.onRateLimit();
+            }
+            if (isSpeculativeDuplicate) {
+              providerState.breaker.releaseProbe();
+            } else {
+              providerState.breaker.recordFailure('rate_limited');
+            }
             break;
           }
           if (httpStatus === 402) {
@@ -1248,9 +1263,13 @@ export function createProviderRouter(config = {}) {
             : callController.signal.aborted ? 'provider_deadline'
               : err?.code || 'provider_body_read_failed';
           if (lastError === 'provider_deadline') {
-            recordModelTimeout(spec, isFastPrimaryProbe);
-            if (isFastPrimaryProbe) providerState.breaker.releaseProbe();
-            else providerState.breaker.recordFailure(lastError);
+            if (isSpeculativeDuplicate) {
+              providerState.breaker.releaseProbe();
+            } else {
+              recordModelTimeout(spec, isFastPrimaryProbe);
+              if (isFastPrimaryProbe) providerState.breaker.releaseProbe();
+              else providerState.breaker.recordFailure(lastError);
+            }
           } else {
             providerState.breaker.releaseProbe();
           }
@@ -1435,6 +1454,11 @@ export function createProviderRouter(config = {}) {
       latencyMs: res.telemetry?.providerMs ?? 0,
       retried: res.telemetry?.retried === true,
     });
+    const rateLimitRecorded = { hit: false };
+    const hasSpeculativeCapacity = () => {
+      const st = semaphore.stats();
+      return st.queued === 0 && st.inFlight < Math.max(1, st.effectiveLimit);
+    };
     const buildTargetOpts = (idx, callerSignal) => {
       const spec = chain[idx];
       const hasFastPrimaryProbe = idx === 0 && chain.length > 1 && Number.isFinite(req.primaryTimeoutMs) && req.primaryTimeoutMs > 0;
@@ -1458,6 +1482,7 @@ export function createProviderRouter(config = {}) {
         maxResponseBytes: req.maxResponseBytes || DEFAULT_MAX_RESPONSE_BYTES,
         providerTimeoutMs: attemptProviderTimeoutMs,
         isFastPrimaryProbe,
+        rateLimitRecorded,
       };
     };
 
@@ -1465,8 +1490,29 @@ export function createProviderRouter(config = {}) {
     const hedgeDelayMs = Number.isFinite(req.hedgeDelayMs) && req.hedgeDelayMs > 0
       ? Math.floor(req.hedgeDelayMs)
       : 0;
+    const sameTargetHedgeDelayMs = Number.isFinite(req.sameTargetHedgeDelayMs) && req.sameTargetHedgeDelayMs > 0
+      ? Math.floor(req.sameTargetHedgeDelayMs)
+      : 0;
+    const isTargetHealthy = (spec) => Boolean(
+      spec
+      && !isModelUnavailable(spec)
+      && !isModelCooledDown(spec)
+      && providers[spec.provider]?.breaker?.snapshot?.()?.state !== 'open',
+    );
+    const crossHedgeEligible = hedgeDelayMs > 0
+      && chain.length >= 2
+      && (isTargetHealthy(chain[1]) || !isTargetHealthy(chain[0]));
 
-    if (hedgeDelayMs > 0 && chain.length >= 2) {
+    const TRANSIENT_SAME_TARGET_ERRORS = new Set([
+      'provider_deadline',
+      'provider_transport',
+      'provider_http_5xx',
+      'provider_truncated',
+      'invalid_json_content',
+    ]);
+    let usedSameTargetHedge = false;
+
+    if (crossHedgeEligible) {
       if (req.signal?.aborted) {
         return {
           ok: false,
@@ -1486,15 +1532,21 @@ export function createProviderRouter(config = {}) {
 
       const ctrl0 = new AbortController();
       const ctrl1 = new AbortController();
+      const ctrl1b = new AbortController();
       const linkSignal = (legCtrl) => (req.signal ? AbortSignal.any([req.signal, legCtrl.signal]) : legCtrl.signal);
       let settled0 = false;
       let res0 = null;
       let settled1 = false;
       let res1 = null;
+      let settled1b = false;
+      let res1b = null;
       let launched1 = false;
+      let launched1b = false;
       let hedgeTriggered = false;
       let hedgeTimer = null;
+      let leg1HedgeTimer = null;
       let p1 = null;
+      let p1b = null;
       const startedHedgeAt = nowFn();
 
       let p0;
@@ -1507,7 +1559,31 @@ export function createProviderRouter(config = {}) {
             clearTimeout(hedgeTimer);
             hedgeTimer = null;
           }
+          if (leg1HedgeTimer !== null) {
+            clearTimeout(leg1HedgeTimer);
+            leg1HedgeTimer = null;
+          }
           resolve(outcome);
+        };
+        const launchLeg1b = () => {
+          if (launched1b || resolved || settled1) return;
+          if (req.signal?.aborted || (deadlineAt - nowFn()) <= 250) return;
+          if (!isTargetHealthy(chain[1]) || providers[chain[1].provider]?.breaker?.snapshot?.()?.state !== 'closed') return;
+          if (!hasSpeculativeCapacity()) return;
+          launched1b = true;
+          p1b = executeSingleTarget(chain[1], req, {
+            ...buildTargetOpts(1, linkSignal(ctrl1b)),
+            isSpeculativeDuplicate: true,
+          });
+          p1b.then((r1b) => {
+            settled1b = true;
+            res1b = r1b;
+            if (r1b.ok) {
+              finish({ winner: '1b', res: r1b });
+            } else if (settled0 && settled1) {
+              finish({ winner: null });
+            }
+          });
         };
         const launchLeg1 = (viaTimer) => {
           if (launched1 || resolved) return;
@@ -1529,12 +1605,24 @@ export function createProviderRouter(config = {}) {
             return;
           }
           p1 = executeSingleTarget(chain[1], req, buildTargetOpts(1, linkSignal(ctrl1)));
+          if (
+            sameTargetHedgeDelayMs > 0
+            && isTargetHealthy(chain[1])
+            && providers[chain[1].provider]?.breaker?.snapshot?.()?.state === 'closed'
+            && (deadlineAt - nowFn()) > sameTargetHedgeDelayMs + 200
+          ) {
+            leg1HedgeTimer = setTimeout(() => launchLeg1b(), sameTargetHedgeDelayMs);
+          }
           p1.then((r1) => {
             settled1 = true;
             res1 = r1;
+            if (leg1HedgeTimer !== null) {
+              clearTimeout(leg1HedgeTimer);
+              leg1HedgeTimer = null;
+            }
             if (r1.ok) {
               finish({ winner: 1, res: r1 });
-            } else if (settled0) {
+            } else if (settled0 && (!launched1b || settled1b)) {
               finish({ winner: null });
             }
           });
@@ -1555,7 +1643,7 @@ export function createProviderRouter(config = {}) {
           }
           if (!launched1) {
             launchLeg1(false);
-          } else if (settled1) {
+          } else if (settled1 && (!launched1b || settled1b)) {
             finish({ winner: null });
           }
         });
@@ -1565,6 +1653,10 @@ export function createProviderRouter(config = {}) {
         if (launched1 && !settled1 && p1) {
           ctrl1.abort();
           await p1.catch(() => {});
+        }
+        if (launched1b && !settled1b && p1b) {
+          ctrl1b.abort();
+          await p1b.catch(() => {});
         }
         attempts.push(attemptEntry(chain[0], hedgeOutcome.res));
         if (launched1) {
@@ -1580,6 +1672,10 @@ export function createProviderRouter(config = {}) {
           ctrl0.abort();
           if (hedgeTriggered) recordModelTimeout(chain[0], true);
           await p0.catch(() => {});
+        }
+        if (launched1b && !settled1b && p1b) {
+          ctrl1b.abort();
+          await p1b.catch(() => {});
         }
         if (res0 && !(res0.error === 'aborted' && !req.signal?.aborted)) {
           attempts.push(attemptEntry(chain[0], res0));
@@ -1599,14 +1695,88 @@ export function createProviderRouter(config = {}) {
         return { ...hedgeOutcome.res, attempts, failedOver: true };
       }
 
+      if (hedgeOutcome.winner === '1b') {
+        if (!settled0) {
+          ctrl0.abort();
+          if (hedgeTriggered) recordModelTimeout(chain[0], true);
+          await p0.catch(() => {});
+        }
+        if (!settled1 && p1) {
+          ctrl1.abort();
+          await p1.catch(() => {});
+        }
+        if (res0 && !(res0.error === 'aborted' && !req.signal?.aborted)) {
+          attempts.push(attemptEntry(chain[0], res0));
+        } else {
+          attempts.push({
+            provider: chain[0].provider,
+            model: chain[0].model,
+            ok: false,
+            error: hedgeTriggered ? 'hedged_timeout' : (res0?.error || 'hedged_aborted'),
+            httpStatus: res0?.httpStatus ?? null,
+            latencyMs: res0?.telemetry?.providerMs || Math.max(0, nowFn() - startedHedgeAt),
+            retried: false,
+          });
+        }
+        if (res1 && !(res1.error === 'aborted' && !req.signal?.aborted)) {
+          attempts.push(attemptEntry(chain[1], res1));
+        } else {
+          attempts.push({
+            provider: chain[1].provider,
+            model: chain[1].model,
+            ok: false,
+            error: 'hedged_straggler_aborted',
+            httpStatus: res1?.httpStatus ?? null,
+            latencyMs: res1?.telemetry?.providerMs || Math.max(0, nowFn() - startedHedgeAt),
+            retried: false,
+          });
+        }
+        attempts.push(attemptEntry(chain[1], hedgeOutcome.res));
+        totalFailovers++;
+        return { ...hedgeOutcome.res, attempts, failedOver: true };
+      }
+
       if (res0) attempts.push(attemptEntry(chain[0], res0));
       if (res1) attempts.push(attemptEntry(chain[1], res1));
+      if (res1b) attempts.push(attemptEntry(chain[1], res1b));
       if (hedgeOutcome.terminalRes) {
         return { ...hedgeOutcome.terminalRes, attempts, failedOver: attempts.length > 1 };
       }
-      if (req.signal?.aborted || res0?.error === 'deadline_exceeded' || res1?.error === 'deadline_exceeded') {
-        const term = (res1?.error === 'deadline_exceeded' || res1?.error === 'aborted') ? res1 : res0;
+      if (
+        req.signal?.aborted
+        || res0?.error === 'deadline_exceeded'
+        || res1?.error === 'deadline_exceeded'
+        || res1b?.error === 'deadline_exceeded'
+      ) {
+        const term = (res1b?.error === 'deadline_exceeded' || res1b?.error === 'aborted')
+          ? res1b
+          : ((res1?.error === 'deadline_exceeded' || res1?.error === 'aborted') ? res1 : res0);
         return { ...term, attempts, failedOver: attempts.length > 1 };
+      }
+      // If cross-hedge leg1 was healthy and hit a transient error (e.g. NIM worker hiccup/truncation)
+      // without already launching a speculative duplicate leg1b, give chain[1] one clean retry
+      // (marked isSpeculativeDuplicate so 1 logical call never double-counts breaker/cooldown strikes).
+      if (
+        !launched1b
+        && sameTargetHedgeDelayMs > 0
+        && res1
+        && TRANSIENT_SAME_TARGET_ERRORS.has(res1.error)
+        && isTargetHealthy(chain[1])
+        && providers[chain[1].provider]?.breaker?.snapshot?.()?.state === 'closed'
+        && (deadlineAt - nowFn()) > 2_500
+      ) {
+        const retryRes = await executeSingleTarget(chain[1], req, {
+          ...buildTargetOpts(1, req.signal || null),
+          isSpeculativeDuplicate: true,
+        });
+        attempts.push(attemptEntry(chain[1], retryRes));
+        if (retryRes.ok) {
+          totalFailovers++;
+          return { ...retryRes, attempts, failedOver: true };
+        }
+        if (retryRes.error === 'aborted' || retryRes.error === 'deadline_exceeded') {
+          return { ...retryRes, attempts, failedOver: true };
+        }
       }
       startIdx = 2;
     }
@@ -1629,6 +1799,146 @@ export function createProviderRouter(config = {}) {
         };
       }
       const spec = chain[i];
+      const canSameTargetHedge = !crossHedgeEligible
+        && !usedSameTargetHedge
+        && sameTargetHedgeDelayMs > 0
+        && isTargetHealthy(spec)
+        && providers[spec.provider]?.breaker?.snapshot?.()?.state === 'closed'
+        && (deadlineAt - nowFn()) > sameTargetHedgeDelayMs + 150;
+
+      if (canSameTargetHedge) {
+        usedSameTargetHedge = true;
+        const ctrl0 = new AbortController();
+        const ctrl1 = new AbortController();
+        const linkSignal = (legCtrl) => (req.signal ? AbortSignal.any([req.signal, legCtrl.signal]) : legCtrl.signal);
+        let settled0 = false;
+        let res0 = null;
+        let settled1 = false;
+        let res1 = null;
+        let launched1 = false;
+        let hedgeTimer = null;
+        let p1 = null;
+        const startedAt = nowFn();
+
+        let p0;
+        const outcome = await new Promise((resolve) => {
+          let resolved = false;
+          const finish = (val) => {
+            if (resolved) return;
+            resolved = true;
+            if (hedgeTimer !== null) {
+              clearTimeout(hedgeTimer);
+              hedgeTimer = null;
+            }
+            resolve(val);
+          };
+          const launchLeg1 = (isPostFailureRetry = false) => {
+            if (launched1 || resolved) return;
+            const healthyNow = isTargetHealthy(spec)
+              && providers[spec.provider]?.breaker?.snapshot?.()?.state === 'closed';
+            const remaining = deadlineAt - nowFn();
+            if (
+              req.signal?.aborted
+              || !healthyNow
+              || remaining <= (isPostFailureRetry ? 250 : 150)
+              || (!isPostFailureRetry && !hasSpeculativeCapacity())
+            ) {
+              if (settled0) finish({ winner: null });
+              return;
+            }
+            launched1 = true;
+            // Mark speculative duplicate leg so a single logical request can never
+            // double-count failures toward the provider breaker or model cooldown.
+            p1 = executeSingleTarget(spec, req, {
+              ...buildTargetOpts(i, linkSignal(ctrl1)),
+              isSpeculativeDuplicate: true,
+            });
+            p1.then((r1) => {
+              settled1 = true;
+              res1 = r1;
+              if (r1.ok) {
+                finish({ winner: 1, res: r1 });
+              } else if (settled0) {
+                finish({ winner: null });
+              }
+            });
+          };
+
+          p0 = executeSingleTarget(spec, req, buildTargetOpts(i, linkSignal(ctrl0)));
+          hedgeTimer = setTimeout(() => launchLeg1(false), sameTargetHedgeDelayMs);
+          p0.then((r0) => {
+            settled0 = true;
+            res0 = r0;
+            if (r0.ok) {
+              finish({ winner: 0, res: r0 });
+              return;
+            }
+            if (!launched1 && (r0.error === 'aborted' || r0.error === 'deadline_exceeded')) {
+              finish({ winner: null, terminalRes: r0 });
+              return;
+            }
+            if (!launched1) {
+              if (TRANSIENT_SAME_TARGET_ERRORS.has(r0.error) && (deadlineAt - nowFn()) > 250) {
+                launchLeg1(true);
+              } else {
+                finish({ winner: null });
+              }
+            } else if (settled1) {
+              finish({ winner: null });
+            }
+          });
+        });
+
+        if (outcome.winner === 0) {
+          if (launched1 && !settled1 && p1) {
+            ctrl1.abort();
+            await p1.catch(() => {});
+          }
+          attempts.push(attemptEntry(spec, outcome.res));
+          if (launched1) {
+            attempts.push(res1
+              ? { ...attemptEntry(spec, res1), error: res1.error === 'aborted' ? 'hedged_aborted' : res1.error }
+              : { provider: spec.provider, model: spec.model, ok: false, error: 'hedged_aborted', httpStatus: null, latencyMs: 0, retried: false });
+          }
+          if (i > 0) totalFailovers++;
+          return { ...outcome.res, attempts, failedOver: i > 0 };
+        }
+
+        if (outcome.winner === 1) {
+          if (!settled0) {
+            ctrl0.abort();
+            await p0.catch(() => {});
+          }
+          if (res0 && !(res0.error === 'aborted' && !req.signal?.aborted)) {
+            attempts.push(attemptEntry(spec, res0));
+          } else {
+            attempts.push({
+              provider: spec.provider,
+              model: spec.model,
+              ok: false,
+              error: 'hedged_straggler_aborted',
+              httpStatus: res0?.httpStatus ?? null,
+              latencyMs: res0?.telemetry?.providerMs || Math.max(0, nowFn() - startedAt),
+              retried: false,
+            });
+          }
+          attempts.push(attemptEntry(spec, outcome.res));
+          if (i > 0) totalFailovers++;
+          return { ...outcome.res, attempts, failedOver: i > 0 };
+        }
+
+        if (res0) attempts.push(attemptEntry(spec, res0));
+        if (res1) attempts.push(attemptEntry(spec, res1));
+        if (outcome.terminalRes) {
+          return { ...outcome.terminalRes, attempts, failedOver: i > 0 };
+        }
+        if (req.signal?.aborted || res0?.error === 'deadline_exceeded' || res1?.error === 'deadline_exceeded') {
+          const term = (res1?.error === 'deadline_exceeded' || res1?.error === 'aborted') ? res1 : res0;
+          return { ...term, attempts, failedOver: i > 0 };
+        }
+        continue;
+      }
+
       const result = await executeSingleTarget(spec, req, buildTargetOpts(i, req.signal || null));
 
       attempts.push(attemptEntry(spec, result));

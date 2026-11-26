@@ -58,13 +58,21 @@ const SLOT_PREFIX = Object.freeze({ top: 'T', outerwear: 'L', bottom: 'B', shoes
 const DEFAULT_MIN_PASS_SCORE = 8.0;
 const MIN_DISPLAY_FLOOR_SCORE = 6.5;
 
-const HEAVY_WINTER_RE = /\b(?:puffer|down\s+(?:jacket|coat|parka)|parka|shearling|fur[- ]?lined|snow\s+boot|winter\s+(?:coat|parka|boot)|heavy\s+wool\s+overcoat|quilted\s+down)\b/i;
+const HEAVY_WINTER_RE = /\b(?:puffer|down\s+(?:jacket|coat|parka|vest)|parka|shearling|fur[- ]?lined|fleece[- ]?lined|teddy\s+fleece|fleece\s+(?:jacket|pullover)|padded\s+(?:gilet|vest|jacket|bomber|coat)|quilted\s+(?:down|jacket|vest|gilet|liner|coat)|body\s*warmer|snow\s+boots?|winter\s+(?:coat|parka|boots?)|heavy\s+wool\s+overcoat|overcoat|peacoat|topcoat|duffle\s+coat|wool\s+(?:blend\s+)?coat|trench\s+coat)\b/i;
+const HOT_WEATHER_HEAVY_FABRIC_RE = /\b(?:corduroy|heavy\s+flannel|flannel|tweed|velvet|heavyweight\s+wool|chunky\s+knit|cable[- ]?knit)\b/i;
+const HOT_WEATHER_TURTLENECK_RE = /\b(?:turtleneck|rollneck|mock[- ]?neck|polo[- ]?neck|dolcevita)\b/i;
+const HOT_WEATHER_BOOT_RE = /\b(?:chelsea\s+boots?|chukkas?|ankle\s+boots?|winter\s+boots?|snow\s+boots?|hiking\s+boots?|lace[- ]?up\s+boots?|dress\s+boots?|boots?)\b/i;
+const WARM_BREATHABLE_RE = /\b(?:linen|cotton|poplin|chambray|seersucker|lightweight|unlined|mesh|pique|canvas|summer|unstructured|overshirt|loafer|minimalist\s+trainer|sneaker)\b/i;
+const WARM_HEAVY_TEXTURE_RE = /\b(?:wool|merino|cashmere|corduroy|flannel|tweed|velvet|heavyweight|fleece|ribbed\s+vest|quilted|padded|boot|coat|turtleneck|mock\s*neck)\b/i;
+const MULTIPACK_BUNDLE_RE = /\b(?:\d+\s*[- ]?pack|pack\s+of\s+\d+|multi[- ]?pack|\d+\s*pk)\b/i;
 const SUMMER_EXPOSED_RE = /\b(?:tank[- ]?top|sleeveless|shorts?|sandals?|flip[- ]?flops?|espadrilles?|slides?)\b/i;
 const ATHLETIC_GEAR_RE = /\b(?:joggers?|sweatpants?|track(?:suit|\s*pants?)|gym|training\s+(?:top|tee|shirt|shorts?|pant|trainer)|running\s+shoes?|compression|activewear|hoodies?|sweatshirts?|fleece\s+pullover)\b/i;
 const WORKWEAR_UTILITY_RE = /\b(?:chore\s+(?:jacket|coat)|overdyed\s+twill|utility\s+overshirt|workwear|cargo\s+pocket|field\s+jacket|fatigue|anorak|windbreaker|camo|camouflage|hooded\s+jacket|technical\s+fabric\s+jacket|zipper\s+vest|gilet|puffer\s+vest)\b/i;
 const BLACK_TIE_ONLY_RE = /\b(?:tuxedo|smoking\s+jacket|satin\s+shawl|opera\s+pump|tailcoat|cummerbund)\b/i;
 const LOUNGE_TROUSER_RE = /\b(?:leisure\s+(?:trousers?|pants?)|knit(?:ted)?\s+(?:trousers?|pants?)|drawstring|pull[- ]?on|elastic(?:ated)?\s+waist|ribbed\s+cuff|jersey\s+pant|joggers?|sweatpants?)\b/i;
-const GRAPHIC_LOUNGE_RE = /\b(?:graphic\s+t(?:ee|-?shirt)?|slogan|logo\s+(?:sweat|hoodie|tee|t-?shirt|crew)|ramskull|monogram\s+(?:sweat|tee)|drawstring|pull[- ]?on|elastic(?:ated)?\s+waist|jersey\s+pant|leisure\s+(?:trousers?|pants?)|knit(?:ted)?\s+(?:trousers?|pants?)|ribbed\s+cuff|lounge|faded\s+fleece\s+denim|distressed|ripped)\b/i;
+const GRAPHIC_LOUNGE_RE = /\b(?:graphic\s+(?:t(?:ee|-?shirt)?|sweater|knit)|slogan|logo\s+(?:sweat|hoodie|tee|t-?shirt|crew|sweater|knit|cardigan)|varsity|collegiate|letterman|crest\s+(?:sweater|knit|crew|polo)|emblem\s+(?:sweater|knit)|ramskull|monogram\s+(?:sweat|tee)|drawstring|pull[- ]?on|elastic(?:ated)?\s+waist|jersey\s+pant|leisure\s+(?:trousers?|pants?)|knit(?:ted)?\s+(?:trousers?|pants?)|ribbed\s+cuff|lounge|faded\s+fleece\s+denim|distressed|ripped)\b/i;
+const QUIET_REFINED_STYLE_RE = /\b(?:classic|old[_ -]?money|minimalist|business[_ -]?casual|semi[_ -]?classic)\b/i;
+const SLOT_BUDGET_SHARE = Object.freeze({ top: 0.24, outerwear: 0.34, bottom: 0.24, shoes: 0.30 });
 const SPORT_OCCASION_RE = /\b(?:workout|gym|training|fitness|sport|running|athleisure)\b/i;
 const EVENING_DATE_RE = /\b(?:date|dinner|evening|cocktail|romantic|night\s*out|anniversary|wine|lounge)\b/i;
 const WORK_EXEC_RE = /\b(?:work|office|business|meeting|conference|interview|executive|client)\b/i;
@@ -286,9 +294,24 @@ export function filterAutonomousHardGates(catalog, {
     const nameLower = String(item.name || '').toLowerCase();
     const sub = subtypeOf(item);
     if (!isPinned) {
-      if (isHot && HEAVY_WINTER_RE.test(nameLower)) continue;
+      if (MULTIPACK_BUNDLE_RE.test(nameLower)) continue;
+      if (isHot) {
+        if (HEAVY_WINTER_RE.test(nameLower)) continue;
+        if (slot === 'outerwear' && sub === 'coat') continue;
+        if ((slot === 'top' || slot === 'outerwear' || slot === 'bottom') && HOT_WEATHER_HEAVY_FABRIC_RE.test(nameLower)) continue;
+        if ((slot === 'top' || slot === 'outerwear') && HOT_WEATHER_TURTLENECK_RE.test(nameLower)) continue;
+        if (slot === 'shoes' && (sub === 'boot' || sub === 'chelsea' || HOT_WEATHER_BOOT_RE.test(nameLower))) continue;
+      }
       if (isFreezing && (SUMMER_EXPOSED_RE.test(nameLower) || sub === 'shorts' || sub === 'tank-top')) continue;
-      if (!isSport && (ATHLETIC_GEAR_RE.test(nameLower) || ['athletic-trouser', 'sport-sneaker', 'shorts', 'hoodie'].includes(sub))) {
+      if (!isSport && (
+        ATHLETIC_GEAR_RE.test(nameLower)
+        || ['athletic-trouser', 'sport-sneaker', 'shorts', 'hoodie'].includes(sub)
+        || (
+          slot === 'bottom'
+          && /(?:\b(?:shorts?|bermuda)|(?:sweat|board|swim|walk|chino|denim|cargo|jersey)shorts?)\b/i.test(nameLower)
+          && !/\bshort\s+(?:length|inseam|leg)\b/i.test(nameLower)
+        )
+      )) {
         continue;
       }
       if (!FORMAL_OCCASION_RE.test(occasionStr) && BLACK_TIE_ONLY_RE.test(nameLower)) {
@@ -375,34 +398,54 @@ function occasionArchetypeOrder(slot, context) {
   }
   if (EVENING_DATE_RE.test(occ)) {
     return {
-      top: ['fine_knit', 'turtleneck', 'knit_polo', 'dress_shirt', 'shirt', 'polo'],
+      top: warm
+        ? ['polo', 'shirt', 'dress_shirt', 'knit_polo', 'fine_knit']
+        : ['fine_knit', 'turtleneck', 'knit_polo', 'dress_shirt', 'shirt', 'polo'],
       outerwear: warm
-        ? ['blazer', 'refined_jacket', 'cardigan', 'overshirt']
+        ? ['blazer', 'overshirt', 'refined_jacket', 'cardigan']
         : cold
           ? ['coat', 'blazer', 'refined_jacket', 'cardigan']
           : ['blazer', 'refined_jacket', 'cardigan', 'coat', 'overshirt'],
       bottom: ['tailored_trouser', 'trouser', 'chino', 'jeans'],
-      shoes: ['loafer', 'chelsea_boot', 'derby_monk', 'oxford', 'boot'],
+      shoes: warm
+        ? ['loafer', 'derby_monk', 'oxford', 'driver']
+        : ['loafer', 'chelsea_boot', 'derby_monk', 'oxford', 'boot'],
     }[slot];
   }
   if (WORK_EXEC_RE.test(occ) || /old[_ -]?money|classic/.test(style)) {
     return {
-      top: ['dress_shirt', 'fine_knit', 'knit_polo', 'shirt', 'turtleneck', 'polo'],
+      top: warm
+        ? ['dress_shirt', 'shirt', 'polo', 'knit_polo', 'fine_knit']
+        : ['dress_shirt', 'fine_knit', 'knit_polo', 'shirt', 'turtleneck', 'polo'],
       outerwear: warm
-        ? ['blazer', 'cardigan', 'refined_jacket', 'overshirt']
+        ? ['blazer', 'overshirt', 'refined_jacket', 'cardigan']
         : cold
           ? ['blazer', 'coat', 'cardigan', 'refined_jacket']
           : ['blazer', 'cardigan', 'refined_jacket', 'coat', 'overshirt'],
       bottom: ['tailored_trouser', 'trouser', 'chino'],
-      shoes: ['oxford', 'loafer', 'derby_monk', 'chelsea_boot', 'boot'],
+      shoes: warm
+        ? ['loafer', 'oxford', 'derby_monk', 'driver']
+        : ['oxford', 'loafer', 'derby_monk', 'chelsea_boot', 'boot'],
     }[slot];
   }
   // Casual / Weekend / Travel / Smart Casual
+  if (warm) {
+    return {
+      top: ['polo', 'shirt', 'tee', 'knit_polo', 'dress_shirt'],
+      outerwear: ['overshirt', 'refined_jacket', 'blazer', 'cardigan'],
+      bottom: ['chino', 'trouser', 'tailored_trouser', 'jeans'],
+      shoes: ['loafer', 'sneaker', 'driver', 'derby_monk'],
+    }[slot];
+  }
   return {
     top: ['knit_polo', 'shirt', 'fine_knit', 'polo', 'tee', 'dress_shirt', 'turtleneck'],
-    outerwear: ['refined_jacket', 'overshirt', 'cardigan', 'blazer', 'coat'],
+    outerwear: cold
+      ? ['coat', 'refined_jacket', 'cardigan', 'overshirt', 'blazer']
+      : ['refined_jacket', 'overshirt', 'cardigan', 'blazer', 'coat'],
     bottom: ['chino', 'trouser', 'jeans', 'tailored_trouser'],
-    shoes: ['loafer', 'sneaker', 'chelsea_boot', 'derby_monk', 'boot', 'driver'],
+    shoes: cold
+      ? ['chelsea_boot', 'boot', 'derby_monk', 'loafer', 'sneaker']
+      : ['loafer', 'sneaker', 'chelsea_boot', 'derby_monk', 'boot', 'driver'],
   }[slot];
 }
 
@@ -416,6 +459,7 @@ export function curateShowroomSelection(eligibleItems, {
   context = {},
   personalStyleDna = null,
   requiredIds = [],
+  priceToBudgetCurrency = null,
   maxPerSlot = 8,
   queuePerSlot = 18,
   variationSeed = '',
@@ -430,15 +474,56 @@ export function curateShowroomSelection(eligibleItems, {
   ]);
   const occText = `${context?.occasion || ''} ${context?.brief || ''}`;
   const elevatedOccasion = EVENING_DATE_RE.test(occText) || WORK_EXEC_RE.test(occText) || FORMAL_OCCASION_RE.test(occText);
+  const quietStyle = QUIET_REFINED_STYLE_RE.test(String(context?.style || ''));
+  const temp = Number(context?.weather?.temp ?? context?.weather?.temperature ?? context?.weatherCelsius);
+  const isWarm = Number.isFinite(temp) && temp >= 24;
+  const isHot = Number.isFinite(temp) && temp >= 26;
+  const budgetAmount = Number(context?.budget?.amount);
+  const budgetCurrency = typeof context?.budget?.currency === 'string'
+    ? context.budget.currency.trim().toUpperCase()
+    : '';
+  const hasBudget = Number.isFinite(budgetAmount) && budgetAmount > 0 && /^[A-Z]{3}$/.test(budgetCurrency);
   const seedBase = `${context?.style || ''}|${context?.occasion || ''}|${variationSeed}`;
 
   const slotPools = { top: [], outerwear: [], bottom: [], shoes: [] };
+
+  const pinnedBySlot = new Map();
+  let pinnedShopSpend = 0;
+  if (hasBudget && pinnedSet.size > 0) {
+    for (const item of eligibleItems) {
+      if (item?.id != null && pinnedSet.has(String(item.id))) {
+        const s = slotOf(item);
+        if (CANONICAL_SLOTS.includes(s) && !pinnedBySlot.has(s)) {
+          pinnedBySlot.set(s, item);
+          if (item.isShopItem !== false) {
+            const p = convertedItemPrice(item, budgetCurrency, context, priceToBudgetCurrency);
+            if (p !== null && p > 0) pinnedShopSpend += p;
+          }
+        }
+      }
+    }
+  }
+  const effectiveRemainingBudget = hasBudget ? Math.max(0, budgetAmount - pinnedShopSpend) : null;
+  const unpinnedShareTotal = hasBudget
+    ? CANONICAL_SLOTS.filter((s) => !pinnedBySlot.has(s)).reduce((acc, s) => acc + (SLOT_BUDGET_SHARE[s] || 0.25), 0)
+    : 0;
 
   for (const slot of CANONICAL_SLOTS) {
     const slotItems = eligibleItems.filter((it) => slotOf(it) === slot);
     const archetypeOrder = occasionArchetypeOrder(slot, context) || [];
     const buckets = new Map(archetypeOrder.map((a) => [a, []]));
     const fallbackBucket = [];
+    const slotShare = SLOT_BUDGET_SHARE[slot] || 0.25;
+    const comfortablePriceCap = hasBudget
+      ? (pinnedBySlot.size > 0 && !pinnedBySlot.has(slot) && unpinnedShareTotal > 0
+          ? effectiveRemainingBudget * (slotShare / unpinnedShareTotal)
+          : budgetAmount * slotShare)
+      : null;
+    const heavyPriceCap = hasBudget ? comfortablePriceCap * 1.25 : null;
+    const itemPriceInBudget = (item) => {
+      if (!hasBudget || item?.isShopItem === false) return null;
+      return convertedItemPrice(item, budgetCurrency, context, priceToBudgetCurrency);
+    };
 
     const scoreForRack = (item) => {
       let s = 0;
@@ -446,6 +531,18 @@ export function curateShowroomSelection(eligibleItems, {
       const col = canonicalColorOf(item);
       if (currentVisual(item)) s += 2.0;
       if (col && favColors.has(col) && (slot !== 'bottom' || !CHROMATIC_ACCENT_COLORS.has(col))) s += 1.2;
+      if (hasBudget) {
+        const conv = itemPriceInBudget(item);
+        if (conv !== null) {
+          if (conv <= comfortablePriceCap + 1e-6) s += 2.2;
+          else if (conv <= heavyPriceCap + 1e-6) s += 0.4;
+          else s -= Math.min(8.0, 3.5 + ((conv - heavyPriceCap) / Math.max(1, comfortablePriceCap)) * 2.0);
+        }
+      }
+      if (isWarm) {
+        if (WARM_BREATHABLE_RE.test(name)) s += 2.2;
+        if (WARM_HEAVY_TEXTURE_RE.test(name)) s -= isHot ? 4.5 : 2.0;
+      }
       // Avoid utilitarian workwear / logo lounge / noisy office stripes dominating elevated evening racks
       if (elevatedOccasion) {
         if (WORKWEAR_UTILITY_RE.test(name) || GRAPHIC_LOUNGE_RE.test(name)) s -= 6.0;
@@ -466,6 +563,8 @@ export function curateShowroomSelection(eligibleItems, {
         if (EVENING_DATE_RE.test(occText) && slot === 'shoes' && /\b(?:seafoam|mint|turquoise|pastel|coral|neon|espadrille|boat)\b/i.test(name)) {
           s -= 5.0;
         }
+      } else if (quietStyle && GRAPHIC_LOUNGE_RE.test(name)) {
+        s -= 4.0;
       }
       // Subtle tiebreaker removing alphabetical brand bias ("ARKET", "AllSaints")
       const jitter = (stableHashNum(`${seedBase}|${item.id}`) % 1000) / 1000;
@@ -505,8 +604,9 @@ export function curateShowroomSelection(eligibleItems, {
     const seenUrls = new Set();
     const brandCounts = new Map();
     const colorCounts = new Map();
+    let budgetHeavyDisplayCount = 0;
 
-    const tryAdd = (item, { enforceDiversity = true } = {}) => {
+    const tryAdd = (item, { enforceDiversity = true, enforceBudgetCap = true } = {}) => {
       if (selected.length >= queueCap) return false;
       const key = item?.id != null ? baseProductId(String(item.id)) : '';
       const url = imageUrlOf(item);
@@ -515,15 +615,19 @@ export function curateShowroomSelection(eligibleItems, {
       const brand = String(item.brand || '').trim().toLowerCase();
       const color = canonicalColorOf(item) || 'unknown';
       const inDisplayWindow = selected.length < displayCap;
+      const convPrice = hasBudget ? itemPriceInBudget(item) : null;
+      const isBudgetHeavy = Boolean(hasBudget && convPrice !== null && convPrice > comfortablePriceCap + 1e-6);
       if (enforceDiversity && inDisplayWindow) {
         if (brand && (brandCounts.get(brand) || 0) >= 2) return false;
         const maxSameColor = CHROMATIC_ACCENT_COLORS.has(color) ? 1 : 2;
         if (color !== 'unknown' && (colorCounts.get(color) || 0) >= maxSameColor) return false;
+        if (enforceBudgetCap && isBudgetHeavy && budgetHeavyDisplayCount >= 2) return false;
       }
       if (key) seenKeys.add(key);
       if (url) seenUrls.add(url);
       if (brand) brandCounts.set(brand, (brandCounts.get(brand) || 0) + 1);
       if (color !== 'unknown') colorCounts.set(color, (colorCounts.get(color) || 0) + 1);
+      if (inDisplayWindow && isBudgetHeavy) budgetHeavyDisplayCount += 1;
       selected.push(item);
       return true;
     };
@@ -531,22 +635,31 @@ export function curateShowroomSelection(eligibleItems, {
     // 1. Pinned anchors always go on the rack first
     for (const item of pinnedInSlot) tryAdd(item, { enforceDiversity: false });
 
-    // 2. Round-robin across occasion-relevant garment archetypes with brand & color diversity
+    // 2. Round-robin across occasion-relevant garment archetypes with brand, color & budget diversity
     const queues = archetypeOrder.map((a) => buckets.get(a) || []);
-    const cursors = queues.map(() => 0);
-    let progress = true;
-    while (selected.length < queueCap && progress) {
-      progress = false;
-      for (let q = 0; q < queues.length && selected.length < queueCap; q++) {
-        const list = queues[q];
-        while (cursors[q] < list.length) {
-          const cand = list[cursors[q]++];
-          if (tryAdd(cand, { enforceDiversity: true })) {
-            progress = true;
-            break;
+    const runRoundRobin = (opts) => {
+      const cursors = queues.map(() => 0);
+      let progress = true;
+      while (selected.length < queueCap && progress) {
+        progress = false;
+        for (let q = 0; q < queues.length && selected.length < queueCap; q++) {
+          const list = queues[q];
+          while (cursors[q] < list.length) {
+            const cand = list[cursors[q]++];
+            if (tryAdd(cand, opts)) {
+              progress = true;
+              break;
+            }
           }
         }
       }
+    };
+    runRoundRobin({ enforceDiversity: true, enforceBudgetCap: true });
+
+    // 2b. If budget-heavy cap stopped display fill early (e.g. tight remaining budget after an expensive pinned piece),
+    // continue round-robin across archetypes with brand/color diversity so one archetype never monopolizes the rack.
+    if (selected.length < queueCap) {
+      runRoundRobin({ enforceDiversity: true, enforceBudgetCap: false });
     }
 
     // 3. Relax diversity / backfill from preferred buckets, then any remaining eligible items
@@ -554,7 +667,7 @@ export function curateShowroomSelection(eligibleItems, {
     for (const list of [...queues, fallbackBucket]) {
       for (const cand of list) {
         if (selected.length >= queueCap) break;
-        tryAdd(cand, { enforceDiversity: false });
+        tryAdd(cand, { enforceDiversity: false, enforceBudgetCap: false });
       }
     }
 
@@ -784,7 +897,10 @@ function buildAct1Prompt({ context, personalStyleDna, styleDnaPromptBlock, taste
     '',
     'STYLE WITH GENUINE AESTHETIC JUDGMENT AND YOUR OWN EYES:',
     '- Think about the whole person, the atmosphere of this exact occasion, the time of day, the weather, and the quiet impression they want to make when they arrive.',
-    '- Look closely at the actual photographs — true colors, fabric drape, texture, silhouette, collar and lapel proportion, trouser waistband/hem, and footwear elegance. Skip any tile showing a cropped detail zoom, back-only view, promotional graphic, or blurry image.',
+    '- Look closely at the actual photographs — true colors, fabric drape, texture, silhouette, collar and lapel proportion, trouser waistband/hem, and footwear elegance. Skip any tile showing a cropped detail zoom, back-only view, multipack garment stack, promotional text overlay, blurry image, or loud chest logos/collegiate varsity letters/emblems on refined Classic, Old Money, Minimalist, Work, Date Night, or Formal looks.',
+    ...(weatherCelsius !== null && weatherCelsius >= 26
+      ? ['- Hot summer weather (>=26°C): choose breathable, lightweight summer fabrics and silhouettes (linen/cotton overshirts, unlined jackets, cotton shirts/polos/tees, crisp chinos, loafers or minimal sneakers) and avoid heavy wool, corduroy, turtlenecks, or boots.']
+      : []),
     `- Compose ${targetCount} genuinely distinct, modern, complete 4-item outfits (one top T*, one outerwear L*, one bottom B*, one shoes S* each) that you would genuinely be proud to put a client in today.`,
     '- Pair layers cleanly: under cardigans choose crisp button-down shirts, collared polos, or refined tees; pair fine knits, turtlenecks, and mocknecks with structured blazers, overcoats, or leather/suede/wool jackets.',
     '- Choose silhouettes and fabrics that honor the occasion: for Date Night, Work, or Formal, select clean tailored wool trousers, pleated trousers, crisp chinos, or dark structured denim, reserving velvet dinner blazers for evening/date/formal wear.',
@@ -843,6 +959,8 @@ export function buildAct2EditorPrompt({ context, looks, styleDnaPromptBlock }) {
     '- Evening velvet dinner blazers in daytime Work/Office outfits, or casual gingham/workwear under an evening velvet blazer.',
     '- Jarring formality mismatch (such as an evening velvet blazer + wholecut dress oxfords paired with casual 5-pocket cotton pants, or pastel/mint resort shoes with tailored dark workwear).',
     '- Same-color chromatic knit directly under a same-color velvet blazer with zero contrast, or head-to-toe 3-4 matching chromatic red/burgundy pieces.',
+    '- Loud chest letters, collegiate/varsity crests, graphic emblems, or multipack garment stacks in Classic, Old Money, Minimalist, Work, Date Night, or Formal outfits.',
+    '- Heavy winter wool coats, corduroy, chunky knits, turtlenecks, or boots in hot summer weather (>=26°C).',
     '- Inaccurate title color/occasion (e.g. calling an all-navy outfit "Charcoal" or using "Evening" for daytime Work) or impossible closure tips (like unbuttoning a buttonless crewneck knit).',
     'Score each look honestly from 0 to 10 (`score`). Set `approved: true` ONLY if the outfit genuinely earns >= 8.0/10 for this exact occasion with none of those flaws.',
     'For every look, report the true visible color of each piece in `observedColors` (`top`, `outerwear`, `bottom`, `shoes`).',
@@ -1150,6 +1268,10 @@ function selectSwapCandidates(eligibleItems, {
   });
 
   const occOrder = occasionArchetypeOrder(targetSlot, context) || [];
+  const temp = Number(context?.weather?.temp ?? context?.weather?.temperature ?? context?.weatherCelsius);
+  const isWarm = Number.isFinite(temp) && temp >= 24;
+  const isHot = Number.isFinite(temp) && temp >= 26;
+  const quietStyle = QUIET_REFINED_STYLE_RE.test(String(context?.style || ''));
   const rankCand = (it) => {
     const arch = classifyShowroomArchetype(it, targetSlot);
     const name = String(it.name || '');
@@ -1159,6 +1281,11 @@ function selectSwapCandidates(eligibleItems, {
     if (canonicalColorOf(it) !== currentColor) score += 1.5;
     if (currentVisual(it)) score += 1.5;
     if (WORKWEAR_UTILITY_RE.test(name)) score -= 5;
+    if ((isElevated || quietStyle) && GRAPHIC_LOUNGE_RE.test(name)) score -= 6;
+    if (isWarm) {
+      if (WARM_BREATHABLE_RE.test(name)) score += 2.2;
+      if (WARM_HEAVY_TEXTURE_RE.test(name)) score -= isHot ? 4.5 : 2.0;
+    }
     if (targetSlot === 'top' && lockedOuterArch === 'cardigan' && ['fine_knit', 'turtleneck'].includes(arch)) score -= 8;
     if (targetSlot === 'outerwear' && ['fine_knit', 'turtleneck'].includes(lockedTopArch) && arch === 'cardigan') score -= 8;
     if (targetSlot === 'outerwear' && isWorkDaytime && /\bvelvet\b/i.test(name)) score -= 8;
@@ -1185,32 +1312,14 @@ function selectSwapCandidates(eligibleItems, {
   return picked;
 }
 
-function launchSpeculativeSwapPrewarm({
-  slotPools,
+function runBestEffortPhotoPrewarm(targets, {
   sharedCache,
-  authorizePhoto,
   resolvePhoto,
   fetchImpl,
   signal,
+  concurrency = 6,
 }) {
-  if (!sharedCache || typeof sharedCache.has !== 'function' || typeof sharedCache.set !== 'function') return;
-  if (signal?.aborted) return;
-  const targets = [];
-  const seenUrls = new Set();
-  for (const slot of CANONICAL_SLOTS) {
-    const reserve = Array.isArray(slotPools?.[slot]) ? slotPools[slot].slice(8, 12) : [];
-    for (const item of reserve) {
-      if (targets.length >= 16) break;
-      const imageUrl = imageUrlOf(item);
-      if (!imageUrl || seenUrls.has(imageUrl)) continue;
-      if (sharedCache.has(imageUrl)) continue;
-      if (!validateEditorialImageUrl(imageUrl, { authorizePhoto }).ok) continue;
-      seenUrls.add(imageUrl);
-      targets.push({ item, imageUrl });
-    }
-  }
-  if (!targets.length) return;
-
+  if (!targets.length || signal?.aborted) return;
   let cursor = 0;
   const worker = async () => {
     while (!signal?.aborted && cursor < targets.length) {
@@ -1250,8 +1359,108 @@ function launchSpeculativeSwapPrewarm({
       }
     }
   };
-  const workers = Array.from({ length: Math.min(6, targets.length) }, () => worker());
+  const workers = Array.from({ length: Math.min(concurrency, targets.length) }, () => worker());
   void Promise.allSettled(workers);
+}
+
+function launchSpeculativeSwapPrewarm({
+  slotPools,
+  sharedCache,
+  authorizePhoto,
+  resolvePhoto,
+  fetchImpl,
+  signal,
+}) {
+  if (!sharedCache || typeof sharedCache.has !== 'function' || typeof sharedCache.set !== 'function') return;
+  if (signal?.aborted) return;
+  const targets = [];
+  const seenUrls = new Set();
+  for (const slot of CANONICAL_SLOTS) {
+    const reserve = Array.isArray(slotPools?.[slot]) ? slotPools[slot].slice(8, 16) : [];
+    for (const item of reserve) {
+      if (targets.length >= 16) break;
+      const imageUrl = imageUrlOf(item);
+      if (!imageUrl || seenUrls.has(imageUrl)) continue;
+      if (sharedCache.has(imageUrl)) continue;
+      if (!validateEditorialImageUrl(imageUrl, { authorizePhoto }).ok) continue;
+      seenUrls.add(imageUrl);
+      targets.push({ item, imageUrl });
+    }
+  }
+  runBestEffortPhotoPrewarm(targets, { sharedCache, resolvePhoto, fetchImpl, signal, concurrency: 6 });
+}
+
+function launchTargetedAct2SwapPrewarm({
+  verified,
+  eligible,
+  context,
+  priceToBudgetCurrency,
+  requiredIds,
+  sharedCache,
+  authorizePhoto,
+  resolvePhoto,
+  fetchImpl,
+  signal,
+}) {
+  if (!sharedCache || typeof sharedCache.has !== 'function' || typeof sharedCache.set !== 'function') return;
+  if (signal?.aborted || !Array.isArray(verified) || verified.length === 0) return;
+
+  const pinnedSet = new Set(requiredIds || []);
+  const targets = [];
+  const seenUrls = new Set();
+  const enqueueItems = (items, cap = 16) => {
+    for (const item of items || []) {
+      if (targets.length >= cap) break;
+      const imageUrl = imageUrlOf(item);
+      if (!imageUrl || seenUrls.has(imageUrl) || sharedCache.has(imageUrl)) continue;
+      if (!validateEditorialImageUrl(imageUrl, { authorizePhoto }).ok) continue;
+      seenUrls.add(imageUrl);
+      targets.push({ item, imageUrl });
+    }
+  };
+
+  // Priority 1: Known deterministic layering/occasion defects or duplicate-slot rescues
+  for (const look of verified) {
+    if (targets.length >= 16) break;
+    const defect = detectLayeringOrOccasionDefect(look.items, context, pinnedSet);
+    const knownSlot = defect?.weakestSlot || look.needsDuplicateSlotSwap || null;
+    if (knownSlot) {
+      const cands = selectSwapCandidates(eligible, {
+        look,
+        allLooks: verified,
+        targetSlot: knownSlot,
+        context,
+        priceToBudgetCurrency,
+        photoCache: sharedCache,
+        maxCandidates: 6,
+      });
+      enqueueItems(cands, 16);
+    }
+  }
+
+  // Priority 2: Balanced top swap candidates across ALL 4 slots while Act 2 VLM runs
+  const slotPriority = ['outerwear', 'shoes', 'top', 'bottom'];
+  const remainingSlotsBudget = Math.max(0, 16 - targets.length);
+  const perSlotQuota = Math.max(2, Math.floor(remainingSlotsBudget / slotPriority.length));
+  for (const slot of slotPriority) {
+    if (targets.length >= 16) break;
+    const slotCap = Math.min(16, targets.length + perSlotQuota);
+    for (const look of verified) {
+      if (targets.length >= slotCap) break;
+      const cands = selectSwapCandidates(eligible, {
+        look,
+        allLooks: verified,
+        targetSlot: slot,
+        context,
+        priceToBudgetCurrency,
+        photoCache: sharedCache,
+        maxCandidates: 4,
+      });
+      enqueueItems(cands, slotCap);
+    }
+  }
+
+  runBestEffortPhotoPrewarm(targets, { sharedCache, resolvePhoto, fetchImpl, signal, concurrency: 6 });
 }
 
 /**
@@ -1370,6 +1579,7 @@ export async function runAutonomousVisualStylist({
     context,
     personalStyleDna,
     requiredIds,
+    priceToBudgetCurrency,
     maxPerSlot: 8,
     queuePerSlot: 18,
     variationSeed,
@@ -1407,15 +1617,17 @@ export async function runAutonomousVisualStylist({
   }
   if (debugBoards) debugBoards.showroomBoard = showroomBoard.jpegBuffer;
 
-  const prewarmCtrl = new AbortController();
-  const prewarmSignal = signal ? AbortSignal.any([signal, prewarmCtrl.signal]) : prewarmCtrl.signal;
+  const phase1PrewarmCtrl = new AbortController();
+  const phase2PrewarmCtrl = new AbortController();
+  const phase1PrewarmSignal = signal ? AbortSignal.any([signal, phase1PrewarmCtrl.signal]) : phase1PrewarmCtrl.signal;
+  const phase2PrewarmSignal = signal ? AbortSignal.any([signal, phase2PrewarmCtrl.signal]) : phase2PrewarmCtrl.signal;
   launchSpeculativeSwapPrewarm({
     slotPools,
     sharedCache,
     authorizePhoto,
     resolvePhoto,
     fetchImpl,
-    signal: prewarmSignal,
+    signal: phase1PrewarmSignal,
   });
 
   try {
@@ -1459,6 +1671,7 @@ export async function runAutonomousVisualStylist({
       timeoutMs: Math.min(24_000, Math.max(4_000, remainingMs() - 6_000)),
       providerTimeoutMs: Math.min(20_000, Math.max(4_000, remainingMs() - 8_000)),
       ...(act1HasUsefulFallback ? { hedgeDelayMs: 6_500 } : {}),
+      sameTargetHedgeDelayMs: 6_000,
       signal,
       parseJson: true,
       maxTransientRetries: 0,
@@ -1501,6 +1714,22 @@ export async function runAutonomousVisualStylist({
   if (verified.length === 0) {
     return fallback('act1_hard_gate_rejected', { rejectedReasons: rejected });
   }
+
+  // Hand off from Phase-1 speculative prewarm to Phase-2 targeted swap prewarm
+  // so background HTTP workers never stack across phases.
+  phase1PrewarmCtrl.abort();
+  launchTargetedAct2SwapPrewarm({
+    verified,
+    eligible,
+    context,
+    priceToBudgetCurrency,
+    requiredIds,
+    sharedCache,
+    authorizePhoto,
+    resolvePhoto,
+    fetchImpl,
+    signal: phase2PrewarmSignal,
+  });
 
   // ── Act 2: Portfolio Sheet + 1 Cross-Lab Independent Visual Fashion Editor ─
   const composerModel = act1Res.model || DEFAULT_OPENROUTER_VISION_MODEL;
@@ -1573,7 +1802,11 @@ export async function runAutonomousVisualStylist({
       max_tokens: 600,
       response_format: buildAct2EditorSchema(lookTokens),
       timeoutMs: act2Budget,
-      ...(hasFallbacks ? { hedgeDelayMs: editorRoute.model === DEFAULT_KIMI_VISION_MODEL ? 250 : 2_500 } : {}),
+      ...(hasFallbacks ? {
+        hedgeDelayMs: editorRoute.model === DEFAULT_KIMI_VISION_MODEL ? 250 : 2_500,
+        ...(editorRoute.model === DEFAULT_KIMI_VISION_MODEL ? { primaryTimeoutMs: 7_500 } : {}),
+      } : {}),
+      sameTargetHedgeDelayMs: 5_500,
       providerTimeoutMs: Math.min(18_000, Math.max(4_000, act2Budget - 2_000)),
       signal,
       parseJson: true,
@@ -1793,6 +2026,7 @@ export async function runAutonomousVisualStylist({
       response_format: buildSwapSchema(swapBoard.candidateTokens),
       timeoutMs: Math.min(20_000, Math.max(3_500, remainingMs() - 3_500)),
       providerTimeoutMs: Math.min(18_000, Math.max(3_500, remainingMs() - 4_000)),
+      sameTargetHedgeDelayMs: runnableSwapJobs.length >= 2 ? 5_500 : 4_200,
       signal,
       parseJson: true,
       maxTransientRetries: 0,
@@ -1957,6 +2191,7 @@ export async function runAutonomousVisualStylist({
           response_format: buildAct2EditorSchema(['L00']),
           timeoutMs: recheckBudget,
           providerTimeoutMs: Math.min(14_000, Math.max(3_000, recheckBudget - 500)),
+          sameTargetHedgeDelayMs: 4_800,
           signal,
           parseJson: true,
           maxTransientRetries: 0,
@@ -2033,6 +2268,7 @@ export async function runAutonomousVisualStylist({
           response_format: buildAct2EditorSchema(recheckTokens),
           timeoutMs: recheckBudget,
           providerTimeoutMs: Math.min(15_000, Math.max(3_500, recheckBudget - 500)),
+          sameTargetHedgeDelayMs: 4_800,
           signal,
           parseJson: true,
           maxTransientRetries: 0,
@@ -2266,6 +2502,7 @@ export async function runAutonomousVisualStylist({
     ...(debugBoards ? { debugBoards } : {}),
   };
   } finally {
-    prewarmCtrl.abort();
+    phase1PrewarmCtrl.abort();
+    phase2PrewarmCtrl.abort();
   }
 }

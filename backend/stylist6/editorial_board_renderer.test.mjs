@@ -795,3 +795,38 @@ test('encodeBoundedJpeg avoids clone re-compositing via single raw rasterization
   assert.equal(mockEncoded.buffer.length, 10_000);
   assert.equal(mockCloneCalls, 1);
 });
+
+test('renderVisualShowroomBoard launches all 32 primary rack items concurrently without starving shoes and exits cleanly on abort', async () => {
+  const makeSlot = (slot) => Array.from({ length: 8 }, (_, i) => ({
+    id: `${slot}-${i}`,
+    imageUrl: `https://images.zara.net/${slot}-${i}.jpg`,
+  }));
+  const startedUrls = [];
+  const startedAt = Date.now();
+  const res = await renderVisualShowroomBoard(
+    {
+      top: makeSlot('top'),
+      outerwear: makeSlot('outerwear'),
+      bottom: makeSlot('bottom'),
+      shoes: makeSlot('shoes'),
+    },
+    {
+      authorizePhoto: () => true,
+      deadlineMs: 500,
+      fetchImpl: async (url, init) => {
+        startedUrls.push(url.split('/').pop());
+        return new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+        });
+      },
+    },
+  );
+  const elapsedMs = Date.now() - startedAt;
+  assert.equal(res.ok, false);
+  const first32 = startedUrls.slice(0, 32);
+  assert.equal(first32.filter((u) => u.startsWith('top-')).length, 8);
+  assert.equal(first32.filter((u) => u.startsWith('outerwear-')).length, 8);
+  assert.equal(first32.filter((u) => u.startsWith('bottom-')).length, 8);
+  assert.equal(first32.filter((u) => u.startsWith('shoes-')).length, 8, 'shoes rack must never be starved on initial 32-item wave');
+  assert.ok(elapsedMs < 1_500, `aborted showroom fetch should settle promptly (took ${elapsedMs}ms)`);
+});

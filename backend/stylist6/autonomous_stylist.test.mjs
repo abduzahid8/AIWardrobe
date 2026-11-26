@@ -892,3 +892,138 @@ test('direct Gemini API key routes Act 1 to Google endpoint, Act 2 cross-lab wit
     assert.ok(t[key] >= 0, `timings.${key} must be non-negative`);
   }
 });
+
+test('hot-weather safety, multipack filtering, budget-balanced showroom curation, and visual logo editorial standards', () => {
+  const catalog = [
+    ...makeRichCatalog(),
+    makeCatalogItem('top-multipack', 'top', 't-shirt', 'Brace Cotton T-Shirts 3 Pack', { color: 'white', brand: 'AllSaints', price: 149 }),
+    makeCatalogItem('top-linen-tee', 'top', 't-shirt', 'Beige Linen City T-shirt', { color: 'beige', brand: 'Aurelien', price: 110 }),
+    makeCatalogItem('top-cotton-polo', 'top', 'polo', 'Classic Cotton Mesh Polo Shirt', { color: 'cream', brand: 'Ralph Lauren', price: 95 }),
+    makeCatalogItem('outer-wool-coat', 'outerwear', 'coat', 'Wool Blend Overcoat', { color: 'brown', brand: 'Selected Homme', price: 265 }),
+    makeCatalogItem('outer-corduroy-jacket', 'outerwear', 'blazer', 'Corduroy Suit Jacket Clay Beige', { color: 'beige', brand: 'GANT', price: 120 }),
+    makeCatalogItem('outer-linen-overshirt', 'outerwear', 'overshirt', 'Relaxed Linen Overshirt', { color: 'olive', brand: 'COS', price: 130 }),
+    makeCatalogItem('outer-cotton-blazer', 'outerwear', 'blazer', 'Unlined 100% Cotton Blazer', { color: 'navy', brand: 'MANGO', price: 145 }),
+    makeCatalogItem('outer-cotton-shacket', 'outerwear', 'overshirt', 'Lightweight Cotton Twill Overshirt', { color: 'beige', brand: 'Zara', price: 95 }),
+    makeCatalogItem('outer-cotton-cardigan', 'outerwear', 'cardigan', 'Fine Cotton Summer Cardigan', { color: 'cream', brand: 'Massimo Dutti', price: 125 }),
+    makeCatalogItem('outer-expensive-1', 'outerwear', 'overshirt', 'Luxury Cashmere Overshirt A', { color: 'beige', brand: 'BrandA', price: 420 }),
+    makeCatalogItem('outer-expensive-2', 'outerwear', 'overshirt', 'Luxury Cashmere Overshirt B', { color: 'cream', brand: 'BrandB', price: 410 }),
+    makeCatalogItem('outer-expensive-3', 'outerwear', 'overshirt', 'Luxury Cashmere Overshirt C', { color: 'tan', brand: 'BrandC', price: 390 }),
+    makeCatalogItem('bot-corduroy-pant', 'bottom', 'trouser', 'Ivory Corduroy Metropolitan Trousers', { color: 'cream', brand: 'Aurelien', price: 180 }),
+    makeCatalogItem('bot-cotton-chino', 'bottom', 'chino', 'Slim Fit Cotton Stretch Chinos', { color: 'beige', brand: 'M&S', price: 65 }),
+    makeCatalogItem('shoe-chukka-boot', 'shoes', 'boot', 'Dark Brown Chukka Boot', { color: 'brown', brand: 'Cobbler Union', price: 320 }),
+    makeCatalogItem('shoe-minimal-sneaker', 'shoes', 'minimal-sneaker', 'White Minimalist Trainers', { color: 'white', brand: 'Zara', price: 60 }),
+    makeCatalogItem('shoe-suede-loafer-budget', 'shoes', 'loafer', 'Sand Cotton-Lined Suede Loafer', { color: 'beige', brand: 'Herring', price: 175 }),
+  ];
+
+  // 1. Hot weather (31C) blocks wool coats, corduroy jackets/pants, turtlenecks, boots, and multipacks unless pinned
+  const hotEligible = filterAutonomousHardGates(catalog, {
+    context: { style: 'casual', occasion: 'Weekend', weather: { temp: 31 }, budget: { amount: 750, currency: 'USD' } },
+  });
+  const hotIds = new Set(hotEligible.map((x) => x.id));
+  assert.equal(hotIds.has('top-multipack'), false, '3-pack stacked T-shirt SKU must be filtered');
+  assert.equal(hotIds.has('outer-wool-coat'), false, 'wool coat must be blocked at 31C');
+  assert.equal(hotIds.has('outer-corduroy-jacket'), false, 'corduroy suit jacket must be blocked at 31C');
+  assert.equal(hotIds.has('bot-corduroy-pant'), false, 'corduroy trousers must be blocked at 31C');
+  assert.equal(hotIds.has('top-ivory-knit'), false, 'merino turtleneck must be blocked at 31C');
+  assert.equal(hotIds.has('shoe-espresso-chelsea'), false, 'chelsea boots must be blocked at 31C');
+  assert.equal(hotIds.has('shoe-chukka-boot'), false, 'chukka boots must be blocked at 31C');
+  assert.equal(hotIds.has('outer-linen-overshirt'), true);
+  assert.equal(hotIds.has('outer-cotton-blazer'), true);
+  assert.equal(hotIds.has('bot-cotton-chino'), true);
+  assert.equal(hotIds.has('shoe-minimal-sneaker'), true);
+
+  // Pinned multipack/winter anchor is still respected if explicitly pinned by client
+  const pinnedCheck = filterAutonomousHardGates(catalog, {
+    context: { style: 'casual', occasion: 'Weekend', weather: { temp: 31 } },
+    requiredIds: ['top-multipack', 'outer-corduroy-jacket'],
+  });
+  const pinnedIds = new Set(pinnedCheck.map((x) => x.id));
+  assert.equal(pinnedIds.has('top-multipack'), true);
+  assert.equal(pinnedIds.has('outer-corduroy-jacket'), true);
+
+  // 2. Budget-aware Showroom curation keeps display racks composable within $750 total budget
+  const { slotPools } = curateShowroomSelection(hotEligible, {
+    context: { style: 'casual', occasion: 'Weekend', weather: { temp: 31 }, budget: { amount: 750, currency: 'USD' } },
+    priceToBudgetCurrency: (it) => it.price,
+    maxPerSlot: 6,
+  });
+  const outerDisplay = slotPools.outerwear.slice(0, 6);
+  const expensiveOuterInDisplay = outerDisplay.filter((it) => it.price > 750 * 0.34);
+  assert.ok(expensiveOuterInDisplay.length <= 2, `at most 2 budget-heavy outerwear items in display rack (got ${expensiveOuterInDisplay.length})`);
+  assert.ok(
+    outerDisplay.slice(0, 3).some((it) => it.id === 'outer-linen-overshirt' || it.id === 'outer-cotton-blazer'),
+    'breathable budget-comfortable summer outerwear must lead the 31C rack',
+  );
+
+  // 3. Act 2 Editor prompt enforces visual collegiate-logo/multipack and hot-summer editorial standards
+  const editorPrompt = buildAct2EditorPrompt({
+    context: { style: 'classic', occasion: 'Date night', weather: { temp: 31 } },
+    looks: [{
+      items: [
+        makeCatalogItem('t1', 'top', 'polo', 'Cream Cotton Polo'),
+        makeCatalogItem('l1', 'outerwear', 'overshirt', 'Olive Linen Overshirt'),
+        makeCatalogItem('b1', 'bottom', 'chino', 'Beige Chinos'),
+        makeCatalogItem('s1', 'shoes', 'loafer', 'Brown Loafers'),
+      ],
+      autonomousMeta: { title: 'Summer Linen Ease', stylingTips: [] },
+    }],
+  });
+  assert.match(editorPrompt, /collegiate\/varsity/i);
+  assert.match(editorPrompt, /multipack/i);
+  assert.match(editorPrompt, />=26°C/);
+});
+
+test('hot-weather top/outerwear thermal gates, compound sweatshorts filter, warm elevated archetypes, and pinned-anchor budget headroom', () => {
+  const catalog = [
+    ...makeRichCatalog(),
+    makeCatalogItem('top-corduroy-shirt', 'top', 'shirt', 'Beige Corduroy Shirt', { color: 'beige', price: 110 }),
+    makeCatalogItem('top-mockneck', 'top', 'fine-knit', 'Extrafine Merino Mockneck Navy', { color: 'navy', price: 140 }),
+    makeCatalogItem('top-dolcevita', 'top', 'fine-knit', 'Brown Dolcevita Cable Knit Sweater', { color: 'brown', price: 160 }),
+    makeCatalogItem('top-budget-polo', 'top', 'polo', 'White Cotton Pique Polo', { color: 'white', price: 40 }),
+    makeCatalogItem('outer-teddy-fleece', 'outerwear', 'jacket', 'Regular-Fit Teddy Fleece Jacket', { color: 'beige', price: 90 }),
+    makeCatalogItem('outer-padded-bomber', 'outerwear', 'bomber', 'Padded Bomber Jacket', { color: 'navy', price: 120 }),
+    makeCatalogItem('outer-pinned-300', 'outerwear', 'blazer', 'Structured Wool Blazer Navy', { color: 'navy', price: 300 }),
+    makeCatalogItem('bot-sweatshorts', 'bottom', 'unknown', 'Regular-Fit Sweatshorts', { color: 'grey', price: 25 }),
+    makeCatalogItem('bot-short-length', 'bottom', 'tailored-trouser', 'Tailored Wool Trousers Short Length', { color: 'navy', price: 45 }),
+    makeCatalogItem('shoe-plural-boots', 'shoes', 'unknown', 'Suede Desert Boots Brown', { color: 'brown', price: 190 }),
+    makeCatalogItem('shoe-ox-exp-1', 'shoes', 'oxford', 'Heritage Captoe Oxford Black', { color: 'black', brand: 'BrandX', price: 240 }),
+    makeCatalogItem('shoe-ox-exp-2', 'shoes', 'oxford', 'Heritage Captoe Oxford Dark Brown', { color: 'brown', brand: 'BrandY', price: 230 }),
+    makeCatalogItem('shoe-ox-exp-3', 'shoes', 'oxford', 'Heritage Captoe Oxford Burgundy', { color: 'burgundy', brand: 'BrandZ', price: 220 }),
+    makeCatalogItem('shoe-loafer-aff', 'shoes', 'loafer', 'Cognac Penny Loafer', { color: 'tan', brand: 'BrandL', price: 75 }),
+    makeCatalogItem('shoe-derby-aff', 'shoes', 'derby', 'Dark Espresso Plain Derby', { color: 'burgundy', brand: 'BrandD', price: 85 }),
+  ];
+
+  // 1. 31C blocks corduroy shirts, mockneck/dolcevita knits, teddy fleece, padded bombers, and plural boots;
+  //    non-sport blocks compound Sweatshorts while preserving full-length "Short Length" tailored trousers.
+  const hotEligible = filterAutonomousHardGates(catalog, {
+    context: { style: 'classic', occasion: 'Date night', weather: { temp: 31 } },
+  });
+  const hotIds = new Set(hotEligible.map((x) => x.id));
+  assert.equal(hotIds.has('top-corduroy-shirt'), false);
+  assert.equal(hotIds.has('top-mockneck'), false);
+  assert.equal(hotIds.has('top-dolcevita'), false);
+  assert.equal(hotIds.has('outer-teddy-fleece'), false);
+  assert.equal(hotIds.has('outer-padded-bomber'), false);
+  assert.equal(hotIds.has('shoe-plural-boots'), false);
+  assert.equal(hotIds.has('bot-sweatshorts'), false, 'compound Sweatshorts must be blocked for non-sport');
+  assert.equal(hotIds.has('bot-short-length'), true, 'full-length trousers with Short Length inseam tag must be preserved');
+
+  // 2. Pinned $300 outerwear in $500 budget allocates remaining $200 proportionally across unpinned slots
+  //    and Step 2b preserves footwear archetype diversity instead of filling with expensive oxfords.
+  const workEligible = filterAutonomousHardGates(catalog, {
+    context: { style: 'classic', occasion: 'Work', weather: { temp: 13 }, budget: { amount: 500, currency: 'USD' } },
+    requiredIds: ['outer-pinned-300'],
+    priceToBudgetCurrency: (it) => it.price,
+  });
+  const { slotPools } = curateShowroomSelection(workEligible, {
+    context: { style: 'classic', occasion: 'Work', weather: { temp: 13 }, budget: { amount: 500, currency: 'USD' } },
+    requiredIds: ['outer-pinned-300'],
+    priceToBudgetCurrency: (it) => it.price,
+    maxPerSlot: 6,
+  });
+  const shoeIds = slotPools.shoes.slice(0, 6).map((x) => x.id);
+  assert.ok(shoeIds.includes('shoe-loafer-aff'), 'affordable loafer must appear on tight pinned-anchor shoe rack');
+  assert.ok(shoeIds.includes('shoe-derby-aff'), 'affordable derby must appear on tight pinned-anchor shoe rack');
+  const oxfordCountInTop4 = slotPools.shoes.slice(0, 4).filter((x) => x.subtype === 'oxford').length;
+  assert.ok(oxfordCountInTop4 <= 2, `oxfords must not monopolize top 4 shoe slots (got ${oxfordCountInTop4})`);
+});

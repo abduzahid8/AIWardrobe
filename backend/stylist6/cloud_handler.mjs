@@ -426,7 +426,7 @@ function warmWeatherBreathabilityScore(item, slot) {
   ).trim().toLowerCase().replace(/_/g, '-');
   const text = `${String(item?.name || '')} ${sub} ${String(item?.texture || '')}`.toLowerCase();
   if (slot === 'outerwear') {
-    if (/\b(?:overcoat|peacoat|parka|puffer|down|shearling|quilted|heavy wool|winter coat|thermal)\b/.test(text) || sub === 'overcoat') {
+    if (/\b(?:overcoat|peacoat|parka|puffer|down|shearling|quilted|padded|teddy|fleece|body[- ]?warmer|heavy wool|winter coat|thermal|corduroy|velvet)\b/.test(text) || sub === 'overcoat') {
       return -4;
     }
     if (/\b(?:linen|cotton|seersucker|unlined|lightweight|chambray|summer|overshirt|shacket|chore|safari)\b/.test(text) || sub === 'overshirt') {
@@ -435,14 +435,14 @@ function warmWeatherBreathabilityScore(item, slot) {
     if (sub === 'cardigan' || (/\b(?:cardigan|fine[ -]?knit|merino)\b/.test(text) && !/\b(?:chunky|heavy|cable)\b/.test(text))) {
       return 3;
     }
-    if (sub === 'blazer' && !/\b(?:heavy|flannel|tweed|thick)\b/.test(text)) {
+    if (sub === 'blazer' && !/\b(?:heavy|flannel|tweed|thick|corduroy|velvet)\b/.test(text)) {
       return 2;
     }
     if (sub === 'coat' || /\b(?:trench|wool coat)\b/.test(text)) return -2;
     return 0;
   }
   if (slot === 'top') {
-    if (/\b(?:turtleneck|heavy knit|chunky|fleece|thermal|flannel|cashmere sweater)\b/.test(text) || sub === 'turtleneck') return -3;
+    if (/\b(?:turtleneck|rollneck|mock[- ]?neck|polo[- ]?neck|dolcevita|heavy knit|chunky|cable[- ]?knit|corduroy|fleece|thermal|flannel|cashmere sweater)\b/.test(text) || sub === 'turtleneck') return -3;
     if (/\b(?:linen|polo|poplin|chambray|cotton|short[ -]?sleeve|t-shirt|tee|breathable)\b/.test(text) || ['polo', 'shirt', 't-shirt'].includes(sub)) return 3;
     return 1;
   }
@@ -452,7 +452,7 @@ function warmWeatherBreathabilityScore(item, slot) {
     return 1;
   }
   if (slot === 'shoes') {
-    if (/\b(?:winter boot|snow boot|shearling|lug boot|chelsea|chukka|boot)\b/.test(text) || ['boot', 'chelsea'].includes(sub)) return -4;
+    if (/\b(?:winter boots?|snow boots?|shearling|lug boots?|chelsea|chukkas?|boots?)\b/.test(text) || ['boot', 'chelsea'].includes(sub)) return -4;
     if (/\b(?:loafer|driver|espadrille|minimal[ -]?sneaker|suede loafer|unlined)\b/.test(text) || ['loafer', 'driver', 'minimal-sneaker', 'espadrille'].includes(sub)) return 4;
     if (['derby', 'oxford'].includes(sub)) return 2;
     return 0;
@@ -1894,14 +1894,13 @@ async function handleSwapSlotAction({ payload, userId, env, io, fetchImpl, timeo
     ? ctxReq.budget
     : undefined;
 
-  let fxSnapshot = null;
-  if ((budget || sourceMode === 'catalog') && typeof io.fetchBudgetFxSnapshot === 'function') {
-    try {
-      fxSnapshot = validateBudgetFxSnapshot(await io.fetchBudgetFxSnapshot());
-    } catch {
-      fxSnapshot = null;
-    }
-  }
+  const [fxSnapshot, shopRows, wardrobeRows] = await Promise.all([
+    ((budget || sourceMode === 'catalog') && typeof io.fetchBudgetFxSnapshot === 'function')
+      ? Promise.resolve().then(() => io.fetchBudgetFxSnapshot()).then((raw) => validateBudgetFxSnapshot(raw)).catch(() => null)
+      : Promise.resolve(null),
+    sourceMode === 'wardrobe' ? [] : io.fetchShopRows(null, null, null),
+    sourceMode === 'catalog' ? [] : io.fetchWardrobeRows(userId),
+  ]);
   const priceToBudgetCurrency = fxSnapshot
     ? (item, currency = budget?.currency) => {
         if (typeof currency !== 'string' || !currency.trim()) return NaN;
@@ -1909,11 +1908,6 @@ async function handleSwapSlotAction({ payload, userId, env, io, fetchImpl, timeo
         return Number.isFinite(converted) ? converted : NaN;
       }
     : (item, currency = budget?.currency) => (currency && item.currency === currency ? item.price : NaN);
-
-  const [shopRows, wardrobeRows] = await Promise.all([
-    sourceMode === 'wardrobe' ? [] : io.fetchShopRows(null, null, null),
-    sourceMode === 'catalog' ? [] : io.fetchWardrobeRows(userId),
-  ]);
   if (shopRows.length && typeof io.fetchVisualProfiles === 'function') {
     await io.fetchVisualProfiles(shopRows.map((row) => row.id))
       .then((profiles) => hydrateProfiles(shopRows, profiles))

@@ -810,3 +810,291 @@ test('router omits 410 unavailable models, deprioritizes open breakers ahead of 
   assert.equal(cappedRes.model, DEFAULT_NVIDIA_VISION_MODEL);
   assert.ok(observedFallbackElapsedMs < 5_500, `cooled fallback should be capped near 4s, not 10s (took ${observedFallbackElapsedMs}ms)`);
 });
+
+test('sameTargetHedgeDelayMs rescues single-worker stalls without wasting cross-hedges on cooled targets or tripping breaker', async () => {
+  // 1. Healthy Nemotron + cooled Kimi must NOT launch a wasteful Kimi cross-hedge at hedgeDelayMs;
+  //    instead, when Nemotron leg0 stalls past sameTargetHedgeDelayMs, leg1 on Nemotron rescues it!
+  const dispatched = [];
+  let nemotronAttempt = 0;
+  let leg0Aborted = false;
+  const router = createProviderRouter({
+    nvidiaApiKey: NVIDIA_KEY,
+    openrouterApiKey: '',
+    modelCooldownMs: 60_000,
+    circuitFailureThreshold: 2,
+    fetchImpl: async (_url, init) => {
+      const body = JSON.parse(init.body);
+      dispatched.push(body.model);
+      if (body.model === DEFAULT_KIMI_VISION_MODEL) {
+        return new Promise((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+        });
+      }
+      nemotronAttempt += 1;
+      if (nemotronAttempt === 1) {
+        return okJson({ seeded: true });
+      }
+      if (nemotronAttempt === 2) {
+        // Stall leg0 on second call to simulate a hung NIM serverless GPU worker
+        return new Promise((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => {
+            leg0Aborted = true;
+            reject(new Error('aborted'));
+          }, { once: true });
+        });
+      }
+      return okJson({ rescuedByLeg1: true, attempt: nemotronAttempt });
+    },
+  });
+
+  // Cool down Kimi via hedged call where Nemotron wins
+  const seed = await router.callVisionModel({
+    model: DEFAULT_KIMI_VISION_MODEL,
+    provider: 'nvidia',
+    fallbacks: [{ model: DEFAULT_NVIDIA_VISION_MODEL, provider: 'nvidia' }],
+    allowFailover: false,
+    hedgeDelayMs: 15,
+    prompt: 'Cool down Kimi',
+    parseJson: true,
+    maxTransientRetries: 0,
+  });
+  assert.equal(seed.ok, true);
+  assert.equal(seed.model, DEFAULT_NVIDIA_VISION_MODEL);
+
+  // Now chain reorders to [Nemotron (healthy), Kimi (cooled)].
+  // hedgeDelayMs=10 must NOT cross-hedge Kimi; sameTargetHedgeDelayMs=30 rescues stalled Nemotron leg0!
+  dispatched.length = 0;
+  const rescued = await router.callVisionModel({
+    model: DEFAULT_KIMI_VISION_MODEL,
+    provider: 'nvidia',
+    fallbacks: [{ model: DEFAULT_NVIDIA_VISION_MODEL, provider: 'nvidia' }],
+    allowFailover: false,
+    hedgeDelayMs: 10,
+    sameTargetHedgeDelayMs: 30,
+    timeoutMs: 2_000,
+    providerTimeoutMs: 1_500,
+    prompt: 'Rescue stalled NIM worker',
+    parseJson: true,
+    maxTransientRetries: 0,
+  });
+  assert.equal(rescued.ok, true);
+  assert.equal(rescued.model, DEFAULT_NVIDIA_VISION_MODEL);
+  assert.equal(rescued.failedOver, false);
+  assert.equal(rescued.parsedJson?.rescuedByLeg1, true);
+  assert.equal(leg0Aborted, true, 'stalled leg0 must be aborted cleanly once leg1 wins');
+  assert.deepEqual(dispatched, [DEFAULT_NVIDIA_VISION_MODEL, DEFAULT_NVIDIA_VISION_MODEL], 'must never launch wasteful cooled Kimi cross-hedge');
+  assert.equal(router.semaphore.stats().inFlight, 0, 'all semaphore permits must be released');
+  assert.equal(router.getProviderHealth().providers.nvidia.state, 'closed', 'same-target straggler rescue must not trip breaker');
+
+  // 2. Fast primary response (< sameTargetHedgeDelayMs) sends exactly 1 request (zero extra calls)
+  dispatched.length = 0;
+  const fast = await router.callVisionModel({
+    model: DEFAULT_NVIDIA_VISION_MODEL,
+    provider: 'nvidia',
+    allowFailover: false,
+    sameTargetHedgeDelayMs: 500,
+    timeoutMs: 2_000,
+    prompt: 'Fast normal call',
+    parseJson: true,
+    maxTransientRetries: 0,
+  });
+  assert.equal(fast.ok, true);
+  assert.deepEqual(dispatched, [DEFAULT_NVIDIA_VISION_MODEL]);
+
+  // 3. Non-transient HTTP 402 fails over immediately to chain[1] without duplicating chain[0]
+  const seen402 = [];
+  const router402 = createProviderRouter({
+    nvidiaApiKey: NVIDIA_KEY,
+    openrouterApiKey: OPENROUTER_KEY,
+    fetchImpl: async (_url, init) => {
+      const body = JSON.parse(init.body);
+      seen402.push(body.model);
+      if (body.model === DEFAULT_OPENROUTER_VISION_MODEL) {
+        return new Response('payment required', { status: 402 });
+      }
+      return okJson({ fallbackOk: true });
+    },
+  });
+  const res402 = await router402.callVisionModel({
+    model: DEFAULT_OPENROUTER_VISION_MODEL,
+    provider: 'openrouter',
+    fallbacks: [{ model: DEFAULT_NVIDIA_VISION_MODEL, provider: 'nvidia' }],
+    allowFailover: false,
+    sameTargetHedgeDelayMs: 50,
+    timeoutMs: 2_000,
+    prompt: 'Non-transient 402 failover',
+    parseJson: true,
+    maxTransientRetries: 0,
+  });
+  assert.equal(res402.ok, true);
+  assert.equal(res402.model, DEFAULT_NVIDIA_VISION_MODEL);
+  assert.deepEqual(seen402, [DEFAULT_OPENROUTER_VISION_MODEL, DEFAULT_NVIDIA_VISION_MODEL]);
+
+  // 4. When both leg0 and speculative leg1 time out, provider circuit breaker counts only 1 logical failure (not 2)
+  const doubleFailRouter = createProviderRouter({
+    nvidiaApiKey: NVIDIA_KEY,
+    openrouterApiKey: '',
+    circuitFailureThreshold: 2,
+    fetchImpl: async (_url, init) => new Promise((_resolve, reject) => {
+      init.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+    }),
+  });
+  const bothTimedOut = await doubleFailRouter.callVisionModel({
+    model: DEFAULT_NVIDIA_VISION_MODEL,
+    provider: 'nvidia',
+    allowFailover: false,
+    sameTargetHedgeDelayMs: 25,
+    providerTimeoutMs: 70,
+    timeoutMs: 260,
+    prompt: 'Both legs timeout',
+    maxTransientRetries: 0,
+  });
+  assert.equal(bothTimedOut.ok, false);
+  assert.equal(doubleFailRouter.getProviderHealth().providers.nvidia.state, 'closed', 'speculative duplicate timeout must not double-trip breaker');
+  assert.equal(doubleFailRouter.getProviderHealth().providers.nvidia.consecutiveFailures, 1);
+  assert.equal(doubleFailRouter.semaphore.stats().inFlight, 0);
+});
+
+test('speculative hedging enforces 429 single-strike backoff, suppresses storms under saturation, and rescues cross-hedge leg1 stalls cleanly', async () => {
+  // 1. Both leg0 and speculative leg1 hitting 429 record only 1 breaker failure and 1 semaphore backoff
+  let calls429 = 0;
+  const router429 = createProviderRouter({
+    nvidiaApiKey: NVIDIA_KEY,
+    openrouterApiKey: '',
+    circuitFailureThreshold: 2,
+    maxConcurrency: 10,
+    fetchImpl: async () => {
+      calls429 += 1;
+      await new Promise((r) => setTimeout(r, calls429 === 1 ? 55 : 10));
+      return new Response(JSON.stringify({ error: 'rate_limit' }), {
+        status: 429,
+        headers: { 'content-type': 'application/json' },
+      });
+    },
+  });
+  const res429 = await router429.callVisionModel({
+    model: DEFAULT_NVIDIA_VISION_MODEL,
+    provider: 'nvidia',
+    allowFailover: false,
+    sameTargetHedgeDelayMs: 20,
+    timeoutMs: 1_500,
+    prompt: '429 single-strike test',
+    maxTransientRetries: 0,
+  });
+  assert.equal(res429.ok, false);
+  assert.equal(calls429, 2);
+  assert.equal(router429.getProviderHealth().providers.nvidia.state, 'closed');
+  assert.equal(router429.getProviderHealth().providers.nvidia.consecutiveFailures, 1);
+  assert.equal(router429.semaphore.stats().effectiveLimit, 7, 'AIMD backoff must apply once per logical call, not twice');
+
+  // 2. Saturated semaphore suppresses speculative duplicates so congestion never triggers a hedge storm
+  let dispatched = 0;
+  const releases = [];
+  const satRouter = createProviderRouter({
+    nvidiaApiKey: NVIDIA_KEY,
+    openrouterApiKey: '',
+    maxConcurrency: 2,
+    fetchImpl: async () => {
+      dispatched += 1;
+      return new Promise((resolve) => {
+        releases.push(() => resolve(okJson({ ok: true })));
+      });
+    },
+  });
+  const pA = satRouter.callVisionModel({
+    model: DEFAULT_NVIDIA_VISION_MODEL,
+    provider: 'nvidia',
+    allowFailover: false,
+    sameTargetHedgeDelayMs: 25,
+    timeoutMs: 2_000,
+    prompt: 'Saturated A',
+    parseJson: true,
+    maxTransientRetries: 0,
+  });
+  const pB = satRouter.callVisionModel({
+    model: DEFAULT_NVIDIA_VISION_MODEL,
+    provider: 'nvidia',
+    allowFailover: false,
+    sameTargetHedgeDelayMs: 25,
+    timeoutMs: 2_000,
+    prompt: 'Saturated B',
+    parseJson: true,
+    maxTransientRetries: 0,
+  });
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(dispatched, 2);
+  assert.equal(satRouter.semaphore.stats().queued, 0, 'speculative duplicates must not pile onto saturated semaphore');
+  while (releases.length) releases.shift()();
+  const [rA, rB] = await Promise.all([pA, pB]);
+  assert.equal(rA.ok, true);
+  assert.equal(rB.ok, true);
+  assert.equal(satRouter.semaphore.stats().inFlight, 0);
+
+  // 3. Cross-hedge leg1b rescues stalled chain[1] (e.g. cold Act 2 Nemotron stall) without tripping breaker
+  let nemotronHits = 0;
+  const crossRescueRouter = createProviderRouter({
+    nvidiaApiKey: NVIDIA_KEY,
+    openrouterApiKey: '',
+    circuitFailureThreshold: 2,
+    fetchImpl: async (_url, init) => {
+      const body = JSON.parse(init.body);
+      if (body.model === DEFAULT_KIMI_VISION_MODEL) {
+        return new Promise((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+        });
+      }
+      nemotronHits += 1;
+      if (nemotronHits === 1) {
+        return new Promise((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+        });
+      }
+      return okJson({ rescuedLeg1b: true });
+    },
+  });
+  const rescuedCross = await crossRescueRouter.callVisionModel({
+    model: DEFAULT_KIMI_VISION_MODEL,
+    provider: 'nvidia',
+    fallbacks: [{ model: DEFAULT_NVIDIA_VISION_MODEL, provider: 'nvidia' }],
+    allowFailover: false,
+    hedgeDelayMs: 15,
+    primaryTimeoutMs: 400,
+    sameTargetHedgeDelayMs: 30,
+    providerTimeoutMs: 1_200,
+    timeoutMs: 2_500,
+    prompt: 'Cross-hedge leg1b rescue',
+    parseJson: true,
+    maxTransientRetries: 0,
+  });
+  assert.equal(rescuedCross.ok, true);
+  assert.equal(rescuedCross.parsedJson?.rescuedLeg1b, true);
+  assert.equal(crossRescueRouter.semaphore.stats().inFlight, 0);
+  assert.equal(crossRescueRouter.getProviderHealth().providers.nvidia.state, 'closed');
+
+  // 4. Cross-hedge double timeout records only 1 failure for chain[1] (no accidental cooldown/breaker double-strike)
+  const crossTimeoutRouter = createProviderRouter({
+    nvidiaApiKey: NVIDIA_KEY,
+    openrouterApiKey: '',
+    modelCooldownMs: 60_000,
+    circuitFailureThreshold: 3,
+    fetchImpl: async (_url, init) => new Promise((_resolve, reject) => {
+      init.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+    }),
+  });
+  const timedOutCross = await crossTimeoutRouter.callVisionModel({
+    model: DEFAULT_KIMI_VISION_MODEL,
+    provider: 'nvidia',
+    fallbacks: [{ model: DEFAULT_NVIDIA_VISION_MODEL, provider: 'nvidia' }],
+    allowFailover: false,
+    hedgeDelayMs: 15,
+    primaryTimeoutMs: 40,
+    sameTargetHedgeDelayMs: 30,
+    providerTimeoutMs: 80,
+    timeoutMs: 3_000,
+    prompt: 'Cross-hedge timeout single-strike',
+    maxTransientRetries: 0,
+  });
+  assert.equal(timedOutCross.ok, false);
+  assert.equal(crossTimeoutRouter.getProviderHealth().providers.nvidia.consecutiveFailures, 1);
+  assert.equal(crossTimeoutRouter.semaphore.stats().inFlight, 0);
+});
