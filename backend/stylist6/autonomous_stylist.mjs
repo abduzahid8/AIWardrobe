@@ -37,6 +37,7 @@ import {
 import {
   createProviderRouter,
   resolveModelSpec,
+  DEFAULT_GEMINI_VISION_MODEL,
   DEFAULT_OPENROUTER_VISION_MODEL,
   DEFAULT_NVIDIA_VISION_MODEL,
   DEFAULT_KIMI_VISION_MODEL,
@@ -565,23 +566,39 @@ export function curateShowroomSelection(eligibleItems, {
 }
 
 function choosePrimaryVisionRoute(router, preferredModel = null) {
+  const hasGemini = typeof router.isProviderConfigured === 'function'
+    ? router.isProviderConfigured('gemini') === true
+    : false;
   const hasOpenrouter = typeof router.isProviderConfigured === 'function'
     ? router.isProviderConfigured('openrouter') === true
     : false;
   const hasNvidia = typeof router.isProviderConfigured === 'function'
     ? router.isProviderConfigured('nvidia') === true
     : false;
+  const nvidiaFallbacks = hasNvidia ? [
+    { model: DEFAULT_NVIDIA_VISION_MODEL, provider: 'nvidia' },
+    { model: DEFAULT_KIMI_VISION_MODEL, provider: 'nvidia' },
+    { model: DEFAULT_GEMMA_VISION_MODEL, provider: 'nvidia' },
+  ] : [];
   if (preferredModel) {
     return {
       model: preferredModel,
       allowFailover: true,
       fallbacks: [
+        ...(hasGemini ? [{ model: DEFAULT_GEMINI_VISION_MODEL, provider: 'gemini' }] : []),
         ...(hasOpenrouter ? [{ model: DEFAULT_OPENROUTER_VISION_MODEL, provider: 'openrouter' }] : []),
-        ...(hasNvidia ? [
-          { model: DEFAULT_NVIDIA_VISION_MODEL, provider: 'nvidia' },
-          { model: DEFAULT_KIMI_VISION_MODEL, provider: 'nvidia' },
-          { model: DEFAULT_GEMMA_VISION_MODEL, provider: 'nvidia' },
-        ] : []),
+        ...nvidiaFallbacks,
+      ],
+    };
+  }
+  if (hasGemini) {
+    return {
+      model: DEFAULT_GEMINI_VISION_MODEL,
+      provider: 'gemini',
+      allowFailover: true,
+      fallbacks: [
+        ...(hasOpenrouter ? [{ model: DEFAULT_OPENROUTER_VISION_MODEL, provider: 'openrouter' }] : []),
+        ...nvidiaFallbacks,
       ],
     };
   }
@@ -590,11 +607,7 @@ function choosePrimaryVisionRoute(router, preferredModel = null) {
       model: DEFAULT_OPENROUTER_VISION_MODEL,
       provider: 'openrouter',
       allowFailover: true,
-      fallbacks: hasNvidia ? [
-        { model: DEFAULT_NVIDIA_VISION_MODEL, provider: 'nvidia' },
-        { model: DEFAULT_KIMI_VISION_MODEL, provider: 'nvidia' },
-        { model: DEFAULT_GEMMA_VISION_MODEL, provider: 'nvidia' },
-      ] : [],
+      fallbacks: nvidiaFallbacks,
     };
   }
   return {
@@ -1092,6 +1105,7 @@ function selectSwapCandidates(eligibleItems, {
   targetSlot,
   context,
   priceToBudgetCurrency,
+  photoCache = null,
   maxCandidates = 6,
 }) {
   const usedIds = new Set();
@@ -1147,6 +1161,8 @@ function selectSwapCandidates(eligibleItems, {
     if (targetSlot === 'outerwear' && ['fine_knit', 'turtleneck'].includes(lockedTopArch) && arch === 'cardigan') score -= 8;
     if (targetSlot === 'outerwear' && isWorkDaytime && /\bvelvet\b/i.test(name)) score -= 8;
     if (targetSlot === 'bottom' && isElevated && LOUNGE_TROUSER_RE.test(name)) score -= 9;
+    const candUrl = imageUrlOf(it);
+    if (candUrl && photoCache?.has?.(candUrl)) score += 0.35;
     return score + (stableHashNum(`swap|${look.id}|${it.id}`) % 100) / 100;
   };
   pool.sort((a, b) => rankCand(b) - rankCand(a));
@@ -1183,6 +1199,7 @@ export async function runAutonomousVisualStylist({
   providerRouter = null,
   nvidiaApiKey = '',
   openrouterApiKey = '',
+  geminiApiKey = '',
   photoCache = null,
   resolvePhoto = null,
   authorizePhoto = isInferenceAuthorized,
@@ -1204,6 +1221,14 @@ export async function runAutonomousVisualStylist({
   const remainingMs = () => budgetMs - (Date.now() - startedAt);
   const visualEvents = [];
   const debugBoards = captureDebugBoards ? {} : null;
+  const timings = {
+    filterMs: 0,
+    showroomBoardMs: 0,
+    act1VlmMs: 0,
+    portfolioSheetMs: 0,
+    act2EditorMs: 0,
+    act2bSwapsMs: 0,
+  };
 
   const fallback = (reason, extra = {}) => ({
     status: 'fallback',
@@ -1216,6 +1241,7 @@ export async function runAutonomousVisualStylist({
       reason,
       photoProvenance,
       merchantRightsVerified: merchantRightsVerified === true,
+      timings: { ...timings },
       latencyMs: Date.now() - startedAt,
       ...extra,
     },
@@ -1223,11 +1249,15 @@ export async function runAutonomousVisualStylist({
 
   if (signal?.aborted) return fallback('aborted');
 
+  const cleanNvidiaKey = String(nvidiaApiKey || '').trim();
+  const cleanOpenrouterKey = String(openrouterApiKey || '').trim();
+  const cleanGeminiKey = String(geminiApiKey || '').trim();
   const router = providerRouter || (
-    (String(nvidiaApiKey || '').trim().length >= 8 || String(openrouterApiKey || '').trim().length >= 8)
+    (cleanNvidiaKey.length >= 8 || cleanOpenrouterKey.length >= 8 || cleanGeminiKey.length >= 8)
       ? createProviderRouter({
-          nvidiaApiKey: String(nvidiaApiKey || '').trim(),
-          openrouterApiKey: String(openrouterApiKey || '').trim(),
+          nvidiaApiKey: cleanNvidiaKey,
+          openrouterApiKey: cleanOpenrouterKey,
+          geminiApiKey: cleanGeminiKey,
           ...(fetchImpl ? { fetchImpl } : {}),
         })
       : null
@@ -1252,6 +1282,7 @@ export async function runAutonomousVisualStylist({
   };
 
   // ── Hard Gates ONLY ───────────────────────────────────────────────────────
+  const filterStarted = Date.now();
   const eligible = filterAutonomousHardGates(catalog, {
     context,
     personalStyleDna,
@@ -1272,12 +1303,14 @@ export async function runAutonomousVisualStylist({
     queuePerSlot: 18,
     variationSeed,
   });
+  timings.filterMs = Math.max(0, Math.round(Date.now() - filterStarted));
 
   if (CANONICAL_SLOTS.some((s) => counts[s] < 3)) {
     return fallback('insufficient_inventory', { slotCounts: counts });
   }
 
   // ── Act 1: Render 1600x1600 Private Showroom Board & Compose 3 Looks ─────
+  const showroomStarted = Date.now();
   const showroomBoard = await renderVisualShowroomBoard(slotPools, {
     title: `PRIVATE SHOWROOM · ${[sanitizeText(context.style, 24), sanitizeText(context.occasion, 24)].filter(Boolean).join(' · ') || 'CURATED'}`,
     subtitle: 'REAL GARMENT PHOTOGRAPHS · COMPOSE 3 DISTINCT 4-ITEM OUTFITS',
@@ -1293,6 +1326,7 @@ export async function runAutonomousVisualStylist({
     fetchImpl,
     ...(sharpImpl ? { sharpImpl } : {}),
   });
+  timings.showroomBoardMs = Math.max(0, Math.round(Date.now() - showroomStarted));
 
   if (!showroomBoard?.ok || !Buffer.isBuffer(showroomBoard.jpegBuffer)) {
     return fallback(showroomBoard?.error || 'showroom_board_failed', {
@@ -1322,6 +1356,7 @@ export async function runAutonomousVisualStylist({
   });
 
   const act1Route = choosePrimaryVisionRoute(router, preferredModel);
+  const act1HasFallbacks = (act1Route.fallbacks?.length || 0) > 0;
   const act1Started = Date.now();
   let act1Res;
   try {
@@ -1336,15 +1371,18 @@ export async function runAutonomousVisualStylist({
       temperature: 0.3,
       max_tokens: 1500,
       response_format: buildAct1Schema(showroomBoard.tokensBySlot, 3),
-      timeoutMs: Math.min(18_000, Math.max(3_000, remainingMs() - 8_000)),
-      providerTimeoutMs: Math.min(15_000, Math.max(3_000, remainingMs() - 8_000)),
+      timeoutMs: Math.min(24_000, Math.max(4_000, remainingMs() - 6_000)),
+      providerTimeoutMs: Math.min(20_000, Math.max(4_000, remainingMs() - 8_000)),
+      ...(act1HasFallbacks ? { hedgeDelayMs: 6_500 } : {}),
       signal,
       parseJson: true,
       maxTransientRetries: 0,
     });
   } catch (err) {
+    timings.act1VlmMs = Math.max(0, Math.round(Date.now() - act1Started));
     return fallback('act1_router_error', { error: sanitizeText(err?.message || 'error', 80) });
   }
+  timings.act1VlmMs = Math.max(0, Math.round(Date.now() - act1Started));
 
   visualEvents.push({
     stage: 'act1_autonomous_compose',
@@ -1402,6 +1440,7 @@ export async function runAutonomousVisualStylist({
     };
   }
 
+  const portfolioSheetStarted = Date.now();
   const portfolioSheet = await renderPortfolioComparisonSheet(
     verified.map((look, i) => ({
       token: `L${String(i).padStart(2, '0')}`,
@@ -1421,6 +1460,7 @@ export async function runAutonomousVisualStylist({
       ...(sharpImpl ? { sharpImpl } : {}),
     },
   );
+  timings.portfolioSheetMs = Math.max(0, Math.round(Date.now() - portfolioSheetStarted));
   if (debugBoards && Buffer.isBuffer(portfolioSheet?.jpegBuffer)) {
     debugBoards.portfolioSheet = portfolioSheet.jpegBuffer;
   }
@@ -1448,12 +1488,13 @@ export async function runAutonomousVisualStylist({
       max_tokens: 1150,
       response_format: buildAct2EditorSchema(lookTokens),
       timeoutMs: act2Budget,
-      ...(hasFallbacks ? { primaryTimeoutMs: Math.min(5_000, Math.max(2_500, Math.floor(act2Budget * 0.35))) } : {}),
-      providerTimeoutMs: Math.min(14_000, Math.max(4_000, act2Budget - 2_000)),
+      ...(hasFallbacks ? { hedgeDelayMs: 2_500 } : {}),
+      providerTimeoutMs: Math.min(18_000, Math.max(4_000, act2Budget - 2_000)),
       signal,
       parseJson: true,
       maxTransientRetries: 0,
     }).catch(() => ({ ok: false, error: 'editor_router_error' }));
+    timings.act2EditorMs = Math.max(0, Math.round(Date.now() - act2Started));
 
     visualEvents.push({
       stage: 'act2_portfolio_editor',
@@ -1500,6 +1541,7 @@ export async function runAutonomousVisualStylist({
   }
 
   // ── Act 2b: Parallel Visual Surgical Swaps + 1024x1024 Re-Verification ───
+  const act2bStarted = Date.now();
   const pinnedSet = new Set(requiredIds);
   let surgicalSwapsAttempted = 0;
   let surgicalSwapsAccepted = 0;
@@ -1552,6 +1594,7 @@ export async function runAutonomousVisualStylist({
       targetSlot,
       context,
       priceToBudgetCurrency,
+      photoCache: sharedCache,
       maxCandidates: 18,
     }).filter((cand) => {
       const cid = String(cand?.id || '');
@@ -1584,7 +1627,7 @@ export async function runAutonomousVisualStylist({
     while (progressed) {
       progressed = false;
       for (const job of slotJobs) {
-        if (job.candidates.length >= 6) continue;
+        if (job.candidates.length >= 10) continue;
         const pick = job.rankedPool.find((cand) => {
           const cid = String(cand?.id || '');
           const cbk = baseProductId(cid);
@@ -1642,8 +1685,18 @@ export async function runAutonomousVisualStylist({
     ].join('\n');
 
     const swapStarted = Date.now();
+    const swapRoute = act1Res?.model
+      ? {
+          model: act1Res.model,
+          provider: act1Res.provider || act1Route.provider,
+          allowFailover: true,
+          fallbacks: (act1Route.fallbacks || []).filter(
+            (f) => !(f.model === act1Res.model && f.provider === act1Res.provider),
+          ),
+        }
+      : act1Route;
     const swapRes = await router.callVisionModel({
-      ...act1Route,
+      ...swapRoute,
       prompt: swapPrompt,
       images: [{
         label: `1400x900 Visual Swap Board (3 kept outfit pieces + ${targetSlot} options):`,
@@ -1653,8 +1706,8 @@ export async function runAutonomousVisualStylist({
       temperature: 0.2,
       max_tokens: 700,
       response_format: buildSwapSchema(swapBoard.candidateTokens),
-      timeoutMs: Math.min(11_000, Math.max(2_000, remainingMs() - 3_500)),
-      providerTimeoutMs: Math.min(10_000, Math.max(2_000, remainingMs() - 3_500)),
+      timeoutMs: Math.min(16_000, Math.max(2_500, remainingMs() - 3_500)),
+      providerTimeoutMs: Math.min(14_000, Math.max(2_500, remainingMs() - 3_500)),
       signal,
       parseJson: true,
       maxTransientRetries: 0,
@@ -1717,12 +1770,25 @@ export async function runAutonomousVisualStylist({
     if (recheckBoard?.ok && Buffer.isBuffer(recheckBoard.jpegBuffer) && remainingMs() > 2_500 && !signal?.aborted) {
       const recheckStarted = Date.now();
       const recheckRoute = (editorSucceeded && editorModel)
-        ? { model: editorModel, provider: editorProvider, allowFailover: true, fallbacks: editorRoute.fallbacks || [] }
-        : editorRoute;
+        ? {
+            model: editorModel,
+            provider: editorProvider,
+            allowFailover: true,
+            fallbacks: (editorRoute.fallbacks || []).filter(
+              (f) => !(f.model === editorModel && f.provider === editorProvider),
+            ),
+          }
+        : (act1Res?.model
+            ? {
+                model: act1Res.model,
+                provider: act1Res.provider || act1Route.provider,
+                allowFailover: true,
+                fallbacks: (act1Route.fallbacks || []).filter(
+                  (f) => !(f.model === act1Res.model && f.provider === act1Res.provider),
+                ),
+              }
+            : editorRoute);
       const recheckBudget = Math.min(18_000, Math.max(3_500, remainingMs() - 1_000));
-      const recheckPrimaryCap = (!editorSucceeded && (recheckRoute.fallbacks?.length || 0) > 0)
-        ? { primaryTimeoutMs: Math.min(5_000, Math.max(2_000, Math.floor(recheckBudget * 0.35))) }
-        : {};
       const recheckRes = await router.callVisionModel({
         ...recheckRoute,
         prompt: [
@@ -1736,8 +1802,7 @@ export async function runAutonomousVisualStylist({
         max_tokens: 450,
         response_format: buildAct2EditorSchema(['L00']),
         timeoutMs: recheckBudget,
-        ...recheckPrimaryCap,
-        providerTimeoutMs: Math.min(12_000, Math.max(3_000, recheckBudget - 500)),
+        providerTimeoutMs: Math.min(14_000, Math.max(3_000, recheckBudget - 500)),
         signal,
         parseJson: true,
         maxTransientRetries: 0,
@@ -1871,6 +1936,9 @@ export async function runAutonomousVisualStylist({
     };
     if (recheckRev) reviewsByIndex.set(i, recheckRev);
   }
+  timings.act2bSwapsMs = runnableSwapJobs.length > 0
+    ? Math.max(0, Math.round(Date.now() - act2bStarted))
+    : 0;
 
   // ── Final Quality Gate (Never pad a genuinely weak look) ──────────────────
   const finalEntries = [];
@@ -1973,6 +2041,7 @@ export async function runAutonomousVisualStylist({
     surgicalSwapsAccepted,
     editorScores: finalEntries.map(({ rev }) => (rev ? rev.score : null)),
     ...(rejected.length > 0 ? { act1RejectedReasons: rejected } : {}),
+    timings: { ...timings },
     latencyMs: Date.now() - startedAt,
     visualReviewCoverage: {
       mode: 'displayed_deck',

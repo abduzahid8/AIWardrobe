@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { POST, GET, stylist6CreativeServerConfig, stylist6ComputeBudgetMs, STYLIST6_RENDER_CANARY_BUDGET_MS } from '../api/stylist6-generate-outfits.ts';
+import fs from 'node:fs';
+import { POST, GET, stylist6CreativeServerConfig, stylist6ComputeBudgetMs, STYLIST6_RENDER_CANARY_BUDGET_MS, stylist6FastVisualModeEnabled } from '../api/stylist6-generate-outfits.ts';
 import { STYLIST6_CLOUD_VERSION } from '../../stylist6/cloud_handler.mjs';
 
 test('route and handler report the identical engine version', async () => {
@@ -87,4 +88,20 @@ test('Render-only Stylist 6 compute budget cannot be forged by clients or Vercel
   assert.equal(stylist6ComputeBudgetMs({renderCanary:true}),72000);
   assert.ok(STYLIST6_RENDER_CANARY_BUDGET_MS < 85000,
     'signed Supabase Render proxy must still have time to read complete JSON');
+});
+
+test('route allowlists GEMINI_API_KEY and enables fastVisualMode when GEMINI_API_KEY or OPENROUTER_API_KEY is configured', () => {
+  const routeSource = fs.readFileSync(new URL('../api/stylist6-generate-outfits.ts', import.meta.url), 'utf8');
+  assert.match(routeSource, /GEMINI_API_KEY:\s*envOf\('GEMINI_API_KEY'\)/);
+
+  const savedFlag = process.env.STYLIST6_FAST_VISUAL_MODE;
+  delete process.env.STYLIST6_FAST_VISUAL_MODE;
+  try {
+    assert.equal(stylist6FastVisualModeEnabled(''), false);
+    assert.equal(stylist6FastVisualModeEnabled('', 'AIzaSyTestGeminiKey0123456789'), true);
+    assert.equal(stylist6FastVisualModeEnabled('sk-or-v1-test-openrouter-0123456'), true);
+  } finally {
+    if (savedFlag === undefined) delete process.env.STYLIST6_FAST_VISUAL_MODE;
+    else process.env.STYLIST6_FAST_VISUAL_MODE = savedFlag;
+  }
 });

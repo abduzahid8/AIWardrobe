@@ -6,6 +6,7 @@ import {
   DEFAULT_NVIDIA_VISION_MODEL,
   DEFAULT_NVIDIA_TEXT_MODEL,
   DEFAULT_OPENROUTER_VISION_MODEL,
+  DEFAULT_GEMINI_VISION_MODEL,
   DEFAULT_GEMMA_VISION_MODEL,
   PROVIDER_ENDPOINTS,
   createProviderRouter,
@@ -13,6 +14,7 @@ import {
   createCircuitBreaker,
   createAdaptiveSemaphore,
   normalizeProviderPayload,
+  resolveModelSpec,
   callVisionModel,
   callTextModel,
   selectCrossLabModel,
@@ -22,6 +24,7 @@ import {
 
 const NVIDIA_KEY = 'nvapi-test-router-key-0123456789abcdef';
 const OPENROUTER_KEY = 'sk-or-v1-test-router-key-0123456789abcdef';
+const GEMINI_KEY = 'AIzaSyTestGeminiRouterKey0123456789';
 
 const okJson = (content, usage = { prompt_tokens: 400, completion_tokens: 120, total_tokens: 520 }) =>
   Response.json({
@@ -411,4 +414,275 @@ test('per-model fast-probe timeout cools down Kimi without tripping NVIDIA break
   assert.equal(sharedA, sharedB);
   assert.notEqual(sharedA, isolated);
   resetDefaultProviderRouter();
+});
+
+test('direct Google Gemini OpenAI-compatible provider routes fast vision, strips NVIDIA-only kwargs, and keys shared router cache', async () => {
+  assert.equal(PROVIDER_ENDPOINTS.gemini, 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions');
+  assert.equal(DEFAULT_GEMINI_VISION_MODEL, 'gemini-2.5-flash');
+  const spec = resolveModelSpec('gemini-2.5-flash');
+  assert.equal(spec.provider, 'gemini');
+  assert.equal(spec.family, 'gemini');
+  assert.equal(spec.lab, 'google');
+  assert.equal(spec.supportsVision, true);
+  assert.equal(spec.supportsText, true);
+  assert.equal(spec.supportsJsonSchema, true);
+  assert.equal(spec.defaultTimeoutMs, 10_000);
+  assert.equal(spec.crossLabRank, 8);
+
+  const geminiPayload = normalizeProviderPayload('gemini-2.5-flash', 'gemini', {
+    messages: [{ role: 'system', content: '/no_think' }, { role: 'user', content: 'Compose outfits' }],
+    chat_template_kwargs: { enable_thinking: false },
+    response_format: { type: 'json_schema', json_schema: { name: 'outfits', strict: true, schema: { type: 'object' } } },
+  });
+  assert.equal(Object.hasOwn(geminiPayload, 'chat_template_kwargs'), false);
+  assert.equal(geminiPayload.messages.length, 1);
+  assert.equal(geminiPayload.response_format.type, 'json_schema');
+
+  const seen = [];
+  const router = createProviderRouter({
+    env: { GEMINI_API_KEY: GEMINI_KEY },
+    nvidiaApiKey: NVIDIA_KEY,
+    openrouterApiKey: OPENROUTER_KEY,
+    fetchImpl: async (url, init) => {
+      const body = JSON.parse(init.body);
+      seen.push({ url, model: body.model, auth: init.headers.Authorization });
+      return okJson({ ok: true });
+    },
+  });
+  assert.equal(router.isProviderConfigured('gemini'), true);
+
+  const res = await router.callVisionModel({
+    preferCrossLabFastVision: true,
+    prompt: 'Inspect showroom',
+    parseJson: true,
+    maxTransientRetries: 0,
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.provider, 'gemini');
+  assert.equal(res.model, 'gemini-2.5-flash');
+  assert.equal(seen[0].url, PROVIDER_ENDPOINTS.gemini);
+  assert.equal(seen[0].auth, `Bearer ${GEMINI_KEY}`);
+
+  // getSharedProviderRouter separates cache entries by geminiApiKey
+  resetDefaultProviderRouter();
+  const s1 = getSharedProviderRouter({ nvidiaApiKey: NVIDIA_KEY, geminiApiKey: GEMINI_KEY });
+  const s2 = getSharedProviderRouter({ nvidiaApiKey: NVIDIA_KEY, geminiApiKey: GEMINI_KEY });
+  const s3 = getSharedProviderRouter({ nvidiaApiKey: NVIDIA_KEY, geminiApiKey: 'AIzaSyDifferentGeminiKey0123456789' });
+  assert.equal(s1, s2);
+  assert.notEqual(s1, s3);
+  resetDefaultProviderRouter();
+});
+
+test('HTTP 404/410 cools down retired model for 30m and HTTP 401/402/403 trips breaker for 5m without altering 503 cooldown', async () => {
+  let now = 50_000;
+  const gemmaAndNemotronSeen = [];
+  const router410 = createProviderRouter({
+    nvidiaApiKey: NVIDIA_KEY,
+    openrouterApiKey: '',
+    nowFn: () => now,
+    fetchImpl: async (_url, init) => {
+      const body = JSON.parse(init.body);
+      gemmaAndNemotronSeen.push(body.model);
+      if (body.model === DEFAULT_GEMMA_VISION_MODEL) {
+        return new Response('model retired', { status: 410 });
+      }
+      return okJson({ ok: true, model: body.model });
+    },
+  });
+
+  // First call hits retired Gemma 4 (410) and fails over to Nemotron without tripping NVIDIA breaker
+  const first = await router410.callVisionModel({
+    model: DEFAULT_GEMMA_VISION_MODEL,
+    provider: 'nvidia',
+    fallbacks: [{ model: DEFAULT_NVIDIA_VISION_MODEL, provider: 'nvidia' }],
+    prompt: 'Inspect look',
+    allowFailover: false,
+    maxTransientRetries: 0,
+  });
+  assert.equal(first.ok, true);
+  assert.equal(first.model, DEFAULT_NVIDIA_VISION_MODEL);
+  assert.equal(router410.getProviderHealth().providers.nvidia.state, 'closed');
+
+  // Within 30 minutes, Gemma 4 is skipped completely (0 HTTP requests to Gemma)
+  gemmaAndNemotronSeen.length = 0;
+  now += 15 * 60_000;
+  const second = await router410.callVisionModel({
+    model: DEFAULT_GEMMA_VISION_MODEL,
+    provider: 'nvidia',
+    fallbacks: [{ model: DEFAULT_NVIDIA_VISION_MODEL, provider: 'nvidia' }],
+    prompt: 'Inspect look 2',
+    allowFailover: false,
+    maxTransientRetries: 0,
+  });
+  assert.equal(second.ok, true);
+  assert.deepEqual(gemmaAndNemotronSeen, [DEFAULT_NVIDIA_VISION_MODEL]);
+
+  // After 30 minutes elapse, Gemma 4 cooldown expires
+  gemmaAndNemotronSeen.length = 0;
+  now += 15 * 60_000 + 1;
+  await router410.callVisionModel({
+    model: DEFAULT_GEMMA_VISION_MODEL,
+    provider: 'nvidia',
+    fallbacks: [{ model: DEFAULT_NVIDIA_VISION_MODEL, provider: 'nvidia' }],
+    prompt: 'Inspect look 3',
+    allowFailover: false,
+    maxTransientRetries: 0,
+  });
+  assert.equal(gemmaAndNemotronSeen[0], DEFAULT_GEMMA_VISION_MODEL);
+
+  // HTTP 402 trips OpenRouter breaker immediately with 5-minute cooldown, while 503 uses default 30s cooldown
+  let nowBreaker = 100_000;
+  const routerBilling = createProviderRouter({
+    nvidiaApiKey: NVIDIA_KEY,
+    openrouterApiKey: OPENROUTER_KEY,
+    nowFn: () => nowBreaker,
+    circuitFailureThreshold: 2,
+    circuitCooldownMs: 30_000,
+    fetchImpl: async (url) => (
+      url === PROVIDER_ENDPOINTS.openrouter
+        ? new Response('out of credits', { status: 402 })
+        : new Response('overloaded', { status: 503 })
+    ),
+  });
+  await routerBilling.callVisionModel({
+    model: DEFAULT_OPENROUTER_VISION_MODEL,
+    provider: 'openrouter',
+    allowFailover: false,
+    maxTransientRetries: 0,
+  });
+  const orSnap = routerBilling.getProviderHealth().providers.openrouter;
+  assert.equal(orSnap.state, 'open');
+  assert.equal(orSnap.cooldownRemainingMs, 5 * 60_000);
+
+  await routerBilling.callVisionModel({
+    model: DEFAULT_NVIDIA_VISION_MODEL,
+    provider: 'nvidia',
+    allowFailover: false,
+    maxTransientRetries: 0,
+  });
+  await routerBilling.callVisionModel({
+    model: DEFAULT_NVIDIA_VISION_MODEL,
+    provider: 'nvidia',
+    allowFailover: false,
+    maxTransientRetries: 0,
+  });
+  const nvSnap = routerBilling.getProviderHealth().providers.nvidia;
+  assert.equal(nvSnap.state, 'open');
+  assert.equal(nvSnap.cooldownRemainingMs, 30_000);
+});
+
+test('opt-in hedged failover races chain[1] after hedgeDelayMs, aborts loser, cools slow chain[0], and falls back through chain[2..]', async () => {
+  // 1. chain[0] stalls past hedgeDelayMs -> chain[1] wins in parallel, aborts chain[0], cools down chain[0]
+  const seen1 = [];
+  let abortedChain0 = false;
+  const router1 = createProviderRouter({
+    nvidiaApiKey: NVIDIA_KEY,
+    openrouterApiKey: '',
+    modelCooldownMs: 60_000,
+    fetchImpl: async (_url, init) => {
+      const body = JSON.parse(init.body);
+      seen1.push(body.model);
+      if (body.model === DEFAULT_KIMI_VISION_MODEL) {
+        return new Promise((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => {
+            abortedChain0 = true;
+            reject(new Error('aborted'));
+          }, { once: true });
+        });
+      }
+      return okJson({ winner: body.model });
+    },
+  });
+
+  const hedgedWin = await router1.callVisionModel({
+    model: DEFAULT_KIMI_VISION_MODEL,
+    provider: 'nvidia',
+    fallbacks: [{ model: DEFAULT_NVIDIA_VISION_MODEL, provider: 'nvidia' }],
+    allowFailover: false,
+    hedgeDelayMs: 25,
+    prompt: 'Hedge test',
+    parseJson: true,
+    maxTransientRetries: 0,
+  });
+  assert.equal(hedgedWin.ok, true);
+  assert.equal(hedgedWin.failedOver, true);
+  assert.equal(hedgedWin.model, DEFAULT_NVIDIA_VISION_MODEL);
+  assert.equal(abortedChain0, true);
+  assert.equal(router1.semaphore.stats().inFlight, 0);
+
+  // Subsequent call skips cooled-down Kimi immediately
+  seen1.length = 0;
+  const postCooldown = await router1.callVisionModel({
+    model: DEFAULT_KIMI_VISION_MODEL,
+    provider: 'nvidia',
+    fallbacks: [{ model: DEFAULT_NVIDIA_VISION_MODEL, provider: 'nvidia' }],
+    allowFailover: false,
+    hedgeDelayMs: 25,
+    prompt: 'Hedge test 2',
+    parseJson: true,
+    maxTransientRetries: 0,
+  });
+  assert.equal(postCooldown.ok, true);
+  assert.deepEqual(seen1, [DEFAULT_NVIDIA_VISION_MODEL]);
+
+  // 2. chain[0] finishes before hedgeDelayMs -> chain[1] never launched
+  const seen2 = [];
+  const router2 = createProviderRouter({
+    nvidiaApiKey: NVIDIA_KEY,
+    openrouterApiKey: '',
+    fetchImpl: async (_url, init) => {
+      const body = JSON.parse(init.body);
+      seen2.push(body.model);
+      return okJson({ fast: true });
+    },
+  });
+  const fastPrimary = await router2.callVisionModel({
+    model: DEFAULT_KIMI_VISION_MODEL,
+    provider: 'nvidia',
+    fallbacks: [{ model: DEFAULT_NVIDIA_VISION_MODEL, provider: 'nvidia' }],
+    allowFailover: false,
+    hedgeDelayMs: 200,
+    prompt: 'Fast primary test',
+    parseJson: true,
+    maxTransientRetries: 0,
+  });
+  assert.equal(fastPrimary.ok, true);
+  assert.equal(fastPrimary.failedOver, false);
+  assert.deepEqual(seen2, [DEFAULT_KIMI_VISION_MODEL]);
+
+  // 3. Both chain[0] and chain[1] fail -> sequential continuation through chain[2..]
+  const seen3 = [];
+  const router3 = createProviderRouter({
+    nvidiaApiKey: NVIDIA_KEY,
+    openrouterApiKey: OPENROUTER_KEY,
+    fetchImpl: async (_url, init) => {
+      const body = JSON.parse(init.body);
+      seen3.push(body.model);
+      if (body.model === DEFAULT_KIMI_VISION_MODEL) {
+        await new Promise((r) => setTimeout(r, 35));
+        return new Response('kimi err', { status: 503 });
+      }
+      if (body.model === DEFAULT_GEMMA_VISION_MODEL) {
+        return new Response('gemma retired', { status: 410 });
+      }
+      return okJson({ rescuedBy: body.model });
+    },
+  });
+  const tailWin = await router3.callVisionModel({
+    model: DEFAULT_KIMI_VISION_MODEL,
+    provider: 'nvidia',
+    fallbacks: [
+      { model: DEFAULT_GEMMA_VISION_MODEL, provider: 'nvidia' },
+      { model: DEFAULT_NVIDIA_VISION_MODEL, provider: 'nvidia' },
+    ],
+    allowFailover: false,
+    hedgeDelayMs: 15,
+    prompt: 'Chain tail test',
+    parseJson: true,
+    maxTransientRetries: 0,
+  });
+  assert.equal(tailWin.ok, true);
+  assert.equal(tailWin.model, DEFAULT_NVIDIA_VISION_MODEL);
+  assert.equal(tailWin.failedOver, true);
+  assert.deepEqual(seen3, [DEFAULT_KIMI_VISION_MODEL, DEFAULT_GEMMA_VISION_MODEL, DEFAULT_NVIDIA_VISION_MODEL]);
 });

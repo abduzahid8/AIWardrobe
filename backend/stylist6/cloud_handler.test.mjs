@@ -10,6 +10,9 @@ import {
   mapCloudVisualStatus,
   projectWardrobeItem,
   fitVisualBytesCloud,
+  resolveProductAsset,
+  resolveCloudVisualAsset,
+  resetCloudPerformanceCaches,
   STYLIST6_CLOUD_VERSION,
   fashionSlateDecisionBudgetMs,
   prewarmProductPhotos,
@@ -2972,4 +2975,396 @@ test('Phase 11 deployed cloud parity: handleStylist6CloudGenerate runs Autonomou
   });
   assert.equal(autonomousCalledUnderKillSwitch, 0, 'STYLIST6_AUTONOMOUS_VISUAL_ENABLED=false must skip Autonomous Visual Stylist');
   assert.equal(res2.status, 200);
+});
+
+test('pre-AI waterfalls run in parallel for unbudgeted and budgeted requests without delaying discovery on cold CBU', async () => {
+  const todayUz = new Date(Date.now() + 5 * 3600 * 1000).toISOString().slice(0, 10);
+  const fxSnap = {
+    id: `CBU:${todayUz}:12800:13600:16100`,
+    source: 'CBU',
+    asOf: todayUz,
+    fetchedAt: new Date().toISOString(),
+    uzsPerUnit: { UZS: 1, USD: 12800, EUR: 13600, GBP: 16100 },
+  };
+
+  // 1. Unbudgeted catalog: fetchShopRows, fetchBudgetFxSnapshot, fetchFeedbackTaste start together;
+  //    fetchVisualProfiles, fetchPhotoCacheRows, fetchCatalogVisualQuality start together.
+  const startedWave1 = new Set();
+  const startedWave2 = new Set();
+  let releaseWave1, releaseWave2;
+  const gateWave1 = new Promise((r) => { releaseWave1 = r; });
+  const gateWave2 = new Promise((r) => { releaseWave2 = r; });
+  const checkWave1 = () => { if (startedWave1.size === 3) releaseWave1(); };
+  const checkWave2 = () => { if (startedWave2.size === 3) releaseWave2(); };
+
+  const base1 = makeIo({ shopRows: SHOP });
+  const unbudgetedBody = JSON.stringify({
+    request: { ...baseRequest, enableVisual: false, generationRequestId: 'parallel-unbudgeted-1' },
+  });
+  const unbudgetedSig = await signStylistTransport({ secret: SECRET, body: unbudgetedBody, authorization: `Bearer ${JWT}` });
+  const res1 = await handleStylist6CloudGenerate({
+    method: 'POST',
+    headers: { authorization: `Bearer ${JWT}`, ...unbudgetedSig },
+    bodyText: unbudgetedBody,
+    env: {
+      ...env,
+      STYLIST6_PHOTO_FIRST_COMPOSER_ENABLED: 'true',
+      STYLIST6_PHOTO_ASSETS_READY: 'source-hash-verified',
+    },
+    io: {
+      ...base1.io,
+      async fetchShopRows() {
+        startedWave1.add('shop');
+        checkWave1();
+        await gateWave1;
+        return SHOP;
+      },
+      async fetchBudgetFxSnapshot() {
+        startedWave1.add('fx');
+        checkWave1();
+        await gateWave1;
+        return fxSnap;
+      },
+      async fetchFeedbackTaste() {
+        startedWave1.add('feedback');
+        checkWave1();
+        await gateWave1;
+        return [];
+      },
+      async fetchVisualProfiles() {
+        startedWave2.add('profiles');
+        checkWave2();
+        await gateWave2;
+        return [];
+      },
+      async fetchPhotoCacheRows() {
+        startedWave2.add('photoCache');
+        checkWave2();
+        await gateWave2;
+        return [];
+      },
+      async fetchCatalogVisualQuality() {
+        startedWave2.add('quality');
+        checkWave2();
+        await gateWave2;
+        return [];
+      },
+    },
+    timeoutMs: 10_000,
+  });
+  assert.equal(res1.status, 200);
+  assert.equal(startedWave1.size, 3, 'unbudgeted discovery, FX, and feedback must all start concurrently');
+  assert.equal(startedWave2.size, 3, 'visual profiles, photo cache, and visual quality must all run in one Promise.all');
+
+  // 2. Budgeted mixed: fetchBudgetFxSnapshot, fetchWardrobeRows, fetchFeedbackTaste start concurrently BEFORE fetchShopRows
+  const preShopStarted = new Set();
+  let releasePreShop;
+  const gatePreShop = new Promise((r) => { releasePreShop = r; });
+  const checkPreShop = () => { if (preShopStarted.size === 3) releasePreShop(); };
+  let shopSawFx = false;
+  const base2 = makeIo({ shopRows: SHOP, wardrobeRows: WARDROBE });
+  const budgetedBody = JSON.stringify({
+    request: {
+      ...baseRequest,
+      sourceMode: 'mixed',
+      budget: { amount: 2500000, currency: 'UZS' },
+      generationRequestId: 'parallel-budgeted-2',
+    },
+  });
+  const budgetedSig = await signStylistTransport({ secret: SECRET, body: budgetedBody, authorization: `Bearer ${JWT}` });
+  const res2 = await handleStylist6CloudGenerate({
+    method: 'POST',
+    headers: { authorization: `Bearer ${JWT}`, ...budgetedSig },
+    bodyText: budgetedBody,
+    env,
+    io: {
+      ...base2.io,
+      async fetchBudgetFxSnapshot() {
+        preShopStarted.add('fx');
+        checkPreShop();
+        await gatePreShop;
+        return fxSnap;
+      },
+      async fetchWardrobeRows() {
+        preShopStarted.add('wardrobe');
+        checkPreShop();
+        await gatePreShop;
+        return WARDROBE;
+      },
+      async fetchFeedbackTaste() {
+        preShopStarted.add('feedback');
+        checkPreShop();
+        await gatePreShop;
+        return [];
+      },
+      async fetchShopRows(_seed, context) {
+        shopSawFx = Boolean(context?.rates?.USD === 12800);
+        return SHOP;
+      },
+    },
+    timeoutMs: 10_000,
+  });
+  assert.equal(res2.status, 200);
+  assert.equal(preShopStarted.size, 3, 'budgeted FX, wardrobe, and feedback must run concurrently before shop discovery');
+  assert.equal(shopSawFx, true, 'budgeted shop discovery must still receive validated CBU FX rates');
+});
+
+test('rawBytesOnly skips throwaway JPEG re-encode while enforcing HOST_ALLOWLIST, size caps, and cross-request coalescing', async () => {
+  resetCloudPerformanceCaches();
+  const webpBytes = await sharp({
+    create: { width: 320, height: 400, channels: 3, background: { r: 90, g: 110, b: 130 } },
+  }).webp().toBuffer();
+  const allowedUrl = 'https://geox-cdn.thron.com/raw-speed-check.webp';
+
+  // 1. rawBytesOnly: true returns original WebP bytes & sha256 without JPEG re-encode
+  const reqCache = new Map();
+  let fetches = 0;
+  const rawAsset = await resolveProductAsset(
+    allowedUrl,
+    reqCache,
+    async (_u, opts) => {
+      fetches++;
+      assert.equal(opts.redirect, 'error');
+      return new Response(webpBytes, { status: 200, headers: { 'Content-Type': 'image/webp' } });
+    },
+    { rawBytesOnly: true },
+  );
+  assert.equal(fetches, 1);
+  assert.equal(Buffer.compare(rawAsset.bytes, webpBytes), 0, 'rawBytesOnly must return exact raw bytes without JPEG re-encode');
+  assert.equal(rawAsset.sha256, createHash('sha256').update(webpBytes).digest('hex'));
+
+  // 2. Sharing reqCache between rawBytesOnly: true and false keeps fitted JPEG isolated for legacy visual_critic_hosted callers
+  const fittedAsset = await resolveProductAsset(
+    allowedUrl,
+    reqCache,
+    async () => {
+      fetches++;
+      return new Response(webpBytes, { status: 200, headers: { 'Content-Type': 'image/webp' } });
+    },
+    { rawBytesOnly: false },
+  );
+  assert.equal(fetches, 2);
+  assert.equal(fittedAsset.bytes[0], 0xff);
+  assert.equal(fittedAsset.bytes[1], 0xd8, 'rawBytesOnly: false must still re-encode WebP to JPEG');
+
+  // 3. SSRF HOST_ALLOWLIST, HTTPS, and 4 MiB cap are strictly enforced in rawBytesOnly: true
+  await assert.rejects(
+    resolveCloudVisualAsset({ id: 'bad-host', imageUrl: 'https://evil.invalid/photo.jpg' }, { rawBytesOnly: true, fetchImpl: async () => new Response(webpBytes) }),
+    (err) => err.mediaFailure === 'host_not_allowlisted',
+  );
+  await assert.rejects(
+    resolveCloudVisualAsset({ id: 'bad-proto', imageUrl: 'http://geox-cdn.thron.com/photo.jpg' }, { rawBytesOnly: true, fetchImpl: async () => new Response(webpBytes) }),
+    (err) => err.mediaFailure === 'host_not_allowlisted',
+  );
+  await assert.rejects(
+    resolveCloudVisualAsset(
+      { id: 'oversize', imageUrl: 'https://geox-cdn.thron.com/huge.webp' },
+      {
+        rawBytesOnly: true,
+        fetchImpl: async () => new Response('x', { status: 200, headers: { 'Content-Length': String(4 * 1024 * 1024 + 1) } }),
+      },
+    ),
+    (err) => err.mediaFailure === 'oversize',
+  );
+
+  // 4. Cross-request in-flight coalescing via process-wide Map when !fetchImpl
+  const origFetch = globalThis.fetch;
+  let sharedFetchCount = 0;
+  let releaseShared;
+  const sharedGate = new Promise((r) => { releaseShared = r; });
+  try {
+    globalThis.fetch = async () => {
+      sharedFetchCount += 1;
+      await sharedGate;
+      return new Response(webpBytes, { status: 200, headers: { 'Content-Type': 'image/webp' } });
+    };
+    const p1 = resolveProductAsset('https://geox-cdn.thron.com/coalesced.webp', new Map(), undefined, { rawBytesOnly: true });
+    const p2 = resolveProductAsset('https://geox-cdn.thron.com/coalesced.webp', new Map(), undefined, { rawBytesOnly: true });
+    assert.equal(sharedFetchCount, 1, 'concurrent cross-request downloads without fetchImpl must coalesce');
+    releaseShared();
+    const [r1, r2] = await Promise.all([p1, p2]);
+    assert.equal(Buffer.compare(r1.bytes, webpBytes), 0);
+    assert.equal(Buffer.compare(r2.bytes, webpBytes), 0);
+  } finally {
+    globalThis.fetch = origFetch;
+    resetCloudPerformanceCaches();
+  }
+});
+
+test('createCloudIo reuses Supabase clients, caches visual profiles with drift rejection, and isolates custom-fetchImpl tests', async () => {
+  resetCloudPerformanceCaches();
+
+  // 1. Reuse one anonClient and one adminClient instance
+  let anonCreates = 0;
+  let adminCreates = 0;
+  const mockSupabase = {
+    createClient(_url, key) {
+      if (key === 'anon-reuse') anonCreates += 1;
+      else adminCreates += 1;
+      return {
+        auth: { getUser: async () => ({ data: { user: { id: 'u-reuse' } }, error: null }) },
+        rpc: async (name) => {
+          if (name === 'increment_rate_bucket') return { data: 1, error: null };
+          if (name === 'claim_stylist6_request') return { data: [{ duplicate: false, status_code: 0, outcome_code: '' }], error: null };
+          return { data: true, error: null };
+        },
+      };
+    },
+  };
+  const reuseIo = createCloudIo({
+    url: 'https://reuse.supabase.example',
+    anonKey: 'anon-reuse',
+    serviceKey: 'service-reuse',
+    supabaseJs: mockSupabase,
+  });
+  await reuseIo.verifyUser('jwt-1');
+  await reuseIo.verifyUser('jwt-2');
+  await reuseIo.checkRate('u-reuse');
+  await reuseIo.claimRequest('u-reuse', 'req-1', 'fp-1');
+  await reuseIo.debitQuota('u-reuse', 'req-1');
+  await reuseIo.finishRequest('u-reuse', 'req-1', 200, 'complete');
+  assert.equal(anonCreates, 1, 'anonClient must be created once and reused');
+  assert.equal(adminCreates, 1, 'adminClient must be created once and reused');
+
+  // 2. Visual profile cache hits only query missing IDs & hydrateProfiles still rejects source drift
+  const rowA = { ...shopRow('vp-a', 'top'), name: 'White Cotton Shirt' };
+  const rowB = { ...shopRow('vp-b', 'bottom'), name: 'Navy Wool Trousers' };
+  const profA = {
+    product_id: 'vp-a',
+    version: 1,
+    source_hash: sourceHash(rowA),
+    image_url: rowA.image_url,
+    profile: { version: 1, model: 'google/siglip2-base-patch16-224', revision: 'r1', imageUrl: rowA.image_url, sourceHash: sourceHash(rowA), imageSha256: 'a'.repeat(64), attributes: { color: { value: 'white', confidence: 0.95, margin: 0.5, evidence: 'image-model' } } },
+  };
+  const profB = {
+    product_id: 'vp-b',
+    version: 1,
+    source_hash: sourceHash(rowB),
+    image_url: rowB.image_url,
+    profile: { version: 1, model: 'google/siglip2-base-patch16-224', revision: 'r1', imageUrl: rowB.image_url, sourceHash: sourceHash(rowB), imageSha256: 'b'.repeat(64), attributes: { color: { value: 'navy', confidence: 0.95, margin: 0.5, evidence: 'image-model' } } },
+  };
+  const queriedIds = [];
+  const origFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url) => {
+      const parsed = new URL(String(url));
+      const inClause = parsed.searchParams.get('product_id') || '';
+      queriedIds.push(inClause);
+      const out = [];
+      if (inClause.includes('"vp-a"')) out.push(profA);
+      if (inClause.includes('"vp-b"')) out.push(profB);
+      return Response.json(out);
+    };
+    const vpIo = createCloudIo({
+      url: 'https://vp-cache.supabase.example',
+      anonKey: 'anon-vp',
+      serviceKey: 'service-vp',
+      supabaseJs: {},
+    });
+    const first = await vpIo.fetchVisualProfiles(['vp-a']);
+    assert.equal(first.length, 1);
+    assert.equal(queriedIds.length, 1);
+
+    // Second call with ['vp-a', 'vp-b'] across a fresh createCloudIo (warm instance simulation) queries ONLY 'vp-b'
+    const vpIoWarm = createCloudIo({
+      url: 'https://vp-cache.supabase.example',
+      anonKey: 'anon-vp',
+      serviceKey: 'service-vp',
+      supabaseJs: {},
+    });
+    const second = await vpIoWarm.fetchVisualProfiles(['vp-a', 'vp-b']);
+    assert.equal(second.length, 2);
+    assert.equal(queriedIds.length, 2);
+    assert.equal(queriedIds[1].includes('"vp-a"'), false, 'cached vp-a must not be re-queried');
+    assert.equal(queriedIds[1].includes('"vp-b"'), true, 'missing vp-b must be queried');
+
+    // Drift rejection: mutate rowA image_url -> hydrateProfiles still verifies exact image_url & source_hash
+    const driftedRowA = { ...rowA, image_url: 'https://example.com/images/vp-a-changed.jpg' };
+    const hydrated = hydrateProfiles([driftedRowA, { ...rowB }], second);
+    assert.deepEqual(hydrated, { fetched: 2, attached: 1, drifted: 1 });
+  } finally {
+    globalThis.fetch = origFetch;
+    resetCloudPerformanceCaches();
+  }
+
+  // 3. Test isolation: custom fetchImpl bypasses process-wide defaultSharedPhotoByteCache
+  const sampleBytes = await sharp({ create: { width: 200, height: 200, channels: 3, background: '#334455' } }).jpeg({ quality: 85 }).toBuffer();
+  const prod = { id: 'iso-1', imageUrl: 'https://geox-cdn.thron.com/isolated-item.jpg' };
+  let customFetchCalls = 0;
+  const customFetch = async () => {
+    customFetchCalls += 1;
+    return new Response(sampleBytes, { status: 200, headers: { 'Content-Type': 'image/jpeg' } });
+  };
+  await resolveCloudVisualAsset(prod, { fetchImpl: customFetch, rawBytesOnly: true });
+  await resolveCloudVisualAsset(prod, { fetchImpl: customFetch, rawBytesOnly: true });
+  assert.equal(customFetchCalls, 2, 'custom fetchImpl without shared photoByteCache must not leak across calls');
+
+  // 4. GEMINI_API_KEY forwarding into canRunAutonomousVisual + runAutonomousVisualStylist + handleSwapSlotAction
+  const geminiShop = [
+    { ...shopRow('g-top-1', 'top', 100000), name: 'White Poplin Dress Shirt', fashion_slot: 'top', fashion_subtype: 'dress-shirt', color: 'white' },
+    { ...shopRow('g-top-2', 'top', 110000), name: 'Sky Blue Cotton Oxford Shirt', fashion_slot: 'top', fashion_subtype: 'shirt', color: 'blue' },
+    { ...shopRow('g-top-3', 'top', 120000), name: 'Cream Fine Knit Polo', fashion_slot: 'top', fashion_subtype: 'polo', color: 'cream' },
+    { ...shopRow('g-outer-1', 'outerwear', 260000), name: 'Navy Wool Tailored Blazer', fashion_slot: 'outerwear', fashion_subtype: 'blazer', color: 'navy' },
+    { ...shopRow('g-outer-2', 'outerwear', 240000), name: 'Charcoal Cashmere Cardigan', fashion_slot: 'outerwear', fashion_subtype: 'cardigan', color: 'charcoal' },
+    { ...shopRow('g-outer-3', 'outerwear', 290000), name: 'Olive Wool Overshirt', fashion_slot: 'outerwear', fashion_subtype: 'overshirt', color: 'olive' },
+    { ...shopRow('g-bot-1', 'bottom', 160000), name: 'Charcoal Tailored Wool Trousers', fashion_slot: 'bottom', fashion_subtype: 'tailored-trouser', color: 'charcoal' },
+    { ...shopRow('g-bot-2', 'bottom', 140000), name: 'Navy Pleated Tailored Trousers', fashion_slot: 'bottom', fashion_subtype: 'tailored-trouser', color: 'navy' },
+    { ...shopRow('g-bot-3', 'bottom', 130000), name: 'Stone Cotton Chinos', fashion_slot: 'bottom', fashion_subtype: 'chino', color: 'beige' },
+    { ...shopRow('g-shoe-1', 'shoes', 220000), name: 'Black Calf Leather Oxfords', fashion_slot: 'shoes', fashion_subtype: 'oxford', color: 'black' },
+    { ...shopRow('g-shoe-2', 'shoes', 210000), name: 'Brown Suede Penny Loafers', fashion_slot: 'shoes', fashion_subtype: 'loafer', color: 'brown' },
+    { ...shopRow('g-shoe-3', 'shoes', 195000), name: 'Espresso Leather Derbies', fashion_slot: 'shoes', fashion_subtype: 'derby', color: 'brown' },
+  ];
+  let seenGeminiKey = '';
+  let seenRouterHasGemini = false;
+  const gemBody = JSON.stringify({
+    request: { ...baseRequest, enableVisual: true, generationRequestId: 'gemini-forward-1' },
+  });
+  const gemSig = await signStylistTransport({ secret: SECRET, body: gemBody, authorization: `Bearer ${JWT}` });
+  const gemIo = makeIo({ shopRows: geminiShop });
+  const gemRes = await handleStylist6CloudGenerate({
+    method: 'POST',
+    headers: { authorization: `Bearer ${JWT}`, ...gemSig },
+    bodyText: gemBody,
+    env: { ...env, GEMINI_API_KEY: 'AIzaSyTestGeminiKey0123456789abcdef' },
+    io: {
+      ...gemIo.io,
+      autonomousStylist: async (opts) => {
+        seenGeminiKey = opts.geminiApiKey;
+        seenRouterHasGemini = Boolean(opts.providerRouter);
+        return { status: 'fallback', reason: 'test_probe' };
+      },
+    },
+    fetchImpl: customFetch,
+    timeoutMs: 75_000,
+  });
+  assert.equal(gemRes.status, 200);
+  assert.equal(seenGeminiKey, 'AIzaSyTestGeminiKey0123456789abcdef');
+  assert.equal(seenRouterHasGemini, true);
+
+  let swapSawProviderRouter = false;
+  const swapBody = JSON.stringify({
+    action: 'swap_slot',
+    request: {
+      outfit: gemRes.body.outfits[0],
+      targetSlot: 'shoes',
+      context: { ...baseRequest },
+    },
+  });
+  const swapSig = await signStylistTransport({ secret: SECRET, body: swapBody, authorization: `Bearer ${JWT}` });
+  const swapRes = await handleStylist6CloudGenerate({
+    method: 'POST',
+    headers: { authorization: `Bearer ${JWT}`, ...swapSig },
+    bodyText: swapBody,
+    env: { ...env, GEMINI_API_KEY: 'AIzaSyTestGeminiKey0123456789abcdef' },
+    io: {
+      ...makeIo({ shopRows: geminiShop }).io,
+      visualReplacementSelector: async (opts) => {
+        swapSawProviderRouter = Boolean(opts.providerRouter);
+        return null;
+      },
+    },
+    fetchImpl: customFetch,
+  });
+  assert.equal(swapRes.status, 200);
+  assert.equal(swapSawProviderRouter, true, 'handleSwapSlotAction must construct providerRouter when GEMINI_API_KEY is present');
 });

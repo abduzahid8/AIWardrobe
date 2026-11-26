@@ -126,7 +126,7 @@ Deno.serve(async (request: Request): Promise<Response> => {
       headers,
       redirect: 'error',
       body,
-      signal: AbortSignal.timeout(useStylist6 ? 55_000 : 45_000),
+      signal: AbortSignal.timeout(useStylist6 ? 85_000 : 45_000),
     });
     if (!upstream.headers.get('content-type')?.toLowerCase().includes('application/json')) {
       return jsonError('stylist_compute_unavailable', 502);

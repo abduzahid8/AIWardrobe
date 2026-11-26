@@ -23,6 +23,7 @@ export const AI_PROVIDER_ROUTER_VERSION = 's6-ai-provider-router-v1';
 export const PROVIDER_ENDPOINTS = Object.freeze({
   nvidia: 'https://integrate.api.nvidia.com/v1/chat/completions',
   openrouter: 'https://openrouter.ai/api/v1/chat/completions',
+  gemini: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
 });
 
 export const DEFAULT_MAX_CONCURRENCY = (() => {
@@ -30,6 +31,7 @@ export const DEFAULT_MAX_CONCURRENCY = (() => {
   return Number.isInteger(parsed) && parsed >= 1 && parsed <= 128 ? parsed : 24;
 })();
 
+export const DEFAULT_GEMINI_VISION_MODEL = 'gemini-2.5-flash';
 export const DEFAULT_OPENROUTER_VISION_MODEL = 'google/gemini-2.5-flash';
 export const DEFAULT_NVIDIA_VISION_MODEL = 'nvidia/nemotron-3.5-super-vl-120b-a12b';
 export const DEFAULT_NVIDIA_TEXT_MODEL = 'nvidia/nemotron-3.5-lightning-30b-a3b';
@@ -108,6 +110,21 @@ export const MODEL_REGISTRY = Object.freeze({
     defaultTimeoutMs: 12_000,
     crossLabRank: 20,
   }),
+  'gemini-2.5-flash': Object.freeze({
+    model: 'gemini-2.5-flash',
+    provider: 'gemini',
+    family: 'gemini',
+    lab: 'google',
+    supportsVision: true,
+    supportsText: true,
+    supportsJsonSchema: true,
+    supportsThinkingToggle: false,
+    fixedTopP: false,
+    costPer1kPromptUsd: 0.00015,
+    costPer1kCompletionUsd: 0.0006,
+    defaultTimeoutMs: 10_000,
+    crossLabRank: 8,
+  }),
   'google/gemini-2.5-flash': Object.freeze({
     model: 'google/gemini-2.5-flash',
     provider: 'openrouter',
@@ -152,7 +169,9 @@ export function resolveModelSpec(modelId, providerHint = null) {
     return known;
   }
   const provider = providerHint
-    || (key.startsWith('nvidia/') || key.startsWith('moonshotai/') ? 'nvidia' : 'openrouter');
+    || (key.startsWith('nvidia/') || key.startsWith('moonshotai/')
+      ? 'nvidia'
+      : (key.startsWith('gemini-') ? 'gemini' : 'openrouter'));
   const { family, lab } = inferFamilyAndLab(key, provider);
   const fixedTopP = /kimi-k3/i.test(key);
   return {
@@ -162,7 +181,7 @@ export function resolveModelSpec(modelId, providerHint = null) {
     lab,
     supportsVision: true,
     supportsText: true,
-    supportsJsonSchema: provider === 'openrouter' && !/gemma|kimi/i.test(key),
+    supportsJsonSchema: (provider === 'openrouter' || provider === 'gemini') && !/gemma|kimi/i.test(key),
     supportsThinkingToggle: provider === 'nvidia' && (family === 'nemotron' || family === 'kimi'),
     fixedTopP,
     costPer1kPromptUsd: null,
@@ -175,7 +194,7 @@ export function resolveModelSpec(modelId, providerHint = null) {
 /**
  * Normalize an OpenAI-compatible chat/completions payload for a specific
  * model & provider while respecting known provider quirks (especially Kimi K3.1
- * Pro's fixed top_p=0.95 and OpenRouter's lack of NVIDIA chat_template_kwargs).
+ * Pro's fixed top_p=0.95 and OpenRouter/Gemini's lack of NVIDIA chat_template_kwargs).
  */
 export function normalizeProviderPayload(modelId, provider, payload = {}, { preserveRequestShape = false } = {}) {
   const spec = resolveModelSpec(modelId, provider);
@@ -187,9 +206,9 @@ export function normalizeProviderPayload(modelId, provider, payload = {}, { pres
     delete out.top_p;
   }
 
-  // Strip NVIDIA-only chat_template_kwargs when routing to OpenRouter or
+  // Strip NVIDIA-only chat_template_kwargs when routing to OpenRouter, Gemini, or
   // non-thinking-toggle models (like Gemma 4 or Gemini 2.5 Flash).
-  if (!spec.supportsThinkingToggle || spec.provider === 'openrouter') {
+  if (!spec.supportsThinkingToggle || spec.provider === 'openrouter' || spec.provider === 'gemini') {
     delete out.chat_template_kwargs;
   } else if (out.chat_template_kwargs === undefined && !preserveRequestShape) {
     out.chat_template_kwargs = { enable_thinking: false };
@@ -371,13 +390,14 @@ export function createCircuitBreaker({
   let state = 'closed';
   let consecutiveFailures = 0;
   let openedAt = 0;
+  let activeCooldownMs = cooldown;
   let halfOpenProbing = false;
   let lastError = null;
   let lastFailureAt = null;
   let lastSuccessAt = null;
 
   function evaluateState() {
-    if (state === 'open' && nowFn() - openedAt >= cooldown) {
+    if (state === 'open' && nowFn() - openedAt >= activeCooldownMs) {
       state = 'half_open';
       halfOpenProbing = false;
     }
@@ -395,7 +415,7 @@ export function createCircuitBreaker({
     return {
       allowed: false,
       state: 'open',
-      cooldownRemainingMs: Math.max(0, cooldown - (nowFn() - openedAt)),
+      cooldownRemainingMs: Math.max(0, activeCooldownMs - (nowFn() - openedAt)),
     };
   }
 
@@ -404,16 +424,21 @@ export function createCircuitBreaker({
     consecutiveFailures = 0;
     halfOpenProbing = false;
     openedAt = 0;
+    activeCooldownMs = cooldown;
     lastSuccessAt = nowFn();
   }
 
-  function recordFailure(errorCode = 'provider_error', { tripImmediately = false } = {}) {
+  function recordFailure(errorCode = 'provider_error', { tripImmediately = false, cooldownOverrideMs = null } = {}) {
     const now = nowFn();
+    const nextCooldown = Number.isFinite(cooldownOverrideMs) && cooldownOverrideMs > 0
+      ? Math.max(100, Math.floor(cooldownOverrideMs))
+      : cooldown;
     lastError = String(errorCode || 'provider_error').slice(0, 80);
     lastFailureAt = now;
     if (state === 'half_open') {
       state = 'open';
       openedAt = now;
+      activeCooldownMs = nextCooldown;
       halfOpenProbing = false;
       consecutiveFailures = Math.max(consecutiveFailures + 1, threshold);
       return;
@@ -422,6 +447,7 @@ export function createCircuitBreaker({
     if (tripImmediately || consecutiveFailures >= threshold) {
       state = 'open';
       openedAt = now;
+      activeCooldownMs = nextCooldown;
       halfOpenProbing = false;
     }
   }
@@ -435,7 +461,7 @@ export function createCircuitBreaker({
     return {
       state: current,
       consecutiveFailures,
-      cooldownRemainingMs: current === 'open' ? Math.max(0, cooldown - (nowFn() - openedAt)) : 0,
+      cooldownRemainingMs: current === 'open' ? Math.max(0, activeCooldownMs - (nowFn() - openedAt)) : 0,
       lastError,
       lastSuccessAt,
       lastFailureAt,
@@ -446,6 +472,7 @@ export function createCircuitBreaker({
     state = 'closed';
     consecutiveFailures = 0;
     openedAt = 0;
+    activeCooldownMs = cooldown;
     halfOpenProbing = false;
     lastError = null;
     lastFailureAt = null;
@@ -588,7 +615,12 @@ function normalizeExcludeSet(excludeFamily) {
     const val = String(raw || '').trim().toLowerCase();
     if (!val) continue;
     excludedModels.add(val);
-    if (val.includes('/')) {
+    if (
+      val.includes('/')
+      || Object.hasOwn(MODEL_REGISTRY, val)
+      || Object.hasOwn(MODEL_REGISTRY, String(raw).trim())
+      || val.startsWith('gemini-')
+    ) {
       const spec = resolveModelSpec(val);
       excludedFamilies.add(spec.family.toLowerCase());
       excludedLabs.add(spec.lab.toLowerCase());
@@ -614,11 +646,16 @@ export function createProviderRouter(config = {}) {
   const nowFn = config.nowFn || (() => Date.now());
   const nvidiaApiKey = config.nvidiaApiKey ?? env?.NVIDIA_API_KEY ?? '';
   const openrouterApiKey = config.openrouterApiKey ?? env?.OPENROUTER_API_KEY ?? '';
+  const geminiApiKey = config.geminiApiKey ?? env?.GEMINI_API_KEY ?? '';
   const nvidiaEndpoint = config.nvidiaEndpoint || PROVIDER_ENDPOINTS.nvidia;
   const openrouterEndpoint = config.openrouterEndpoint || PROVIDER_ENDPOINTS.openrouter;
+  const geminiEndpoint = config.geminiEndpoint || PROVIDER_ENDPOINTS.gemini;
   const openrouterReferer = config.openrouterReferer || env?.OPENROUTER_SITE_URL || 'https://aiwardrobe.app';
   const openrouterTitle = config.openrouterTitle || 'AIWardrobe-Stylist6';
 
+  const geminiVisionModel = config.geminiVisionModel
+    || env?.STYLIST6_GEMINI_VISION_MODEL
+    || DEFAULT_GEMINI_VISION_MODEL;
   const openrouterVisionModel = config.openrouterVisionModel
     || env?.STYLIST6_OPENROUTER_VISION_MODEL
     || DEFAULT_OPENROUTER_VISION_MODEL;
@@ -678,19 +715,36 @@ export function createProviderRouter(config = {}) {
         latencies: [],
       },
     },
+    gemini: {
+      name: 'gemini',
+      endpoint: geminiEndpoint,
+      apiKey: typeof geminiApiKey === 'string' ? geminiApiKey.trim() : '',
+      breaker: createCircuitBreaker(breakerOpts),
+      metrics: {
+        totalCalls: 0,
+        totalSuccesses: 0,
+        totalFailures: 0,
+        totalRateLimits: 0,
+        totalPromptTokens: 0,
+        totalCompletionTokens: 0,
+        estimatedCostUsd: 0,
+        latencies: [],
+      },
+    },
   };
 
   let totalFailovers = 0;
+  const MODEL_UNAVAILABLE_COOLDOWN_MS = 30 * 60_000;
   const modelCooldownMs = Number.isFinite(config.modelCooldownMs) && config.modelCooldownMs >= 0
     ? config.modelCooldownMs
     : 120_000;
   const modelCooldowns = new Map();
 
   function isModelCooledDown(spec) {
-    if (modelCooldownMs <= 0) return false;
     const key = `${spec.provider}:${spec.model}`;
     const entry = modelCooldowns.get(key);
     if (!entry || entry.untilMs <= 0) return false;
+    if (modelCooldownMs <= 0 && entry.reason !== 'model_unavailable') return false;
     if (entry.untilMs <= nowFn()) {
       modelCooldowns.delete(key);
       return false;
@@ -706,7 +760,23 @@ export function createProviderRouter(config = {}) {
     const shouldCooldown = isFastPrimaryProbe || consecutiveTimeouts >= 2;
     modelCooldowns.set(key, {
       consecutiveTimeouts,
-      untilMs: shouldCooldown ? nowFn() + modelCooldownMs : (prev?.untilMs || 0),
+      untilMs: shouldCooldown
+        ? Math.max(prev?.untilMs || 0, nowFn() + modelCooldownMs)
+        : (prev?.untilMs || 0),
+      reason: prev?.reason || 'timeout',
+    });
+  }
+
+  function recordModelUnavailable(spec, cooldownOverrideMs = MODEL_UNAVAILABLE_COOLDOWN_MS) {
+    const key = `${spec.provider}:${spec.model}`;
+    const prev = modelCooldowns.get(key);
+    const durationMs = Number.isFinite(cooldownOverrideMs) && cooldownOverrideMs > 0
+      ? Math.floor(cooldownOverrideMs)
+      : MODEL_UNAVAILABLE_COOLDOWN_MS;
+    modelCooldowns.set(key, {
+      consecutiveTimeouts: prev?.consecutiveTimeouts || 0,
+      untilMs: Math.max(prev?.untilMs || 0, nowFn() + durationMs),
+      reason: 'model_unavailable',
     });
   }
 
@@ -737,6 +807,9 @@ export function createProviderRouter(config = {}) {
       seen.add(dedupeKey);
       list.push(spec);
     };
+
+    // Direct Google Gemini OpenAI-compatible primary & fallback
+    pushSpec(geminiVisionModel, 'gemini');
 
     // OpenRouter fast primary & configured fallbacks
     pushSpec(openrouterVisionModel, 'openrouter');
@@ -856,13 +929,14 @@ export function createProviderRouter(config = {}) {
 
     const preferFastCrossLabVision = capability === 'vision'
       && (req.preferCrossLabFastVision === true || req.fastVisualMode === true)
-      && isProviderConfigured('openrouter');
+      && (isProviderConfigured('gemini') || isProviderConfigured('openrouter'));
 
     if (preferFastCrossLabVision) {
-      // Fast cross-lab primary vision (~1.8–2.5s on OpenRouter Gemini 2.5 Flash)
+      // Fast cross-lab primary vision (direct Gemini or OpenRouter Gemini 2.5 Flash)
       // with automatic circuit-breaker failover to NVIDIA VL / Gemma 4 / Kimi.
-      pushTarget(openrouterVisionModel, 'openrouter');
-      if (req.model && req.model !== openrouterVisionModel) {
+      if (isProviderConfigured('gemini')) pushTarget(geminiVisionModel, 'gemini');
+      if (isProviderConfigured('openrouter')) pushTarget(openrouterVisionModel, 'openrouter');
+      if (req.model && req.model !== geminiVisionModel && req.model !== openrouterVisionModel) {
         pushTarget(req.model, req.provider || null);
       }
     } else if (req.excludeFamily && !req.model) {
@@ -877,6 +951,8 @@ export function createProviderRouter(config = {}) {
       }
     } else if (req.model) {
       pushTarget(req.model, req.provider || null);
+    } else if (req.provider === 'gemini') {
+      pushTarget(geminiVisionModel, 'gemini');
     } else if (req.provider === 'openrouter') {
       pushTarget(openrouterVisionModel, 'openrouter');
     } else if (req.provider === 'nvidia') {
@@ -885,9 +961,11 @@ export function createProviderRouter(config = {}) {
       // Auto-select best configured model for capability
       if (capability === 'vision') {
         pushTarget(DEFAULT_NVIDIA_VISION_MODEL, 'nvidia');
+        pushTarget(geminiVisionModel, 'gemini');
         pushTarget(openrouterVisionModel, 'openrouter');
       } else {
         pushTarget(DEFAULT_NVIDIA_TEXT_MODEL, 'nvidia');
+        pushTarget(geminiVisionModel, 'gemini');
         pushTarget(openrouterVisionModel, 'openrouter');
       }
     }
@@ -1108,17 +1186,25 @@ export function createProviderRouter(config = {}) {
           }
           if (httpStatus === 402) {
             lastError = 'provider_payment_required';
-            providerState.breaker.recordFailure('provider_payment_required', { tripImmediately: true });
+            providerState.breaker.recordFailure('provider_payment_required', {
+              tripImmediately: true,
+              cooldownOverrideMs: 5 * 60_000,
+            });
             break;
           }
           if (httpStatus === 401 || httpStatus === 403) {
             lastError = 'provider_access_denied';
-            providerState.breaker.recordFailure('provider_access_denied', { tripImmediately: true });
+            providerState.breaker.recordFailure('provider_access_denied', {
+              tripImmediately: true,
+              cooldownOverrideMs: 5 * 60_000,
+            });
             break;
           }
           if (httpStatus === 404 || httpStatus === 410) {
             lastError = 'model_unavailable';
-            // Single retired model (e.g. 410) shouldn't permanently break healthy sibling models on same host
+            // Single retired model (e.g. 410) shouldn't permanently break healthy sibling models on same host,
+            // so cool down just this provider:model for 30 minutes instead of tripping the host breaker.
+            recordModelUnavailable(spec, 30 * 60_000);
             providerState.breaker.releaseProbe();
             break;
           }
@@ -1317,8 +1403,187 @@ export function createProviderRouter(config = {}) {
       ? Math.min(2, req.maxTransientRetries)
       : 1;
     const attempts = [];
+    const attemptEntry = (spec, res) => ({
+      provider: spec.provider,
+      model: spec.model,
+      ok: res.ok,
+      error: res.error,
+      httpStatus: res.httpStatus,
+      latencyMs: res.telemetry?.providerMs ?? 0,
+      retried: res.telemetry?.retried === true,
+    });
+    const buildTargetOpts = (idx, callerSignal) => {
+      const spec = chain[idx];
+      const hasFastPrimaryProbe = idx === 0 && chain.length > 1 && Number.isFinite(req.primaryTimeoutMs) && req.primaryTimeoutMs > 0;
+      const attemptProviderTimeoutMs = hasFastPrimaryProbe
+        ? Math.min(req.providerTimeoutMs || req.primaryTimeoutMs, req.primaryTimeoutMs)
+        : (req.providerTimeoutMs || null);
+      const isFastPrimaryProbe = Boolean(
+        hasFastPrimaryProbe && Number.isFinite(attemptProviderTimeoutMs) && attemptProviderTimeoutMs < (spec.defaultTimeoutMs || 15_000),
+      );
+      return {
+        deadlineAt,
+        callerSignal,
+        maxTransientRetries,
+        preserveRequestShape: req.preserveRequestShape === true && idx === 0,
+        parseJson: req.parseJson === true,
+        maxResponseBytes: req.maxResponseBytes || DEFAULT_MAX_RESPONSE_BYTES,
+        providerTimeoutMs: attemptProviderTimeoutMs,
+        isFastPrimaryProbe,
+      };
+    };
 
-    for (let i = 0; i < chain.length; i++) {
+    let startIdx = 0;
+    const hedgeDelayMs = Number.isFinite(req.hedgeDelayMs) && req.hedgeDelayMs > 0
+      ? Math.floor(req.hedgeDelayMs)
+      : 0;
+
+    if (hedgeDelayMs > 0 && chain.length >= 2) {
+      if (req.signal?.aborted) {
+        return {
+          ok: false,
+          provider: chain[0].provider,
+          model: chain[0].model,
+          family: chain[0].family,
+          lab: chain[0].lab,
+          content: null,
+          parsedJson: null,
+          httpStatus: null,
+          attempts,
+          failedOver: false,
+          error: 'aborted',
+          telemetry: { queueMs: 0, providerMs: 0, totalMs: Math.max(0, nowFn() - (deadlineAt - totalTimeoutMs)), retried: false },
+        };
+      }
+
+      const ctrl0 = new AbortController();
+      const ctrl1 = new AbortController();
+      const linkSignal = (legCtrl) => (req.signal ? AbortSignal.any([req.signal, legCtrl.signal]) : legCtrl.signal);
+      let settled0 = false;
+      let res0 = null;
+      let settled1 = false;
+      let res1 = null;
+      let launched1 = false;
+      let hedgeTriggered = false;
+      let hedgeTimer = null;
+      let p1 = null;
+      const startedHedgeAt = nowFn();
+
+      let p0;
+      const hedgeOutcome = await new Promise((resolve) => {
+        let resolved = false;
+        const finish = (outcome) => {
+          if (resolved) return;
+          resolved = true;
+          if (hedgeTimer !== null) {
+            clearTimeout(hedgeTimer);
+            hedgeTimer = null;
+          }
+          resolve(outcome);
+        };
+        const launchLeg1 = (viaTimer) => {
+          if (launched1 || resolved) return;
+          launched1 = true;
+          if (viaTimer) hedgeTriggered = true;
+          if (req.signal?.aborted || deadlineAt - nowFn() <= 0) {
+            settled1 = true;
+            res1 = {
+              ok: false,
+              provider: chain[1].provider,
+              model: chain[1].model,
+              family: chain[1].family,
+              lab: chain[1].lab,
+              error: req.signal?.aborted ? 'aborted' : 'deadline_exceeded',
+              httpStatus: null,
+              telemetry: { queueMs: 0, providerMs: 0, totalMs: 0, retried: false },
+            };
+            if (settled0) finish({ winner: null });
+            return;
+          }
+          p1 = executeSingleTarget(chain[1], req, buildTargetOpts(1, linkSignal(ctrl1)));
+          p1.then((r1) => {
+            settled1 = true;
+            res1 = r1;
+            if (r1.ok) {
+              finish({ winner: 1, res: r1 });
+            } else if (settled0) {
+              finish({ winner: null });
+            }
+          });
+        };
+
+        p0 = executeSingleTarget(chain[0], req, buildTargetOpts(0, linkSignal(ctrl0)));
+        hedgeTimer = setTimeout(() => launchLeg1(true), hedgeDelayMs);
+        p0.then((r0) => {
+          settled0 = true;
+          res0 = r0;
+          if (r0.ok) {
+            finish({ winner: 0, res: r0 });
+            return;
+          }
+          if (!launched1 && (r0.error === 'aborted' || r0.error === 'deadline_exceeded')) {
+            finish({ winner: null, terminalRes: r0 });
+            return;
+          }
+          if (!launched1) {
+            launchLeg1(false);
+          } else if (settled1) {
+            finish({ winner: null });
+          }
+        });
+      });
+
+      if (hedgeOutcome.winner === 0) {
+        if (launched1 && !settled1 && p1) {
+          ctrl1.abort();
+          await p1.catch(() => {});
+        }
+        attempts.push(attemptEntry(chain[0], hedgeOutcome.res));
+        if (launched1) {
+          attempts.push(res1
+            ? { ...attemptEntry(chain[1], res1), error: res1.error === 'aborted' ? 'hedged_aborted' : res1.error }
+            : { provider: chain[1].provider, model: chain[1].model, ok: false, error: 'hedged_aborted', httpStatus: null, latencyMs: 0, retried: false });
+        }
+        return { ...hedgeOutcome.res, attempts, failedOver: false };
+      }
+
+      if (hedgeOutcome.winner === 1) {
+        if (!settled0) {
+          ctrl0.abort();
+          if (hedgeTriggered) recordModelTimeout(chain[0], true);
+          await p0.catch(() => {});
+        }
+        if (res0 && !(res0.error === 'aborted' && !req.signal?.aborted)) {
+          attempts.push(attemptEntry(chain[0], res0));
+        } else {
+          attempts.push({
+            provider: chain[0].provider,
+            model: chain[0].model,
+            ok: false,
+            error: hedgeTriggered ? 'hedged_timeout' : (res0?.error || 'hedged_aborted'),
+            httpStatus: res0?.httpStatus ?? null,
+            latencyMs: res0?.telemetry?.providerMs || Math.max(0, nowFn() - startedHedgeAt),
+            retried: false,
+          });
+        }
+        attempts.push(attemptEntry(chain[1], hedgeOutcome.res));
+        totalFailovers++;
+        return { ...hedgeOutcome.res, attempts, failedOver: true };
+      }
+
+      if (res0) attempts.push(attemptEntry(chain[0], res0));
+      if (res1) attempts.push(attemptEntry(chain[1], res1));
+      if (hedgeOutcome.terminalRes) {
+        return { ...hedgeOutcome.terminalRes, attempts, failedOver: attempts.length > 1 };
+      }
+      if (req.signal?.aborted || res0?.error === 'deadline_exceeded' || res1?.error === 'deadline_exceeded') {
+        const term = (res1?.error === 'deadline_exceeded' || res1?.error === 'aborted') ? res1 : res0;
+        return { ...term, attempts, failedOver: attempts.length > 1 };
+      }
+      startIdx = 2;
+    }
+
+    for (let i = startIdx; i < chain.length; i++) {
       if (req.signal?.aborted) {
         return {
           ok: false,
@@ -1336,33 +1601,9 @@ export function createProviderRouter(config = {}) {
         };
       }
       const spec = chain[i];
-      const hasFastPrimaryProbe = i === 0 && chain.length > 1 && Number.isFinite(req.primaryTimeoutMs) && req.primaryTimeoutMs > 0;
-      const attemptProviderTimeoutMs = hasFastPrimaryProbe
-        ? Math.min(req.providerTimeoutMs || req.primaryTimeoutMs, req.primaryTimeoutMs)
-        : (req.providerTimeoutMs || null);
-      const isFastPrimaryProbe = Boolean(
-        hasFastPrimaryProbe && Number.isFinite(attemptProviderTimeoutMs) && attemptProviderTimeoutMs < (spec.defaultTimeoutMs || 15_000),
-      );
-      const result = await executeSingleTarget(spec, req, {
-        deadlineAt,
-        callerSignal: req.signal || null,
-        maxTransientRetries,
-        preserveRequestShape: req.preserveRequestShape === true && i === 0,
-        parseJson: req.parseJson === true,
-        maxResponseBytes: req.maxResponseBytes || DEFAULT_MAX_RESPONSE_BYTES,
-        providerTimeoutMs: attemptProviderTimeoutMs,
-        isFastPrimaryProbe,
-      });
+      const result = await executeSingleTarget(spec, req, buildTargetOpts(i, req.signal || null));
 
-      attempts.push({
-        provider: spec.provider,
-        model: spec.model,
-        ok: result.ok,
-        error: result.error,
-        httpStatus: result.httpStatus,
-        latencyMs: result.telemetry?.providerMs ?? 0,
-        retried: result.telemetry?.retried === true,
-      });
+      attempts.push(attemptEntry(spec, result));
 
       if (result.ok) {
         if (i > 0) totalFailovers++;
@@ -1506,16 +1747,20 @@ export function getSharedProviderRouter(options = {}) {
     options.maxConcurrency !== undefined ||
     options.nvidiaEndpoint !== undefined ||
     options.openrouterEndpoint !== undefined ||
+    options.geminiEndpoint !== undefined ||
     options.providers !== undefined
   ) {
     return createProviderRouter(options);
   }
   const nvidiaKey = String(options.nvidiaApiKey ?? env?.NVIDIA_API_KEY ?? '').trim();
   const openrouterKey = String(options.openrouterApiKey ?? env?.OPENROUTER_API_KEY ?? '').trim();
+  const geminiKey = String(options.geminiApiKey ?? env?.GEMINI_API_KEY ?? '').trim();
   const keyMaterial = [
     nvidiaKey,
     openrouterKey,
+    geminiKey,
     String(options.openrouterVisionModel ?? ''),
+    String(options.geminiVisionModel ?? ''),
   ].join('|');
   const cacheKey = crypto.createHash('sha256').update(keyMaterial).digest('hex');
   if (SHARED_ROUTER_CACHE.has(cacheKey)) {

@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  catalogObservationBatches, hydrateCatalogObservations, CATALOG_OBSERVATION_MAX_IDS_PER_GET,
-  CATALOG_OBSERVATION_MAX_QUERY_ID_BYTES,
+  catalogObservationBatches, hydrateCatalogObservations, createCatalogObservationCache,
+  CATALOG_OBSERVATION_MAX_IDS_PER_GET, CATALOG_OBSERVATION_MAX_QUERY_ID_BYTES,
 } from './catalog_observation.mjs';
 import { adaptCatalog, priceAgeDays } from './catalog_adapter.mjs';
 
@@ -136,4 +136,40 @@ test('only safe IDs are selected, with bounded pages and query bytes', async () 
   assert.equal(result[1].last_seen_at, '2026-10-05T00:00:00Z');
   assert.throws(() => catalogObservationBatches(Array.from({ length: 401 }, (_, i) => sku('row-' + i))),
     /catalog_observation_limit_exceeded/);
+});
+
+test('optional observation cache avoids repeat GETs while still verifying unchangedIdentity against live discovery rows', async () => {
+  let now = 1_000_000;
+  const cache = createCatalogObservationCache({ maxEntries: 2, ttlMs: 90_000, nowFn: () => now });
+  const a = sku('cache-a');
+  const b = sku('cache-b');
+  const c = sku('cache-c');
+  const obs = '2026-10-26T00:00:00Z';
+  const requests = [];
+  const dbRows = [current(a, obs), current(b, obs), current(c, obs)];
+  const fetchImpl = mockGetFromCatalog(dbRows, requests);
+
+  // 1. Cold fill for a & b -> 1 HTTP GET
+  const first = await hydrateCatalogObservations({ ...input([a, b], fetchImpl), cache });
+  assert.equal(requests.length, 1);
+  assert.deepEqual(first.map(r => r.last_seen_at), [obs, obs]);
+
+  // 2. Warm hit within 90s TTL -> 0 HTTP GETs
+  now += 30_000;
+  const second = await hydrateCatalogObservations({ ...input([a, b], fetchImpl), cache });
+  assert.equal(requests.length, 1, 'warm identical rows must hit cache without network GET');
+  assert.deepEqual(second.map(r => r.last_seen_at), [obs, obs]);
+
+  // 3. Identity drift (e.g. price changed in live discovery) bypasses cached entry & re-verifies against shop_catalog
+  const repricedA = sku('cache-a', { price: 999999 });
+  const drifted = await hydrateCatalogObservations({ ...input([repricedA, b], fetchImpl), cache });
+  assert.equal(requests.length, 2, 'identity mismatch against cached row must re-verify live shop_catalog');
+  assert.deepEqual(drifted.map(r => r.id), ['cache-b'], 'stale repriced discovery row still excluded');
+
+  // 4. LRU cap (maxEntries: 2) evicts oldest entry, and TTL expiration triggers refetch
+  await hydrateCatalogObservations({ ...input([c], fetchImpl), cache });
+  assert.equal(requests.length, 3);
+  now += 90_001;
+  await hydrateCatalogObservations({ ...input([b], fetchImpl), cache });
+  assert.equal(requests.length, 4, 'expired TTL must re-query shop_catalog');
 });

@@ -108,11 +108,11 @@ export function stylist6DefaultTimeoutMs(): number {
   return STYLIST6_DEFAULT_MAX_DURATION_MS;
 }
 
-export function stylist6FastVisualModeEnabled(openrouterApiKey: string): boolean {
+export function stylist6FastVisualModeEnabled(openrouterApiKey: string, geminiApiKey = ''): boolean {
   const flag = envOf('STYLIST6_FAST_VISUAL_MODE').trim();
   if (/^(0|false)$/i.test(flag)) return false;
   if (/^(1|true)$/i.test(flag)) return true;
-  return openrouterApiKey.trim().length >= 16;
+  return openrouterApiKey.trim().length >= 16 || geminiApiKey.trim().length >= 16;
 }
 
 export async function POST(request: Request, runtime?: { renderCanary?: boolean }): Promise<Response> {
@@ -143,7 +143,8 @@ export async function POST(request: Request, runtime?: { renderCanary?: boolean 
   if (!authorized) return errorResponse('unauthorized', 401);
 
   const openrouterKey = envOf('OPENROUTER_API_KEY');
-  const fastVisualMode = stylist6FastVisualModeEnabled(openrouterKey);
+  const geminiKey = envOf('GEMINI_API_KEY');
+  const fastVisualMode = stylist6FastVisualModeEnabled(openrouterKey, geminiKey);
   const env = {
     STYLIST6_NODE_SHARED_SECRET: secret,
     STYLIST6_NODE_SHARED_SECRET_PREVIOUS: previousSecret,
@@ -152,6 +153,7 @@ export async function POST(request: Request, runtime?: { renderCanary?: boolean 
     SUPABASE_SERVICE_ROLE_KEY: envOf('SUPABASE_SERVICE_ROLE_KEY'),
     NVIDIA_API_KEY: envOf('NVIDIA_API_KEY'),
     OPENROUTER_API_KEY: openrouterKey,
+    GEMINI_API_KEY: envOf('GEMINI_API_KEY'),
     // Forward the server-owned switch: without this, Creative Director is
     // silently disabled despite being enabled in the compute environment.
     ...stylist6CreativeServerConfig(),

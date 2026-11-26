@@ -23,7 +23,12 @@
  */
 import { createHash } from 'node:crypto';
 import { adaptCatalog, devLookFeasibility, sourceHash } from './catalog_adapter.mjs';
-import { hydrateCatalogObservations } from './catalog_observation.mjs';
+import {
+  hydrateCatalogObservations,
+  createCatalogObservationCache,
+  CATALOG_OBSERVATION_CACHE_MAX_ENTRIES,
+  CATALOG_OBSERVATION_CACHE_TTL_MS,
+} from './catalog_observation.mjs';
 import { recommendFashionDeck } from './fashion_deck.mjs';
 import { designCreativeBriefsWithFallback, CREATIVE_DIRECTOR_VERSION } from './creative_director_ai.mjs';
 import { selectFashionSlate } from './fashion_director_slate.mjs';
@@ -67,7 +72,22 @@ import referenceIndex from '../../benchmarks/stylist6/references/image_teaste_46
 
 const defaultQualityFlywheel = createQualityFlywheel();
 const defaultAppearanceCache = createStylistCache({ namespace: 's6:appearance', maxMemoryEntries: 256, maxMemoryBytes: 8 * 1024 * 1024 });
-const defaultSharedPhotoByteCache = createPhotoByteCache({ maxEntries: 256, maxBytes: 32 * 1024 * 1024 });
+const defaultSharedPhotoByteCache = createPhotoByteCache({ maxEntries: 512, maxBytes: 48 * 1024 * 1024 });
+const VISUAL_PROFILE_CACHE_MAX_ENTRIES = 4000;
+const VISUAL_PROFILE_CACHE_TTL_MS = 10 * 60_000;
+const sharedInFlightPhotoDownloads = new Map();
+const sharedVisualProfileCaches = new Map();
+const sharedCatalogObservationCaches = new Map();
+let sharedSupabaseClientCache = new WeakMap();
+
+export function resetCloudPerformanceCaches() {
+  defaultSharedPhotoByteCache.clear();
+  sharedInFlightPhotoDownloads.clear();
+  sharedVisualProfileCaches.clear();
+  sharedCatalogObservationCaches.clear();
+  sharedSupabaseClientCache = new WeakMap();
+  cbuFxCache = { expiresAt: 0, snapshot: null };
+}
 
 let optionalVisualAtelierCache = undefined;
 /**
@@ -823,23 +843,81 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = PRODUCT_FETCH_TIM
  * to Supabase over HTTPS; tests inject fakes. No client-supplied rows are
  * ever read here.
  */
-export function createCloudIo({ url, anonKey, serviceKey, supabaseJs }) {
+export function createCloudIo({
+  url, anonKey, serviceKey, supabaseJs,
+  visualProfileCache: customVisualProfileCache,
+  catalogObservationCache: customCatalogObservationCache,
+}) {
   const authHeaders = (key) => ({ apikey: key, 'Content-Type': 'application/json' });
   const check = async (response, what) => {
     if (!response.ok) throw new Error(what);
     return response.json();
   };
+  const ioScopeKey = `${String(url || '')}|${createHash('sha256').update(String(serviceKey || '')).digest('hex').slice(0, 16)}`;
+  const getOrCreateScopedCache = (store, key, factory) => {
+    if (!store.has(key)) store.set(key, factory());
+    return store.get(key);
+  };
+  const visualProfileCache = customVisualProfileCache !== undefined
+    ? customVisualProfileCache
+    : getOrCreateScopedCache(sharedVisualProfileCaches, ioScopeKey, () => createCatalogObservationCache({
+        maxEntries: VISUAL_PROFILE_CACHE_MAX_ENTRIES,
+        ttlMs: VISUAL_PROFILE_CACHE_TTL_MS,
+      }));
+  const catalogObservationCache = customCatalogObservationCache !== undefined
+    ? customCatalogObservationCache
+    : getOrCreateScopedCache(sharedCatalogObservationCaches, ioScopeKey, () => createCatalogObservationCache({
+        maxEntries: CATALOG_OBSERVATION_CACHE_MAX_ENTRIES,
+        ttlMs: CATALOG_OBSERVATION_CACHE_TTL_MS,
+      }));
+  let localAnonClient = null;
+  let localAdminClient = null;
+  const getClientBucket = () => {
+    if (!supabaseJs || typeof supabaseJs !== 'object') return null;
+    let bucket = sharedSupabaseClientCache.get(supabaseJs);
+    if (!bucket) {
+      bucket = new Map();
+      sharedSupabaseClientCache.set(supabaseJs, bucket);
+    }
+    return bucket;
+  };
+  const getAnonClient = () => {
+    if (localAnonClient) return localAnonClient;
+    const keyHash = createHash('sha256').update(String(anonKey || '')).digest('hex').slice(0, 16);
+    const cacheKey = `anon|${String(url || '')}|${keyHash}`;
+    const bucket = getClientBucket();
+    if (bucket?.has(cacheKey)) {
+      localAnonClient = bucket.get(cacheKey);
+      return localAnonClient;
+    }
+    const { createClient } = supabaseJs;
+    localAnonClient = createClient(url, anonKey, { auth: { persistSession: false, autoRefreshToken: false } });
+    bucket?.set(cacheKey, localAnonClient);
+    return localAnonClient;
+  };
+  const getAdminClient = () => {
+    if (localAdminClient) return localAdminClient;
+    const keyHash = createHash('sha256').update(String(serviceKey || '')).digest('hex').slice(0, 16);
+    const cacheKey = `admin|${String(url || '')}|${keyHash}`;
+    const bucket = getClientBucket();
+    if (bucket?.has(cacheKey)) {
+      localAdminClient = bucket.get(cacheKey);
+      return localAdminClient;
+    }
+    const { createClient } = supabaseJs;
+    localAdminClient = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
+    bucket?.set(cacheKey, localAdminClient);
+    return localAdminClient;
+  };
   return {
     async verifyUser(jwt) {
-      const { createClient } = supabaseJs;
-      const client = createClient(url, anonKey, { auth: { persistSession: false, autoRefreshToken: false } });
+      const client = getAnonClient();
       const { data, error } = await client.auth.getUser(jwt);
       if (error || !data?.user?.id) throw new Error('stylist6_unauthorized');
       return data.user.id;
     },
     adminClient() {
-      const { createClient } = supabaseJs;
-      return createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
+      return getAdminClient();
     },
     // Cheap early admission: rate bucket only, never debits quota.
     async checkRate(userId) {
@@ -1072,7 +1150,7 @@ export function createCloudIo({ url, anonKey, serviceKey, supabaseJs }) {
       // read-only; changed/deactivated rows are dropped. A failed REST read
       // retains UNKNOWN recency (never a fabricated current price).
       return hydrateCatalogObservations({
-        rows: [...rows.values()], url, serviceKey,
+        rows: [...rows.values()], url, serviceKey, cache: catalogObservationCache,
       });
     },
     async fetchWardrobeRows(userId) {
@@ -1104,23 +1182,58 @@ export function createCloudIo({ url, anonKey, serviceKey, supabaseJs }) {
       if (!Array.isArray(ids) || ids.length > CATALOG_PER_SLOT * CATALOG_SLOTS.length) {
         throw new Error('stylist6_visual_hydration_limit_exceeded');
       }
-      const chunks = [];
-      for (let offset=0;offset<ids.length;offset+=VISUAL_PROFILE_CHUNK) {
-        chunks.push(ids.slice(offset,offset+VISUAL_PROFILE_CHUNK));
+      if (!ids.length) return [];
+      const resolvedById = new Map();
+      const missingIds = [];
+      const seenMissing = new Set();
+      for (const rawId of ids) {
+        const key = String(rawId);
+        const cached = visualProfileCache && typeof visualProfileCache.get === 'function'
+          ? visualProfileCache.get(key)
+          : null;
+        if (cached) {
+          resolvedById.set(key, cached);
+        } else if (!seenMissing.has(key)) {
+          seenMissing.add(key);
+          missingIds.push(rawId);
+        }
       }
-      const pages=await Promise.all(chunks.map(async chunk=>{
-        const params=new URLSearchParams({
-          select:'product_id,version,source_hash,image_url,profile',
-          version:'eq.1',
-          product_id:'in.(' + chunk.map(id => '"' + String(id).replace(/"/g,'') + '"').join(',') + ')',
-        });
-        const response=await fetch(url+'/rest/v1/catalog_visual_fashion?'+params,{
-          headers:{...authHeaders(serviceKey),Authorization:'Bearer '+serviceKey},
-        });
-        const data=await check(response,'stylist6_catalog_unavailable');
-        return Array.isArray(data)?data:[];
-      }));
-      return pages.flat();
+      if (missingIds.length) {
+        const chunks = [];
+        for (let offset = 0; offset < missingIds.length; offset += VISUAL_PROFILE_CHUNK) {
+          chunks.push(missingIds.slice(offset, offset + VISUAL_PROFILE_CHUNK));
+        }
+        const pages = await Promise.all(chunks.map(async chunk => {
+          const params = new URLSearchParams({
+            select: 'product_id,version,source_hash,image_url,profile',
+            version: 'eq.1',
+            product_id: 'in.(' + chunk.map(id => '"' + String(id).replace(/"/g, '') + '"').join(',') + ')',
+          });
+          const response = await fetch(url + '/rest/v1/catalog_visual_fashion?' + params, {
+            headers: { ...authHeaders(serviceKey), Authorization: 'Bearer ' + serviceKey },
+          });
+          const data = await check(response, 'stylist6_catalog_unavailable');
+          return Array.isArray(data) ? data : [];
+        }));
+        for (const entry of pages.flat()) {
+          if (!entry || entry.product_id == null) continue;
+          const key = String(entry.product_id);
+          resolvedById.set(key, entry);
+          if (visualProfileCache && typeof visualProfileCache.set === 'function') {
+            visualProfileCache.set(key, entry);
+          }
+        }
+      }
+      const ordered = [];
+      const emitted = new Set();
+      for (const rawId of ids) {
+        const key = String(rawId);
+        if (emitted.has(key)) continue;
+        emitted.add(key);
+        const entry = resolvedById.get(key);
+        if (entry) ordered.push(entry);
+      }
+      return ordered;
     },
     // Privileged, consent-verified source-photo provenance; never exposed
     // to user JWT or public REST callers. Under owner opt-in only, read
@@ -1313,20 +1426,18 @@ export async function readBoundedProductImage(response, maxBytes = MAX_PRODUCT_I
   }
 }
 
-/**
- * One request's in-flight and successful photo fetches are shared by URL.
- * Two concurrent looks using the same shoes no longer double-fetch the
- * merchant CDN; a failed response is shared too (no retry storm/429).
- * The cache is created INSIDE the generation handler, never persisted or
- * shared across users, requests or merchant price windows.
- */
-export async function resolveProductAsset(imageUrl, cache, fetchFn) {
-  const url = String(imageUrl || '');
-  if (!HOST_ALLOWLIST.has(hostOf(url))) throw mediaFailure('host_not_allowlisted');
-  if (!(cache instanceof Map)) throw new Error('request_image_cache_required');
-  if (cache.has(url)) return cache.get(url);
-  const task = (async () => {
+async function fetchRawProductBytes(url, fetchFn, signal = null) {
+  const useSharedInFlight = !fetchFn;
+  if (signal?.aborted) throw mediaFailure('fetch_failed');
+  if (useSharedInFlight && sharedInFlightPhotoDownloads.has(url)) {
+    return sharedInFlightPhotoDownloads.get(url);
+  }
+  const downloadTask = (async () => {
     const get = fetchFn || fetchWithTimeout;
+    const timeoutSignal = AbortSignal.timeout(PRODUCT_FETCH_TIMEOUT_MS);
+    const effectiveSignal = (fetchFn && signal)
+      ? AbortSignal.any([timeoutSignal, signal])
+      : timeoutSignal;
     let response;
     try {
       response = await get(url, {
@@ -1334,7 +1445,7 @@ export async function resolveProductAsset(imageUrl, cache, fetchFn) {
         headers: { 'User-Agent': 'AIWardrobe-Stylist6-Cloud/1.0', Accept: 'image/*,*/*;q=0.8' },
         // Covers both HTTP headers and the image body. Injected test stubs
         // receive the same request shape with an abortable deadline.
-        signal: AbortSignal.timeout(PRODUCT_FETCH_TIMEOUT_MS),
+        signal: effectiveSignal,
       });
     } catch {
       throw mediaFailure('fetch_failed');
@@ -1346,18 +1457,48 @@ export async function resolveProductAsset(imageUrl, cache, fetchFn) {
       void response?.body?.cancel?.().catch(() => {});
       throw mediaFailure(failure);
     }
-    let raw;
     try {
-      raw = await readBoundedProductImage(response);
+      return await readBoundedProductImage(response);
     } catch (error) {
       if (IMAGE_FAILURE_CLASSES.has(error?.mediaFailure)) throw error;
       throw mediaFailure('fetch_failed');
+    }
+  })();
+  if (useSharedInFlight) {
+    sharedInFlightPhotoDownloads.set(url, downloadTask);
+    downloadTask.finally(() => {
+      if (sharedInFlightPhotoDownloads.get(url) === downloadTask) {
+        sharedInFlightPhotoDownloads.delete(url);
+      }
+    }).catch(() => {});
+  }
+  return downloadTask;
+}
+
+/**
+ * One request's in-flight and successful photo fetches are shared by URL.
+ * Two concurrent looks using the same shoes no longer double-fetch the
+ * merchant CDN; a failed response is shared too (no retry storm/429).
+ * When `!fetchFn`, concurrent in-flight downloads are also coalesced across
+ * requests on the warm instance.
+ */
+export async function resolveProductAsset(imageUrl, cache, fetchFn, { rawBytesOnly = false, signal = null } = {}) {
+  const url = String(imageUrl || '');
+  if (!HOST_ALLOWLIST.has(hostOf(url))) throw mediaFailure('host_not_allowlisted');
+  if (!(cache instanceof Map)) throw new Error('request_image_cache_required');
+  const useRawOnly = rawBytesOnly === true;
+  const cacheKey = useRawOnly ? `raw:${url}` : url;
+  if (cache.has(cacheKey)) return cache.get(cacheKey);
+  const task = (async () => {
+    const raw = await fetchRawProductBytes(url, fetchFn, signal);
+    if (useRawOnly) {
+      return { bytes: raw, sha256: createHash('sha256').update(raw).digest('hex') };
     }
     const fitted = await prepareCloudVisualMedia(raw);
     if (!fitted) throw mediaFailure('decode_failed');
     return { bytes: fitted, sha256: createHash('sha256').update(fitted).digest('hex') };
   })();
-  cache.set(url, task);
+  cache.set(cacheKey, task);
   return task;
 }
 
@@ -1377,20 +1518,37 @@ export function resolveCloudVisualAsset(product, {
   photoByteCache = null,
   supabaseOrigin = '',
   fetchImpl = null,
+  rawBytesOnly = false,
+  signal = null,
 } = {}) {
   const url = String(product?.imageUrl || product?.image_url || '');
+  const useRawOnly = rawBytesOnly === true;
   const reqCache = photoCache instanceof Map ? photoCache : new Map();
+  const record = verifiedPhotoRows instanceof Map ? verifiedPhotoRows.get(String(product?.id || '')) : null;
+  const hasVerifiedRecord = Boolean(record && record.source_image_url === url);
+  if (useRawOnly && !hasVerifiedRecord && url && HOST_ALLOWLIST.has(hostOf(url)) &&
+      photoByteCache && typeof photoByteCache.get === 'function') {
+    const cached = photoByteCache.get(url);
+    const cachedBuf = Buffer.isBuffer(cached) ? cached : (Buffer.isBuffer(cached?.bytes) ? cached.bytes : null);
+    if (cachedBuf && cachedBuf.length >= 128 && cachedBuf.length <= MAX_PRODUCT_IMAGE_BYTES) {
+      return Promise.resolve({
+        bytes: cachedBuf,
+        sha256: createHash('sha256').update(cachedBuf).digest('hex'),
+      });
+    }
+  }
   const originalResolver = () => resolveProductAsset(
     url,
     reqCache,
     fetchImpl ? (prodUrl, options) => fetchImpl(prodUrl, options) : undefined,
+    { rawBytesOnly: useRawOnly, signal },
   ).then((asset) => {
     if (asset?.bytes && url && photoByteCache) photoByteCache.set(url, asset.bytes);
     return asset;
   });
-  const record = verifiedPhotoRows instanceof Map ? verifiedPhotoRows.get(String(product?.id || '')) : null;
-  if (!record || record.source_image_url !== url) return originalResolver();
-  const taskKey = `${String(product.id)}|${url}`;
+  if (!hasVerifiedRecord) return originalResolver();
+  const taskKey = `${useRawOnly ? 'raw' : 'fitted'}|${String(product.id)}|${url}`;
+  const decodeImage = useRawOnly ? async (bytes) => bytes : prepareCloudVisualMedia;
   if (verifiedPhotoTasks instanceof Map) {
     if (!verifiedPhotoTasks.has(taskKey)) {
       const task = resolveCatalogCachedPhoto({
@@ -1398,7 +1556,7 @@ export function resolveCloudVisualAsset(product, {
         record,
         supabaseOrigin,
         fetchImpl: fetchImpl || fetch,
-        decodeImage: prepareCloudVisualMedia,
+        decodeImage,
         originalResolver,
       }).then((asset) => {
         if (asset?.bytes && url && photoByteCache) photoByteCache.set(url, asset.bytes);
@@ -1413,7 +1571,7 @@ export function resolveCloudVisualAsset(product, {
     record,
     supabaseOrigin,
     fetchImpl: fetchImpl || fetch,
-    decodeImage: prepareCloudVisualMedia,
+    decodeImage,
     originalResolver,
   }).then((asset) => {
     if (asset?.bytes && url && photoByteCache) photoByteCache.set(url, asset.bytes);
@@ -1801,8 +1959,11 @@ async function handleSwapSlotAction({ payload, userId, env, io, fetchImpl, timeo
   const swapVisualDisabled = ['1', 'true'].includes(String(env?.STYLIST6_VISUAL_DISABLED || '').trim().toLowerCase());
   const swapNvidiaKey = String(env?.NVIDIA_API_KEY || '').trim();
   const swapOpenrouterKey = String(env?.OPENROUTER_API_KEY || '').trim();
-  const hasSwapVisionKeys = swapNvidiaKey.startsWith('nvapi-') || swapOpenrouterKey.length >= 16;
-  const swapPhotoCache = io?.photoByteCache || defaultSharedPhotoByteCache;
+  const swapGeminiKey = String(env?.GEMINI_API_KEY || '').trim();
+  const hasSwapGeminiKey = swapGeminiKey.length >= 16;
+  const hasSwapVisionKeys = swapNvidiaKey.startsWith('nvapi-') || swapOpenrouterKey.length >= 16 || hasSwapGeminiKey;
+  const swapPhotoCache = io?.photoByteCache
+    || (!fetchImpl ? defaultSharedPhotoByteCache : createPhotoByteCache({ maxEntries: 128, maxBytes: 32 * 1024 * 1024 }));
   let swapVisualReplacementSelector = typeof io?.visualReplacementSelector === 'function'
     ? io.visualReplacementSelector
     : null;
@@ -1811,6 +1972,7 @@ async function handleSwapSlotAction({ payload, userId, env, io, fetchImpl, timeo
     swapProviderRouter = getSharedProviderRouter({
       nvidiaApiKey: swapNvidiaKey.startsWith('nvapi-') ? swapNvidiaKey : '',
       openrouterApiKey: swapOpenrouterKey.length >= 16 ? swapOpenrouterKey : '',
+      geminiApiKey: hasSwapGeminiKey ? swapGeminiKey : '',
       ...(fetchImpl ? { fetchImpl } : {}),
     });
     if (!swapVisualReplacementSelector) {
@@ -2068,6 +2230,23 @@ export async function handleStylist6CloudGenerate({ method, headers, bodyText, e
   let claimed = false;
   let debited = false;
   try {
+    // Start feedback taste + FX + wardrobe reads concurrently right after
+    // verifyUser + checkRate so independent Supabase / CBU waits overlap.
+    const feedbackPromise = typeof io.fetchFeedbackTaste === 'function'
+      ? Promise.resolve()
+          .then(() => io.fetchFeedbackTaste(userId))
+          .then((rows) => ({
+            status: 'ok',
+            rows: Array.isArray(rows) ? rows.slice(0, FEEDBACK_TASTE_MAX_ROWS) : [],
+          }))
+          .catch(() => ({ status: 'read_failed', rows: [] }))
+      : Promise.resolve({ status: 'not_wired', rows: [] });
+    const wardrobePromise = sourceMode === 'catalog'
+      ? Promise.resolve([])
+      : Promise.resolve().then(() => io.fetchWardrobeRows(userId));
+    // Prevent unhandledRejection if another parallel await fails/finishes first.
+    wardrobePromise.catch(() => {});
+
     // Owned wardrobe pieces are free. When a budget is requested, cross-currency
     // pricing uses only a validated CBU FX snapshot; without valid FX we never
     // invent exchange rates and strictly admit same-currency shop items only.
@@ -2077,18 +2256,23 @@ export async function handleStylist6CloudGenerate({ method, headers, bodyText, e
     // a €595 luxury jacket with genuinely cheaper UZS/EUR/GBP jackets.
     // A failed/slow CBU request degrades to the existing native-currency
     // ranking; it never invents rates or rejects the user's outfit.
-    if (budget || sourceMode === 'catalog') {
-      if (typeof io.fetchBudgetFxSnapshot === 'function') {
-        try {
-          fxSnapshot = validateBudgetFxSnapshot(await io.fetchBudgetFxSnapshot());
-        } catch {
-          fxSnapshot = null;
-          fxUnavailableReason = 'fx_unavailable';
-        }
-      } else {
-        fxUnavailableReason = 'fx_not_configured';
-      }
+    const fxPromise = (budget || sourceMode === 'catalog')
+      ? (typeof io.fetchBudgetFxSnapshot === 'function'
+          ? Promise.resolve()
+              .then(() => io.fetchBudgetFxSnapshot())
+              .then((raw) => ({ fxSnapshot: validateBudgetFxSnapshot(raw), fxUnavailableReason: null }))
+              .catch(() => ({ fxSnapshot: null, fxUnavailableReason: 'fx_unavailable' }))
+          : Promise.resolve({ fxSnapshot: null, fxUnavailableReason: 'fx_not_configured' }))
+      : Promise.resolve({ fxSnapshot: null, fxUnavailableReason: null });
+
+    // Budgeted requests need FX rates BEFORE shop discovery so
+    // budgetDiscoveryContext can forward CBU rates to the RPC. Unbudgeted
+    // requests run fetchBudgetFxSnapshot in parallel with fetchShopRows +
+    // fetchWardrobeRows + fetchFeedbackTaste instead of blocking discovery on cold cbu.uz.
+    if (budget) {
+      ({ fxSnapshot, fxUnavailableReason } = await fxPromise);
     }
+
     const budgetDiscoveryContext=budget && !requiredIds.length && BUDGET_CURRENCIES.includes(String(budget.currency))
       ? {
           budget: budget.amount,
@@ -2131,7 +2315,7 @@ export async function handleStylist6CloudGenerate({ method, headers, bodyText, e
               : null;
     const [shopRows, wardrobeRows] = await Promise.all([
       sourceMode === 'wardrobe' ? [] : io.fetchShopRows(discoverySeed, discoveryContext, discoveryIntent),
-      sourceMode === 'catalog' ? [] : io.fetchWardrobeRows(userId),
+      wardrobePromise,
     ]);
     deadline();
     nextPhase('visual_profile_hydration');
@@ -2140,12 +2324,16 @@ export async function handleStylist6CloudGenerate({ method, headers, bodyText, e
     const photoCacheOptIn=sourceMode==='catalog'&&
       env.STYLIST6_PHOTO_FIRST_COMPOSER_ENABLED==='true'&&
       env.STYLIST6_PHOTO_ASSETS_READY==='source-hash-verified';
-    const [visualHydration,photoCacheRecords]=await Promise.all([
-      io.fetchVisualProfiles(shopRows.map((row)=>row.id))
-        .then(profiles=>hydrateProfiles(shopRows,profiles)),
-      photoCacheOptIn&&typeof io.fetchPhotoCacheRows==='function'
-        ?io.fetchPhotoCacheRows(shopRows.map(row=>row.id)).catch(()=>[])
-        :Promise.resolve([]),
+    const shopIds = shopRows.map((row) => row.id);
+    const [visualHydration, photoCacheRecords, qualityRows] = await Promise.all([
+      io.fetchVisualProfiles(shopIds)
+        .then(profiles => hydrateProfiles(shopRows, profiles)),
+      photoCacheOptIn && typeof io.fetchPhotoCacheRows === 'function'
+        ? io.fetchPhotoCacheRows(shopIds).catch(() => [])
+        : Promise.resolve([]),
+      typeof io?.fetchCatalogVisualQuality === 'function' && shopIds.length > 0
+        ? Promise.resolve().then(() => io.fetchCatalogVisualQuality(shopIds)).catch(() => null)
+        : Promise.resolve(null),
     ]);
     deadline();
     const { items: rawShopItems } = adaptCatalog(shopRows);
@@ -2153,15 +2341,8 @@ export async function handleStylist6CloudGenerate({ method, headers, bodyText, e
     let qualityMap = io?.qualityMap
       ? buildQualityLookupMap(io.qualityMap)
       : (typeof qualityFlywheel?.getLookupMap === 'function' ? qualityFlywheel.getLookupMap() : null);
-    if (typeof io?.fetchCatalogVisualQuality === 'function' && rawShopItems.length > 0) {
-      try {
-        const qualityRows = await io.fetchCatalogVisualQuality(rawShopItems.map((it) => it.id));
-        if (Array.isArray(qualityRows) && qualityRows.length > 0) {
-          qualityMap = buildQualityLookupMap(qualityRows);
-        }
-      } catch {
-        // Non-fatal: fall back to in-memory flywheel quality map
-      }
+    if (rawShopItems.length > 0 && Array.isArray(qualityRows) && qualityRows.length > 0) {
+      qualityMap = buildQualityLookupMap(qualityRows);
     }
     const catalogHygiene = filterHygienicCatalog(
       rawShopItems,
@@ -2261,6 +2442,9 @@ export async function handleStylist6CloudGenerate({ method, headers, bodyText, e
       await finish(503, 'rate_limit_unavailable');
       return fail('rate_limit_unavailable', 503, { stage: 'stylist6_admission' });
     }
+    if (!budget) {
+      ({ fxSnapshot, fxUnavailableReason } = await fxPromise);
+    }
     const currencyConversion = !budget
       ? { active: false, reason: 'unbudgeted' }
       : fxSnapshot
@@ -2303,23 +2487,9 @@ export async function handleStylist6CloudGenerate({ method, headers, bodyText, e
         currencyConversion,
       });
     }
-    // Gate D taste: one bounded, indexed read of this user's explicit thumbs
-    // feedback, then a pure, decayed, capped model. This sits on the ranking
-    // latency path (a single feedback_owner_recent query); ANY failure here
-    // — transport, schema, io shape, missing io method — degrades to an
-    // empty set plus an honest diagnostic field, never a failed generation.
-    let feedbackRows = [];
-    let feedbackTasteStatus = 'ok';
-    try {
-      if (typeof io.fetchFeedbackTaste === 'function') {
-        feedbackRows = (await io.fetchFeedbackTaste(userId)).slice(0, FEEDBACK_TASTE_MAX_ROWS);
-      } else {
-        feedbackTasteStatus = 'not_wired';
-      }
-    } catch {
-      feedbackRows = [];
-      feedbackTasteStatus = 'read_failed';
-    }
+    // Gate D taste: already started concurrently after verifyUser + checkRate.
+    // Await here with graceful degradation on failure.
+    const { status: feedbackTasteStatus, rows: feedbackRows } = await feedbackPromise;
     const feedbackTaste = feedbackTasteModel(feedbackRows, Date.now());
     const catalogByIdMap = new Map(feasible.map((item) => [String(item.id), item]));
     // Explicitly swapped-out SKUs and slot-targeted negative-rated SKUs are
@@ -2482,14 +2652,17 @@ export async function handleStylist6CloudGenerate({ method, headers, bodyText, e
     // house-formula fallback. Enable ONLY on the isolated S6 compute preview.
     const nvidiaKey = String(env.NVIDIA_API_KEY || '').trim();
     const openrouterKey = String(env.OPENROUTER_API_KEY || '').trim();
+    const geminiKey = String(env.GEMINI_API_KEY || '').trim();
     const hasNvidiaKey = nvidiaKey.startsWith('nvapi-');
     const hasOpenrouterKey = openrouterKey.length >= 16;
+    const hasGeminiKey = geminiKey.length >= 16;
     const fastVisualDisabled = /^(0|false)$/i.test(String(env.STYLIST6_FAST_VISUAL_MODE || '').trim());
     const fastVisualExplicit = /^(1|true)$/i.test(String(env.STYLIST6_FAST_VISUAL_MODE || '').trim());
     const fastVisualMode = !fastVisualDisabled && (
       fastVisualModeOpt === true
       || fastVisualExplicit
       || hasOpenrouterKey
+      || hasGeminiKey
       || request.fastVisualMode === true
     );
     const visualAsked = request.enableVisual === true;
@@ -2504,7 +2677,8 @@ export async function handleStylist6CloudGenerate({ method, headers, bodyText, e
         ? (visualAsked ? 'explicit_client' : 'default_off')
         : (/^(1|true)$/i.test(String(env.STYLIST6_DEFAULT_VISUAL_EVAL || '').trim()) ? 'server_default' : 'default_off');
     const photoCache = new Map();
-    const photoByteCache = createPhotoByteCache({ maxEntries: 128, maxBytes: 32 * 1024 * 1024 });
+    const photoByteCache = io?.photoByteCache
+      || (!fetchImpl ? defaultSharedPhotoByteCache : createPhotoByteCache({ maxEntries: 128, maxBytes: 32 * 1024 * 1024 }));
     const verifiedPhotoTasks = new Map();
     const verifiedPhotoCounts = new Map([
       ['top', 0], ['outerwear', 0], ['bottom', 0], ['shoes', 0],
@@ -2518,14 +2692,22 @@ export async function handleStylist6CloudGenerate({ method, headers, bodyText, e
       [...verifiedPhotoCounts.values()].every((n) => n >= 3);
     const cloudPhotoProvenance = photoFirstCatalogReady ? 'licensed_cache' : 'host_allowlisted_staging';
     const cloudMerchantRightsVerified = photoFirstCatalogReady === true;
-    const resolveProduct = (product) => resolveCloudVisualAsset(product, {
-      verifiedPhotoRows,
-      verifiedPhotoTasks,
-      photoCache,
-      photoByteCache,
-      supabaseOrigin: env.SUPABASE_URL,
-      fetchImpl,
-    });
+    const resolveProduct = (product, signalOrOpts, maybeOpts) => {
+      const signal = signalOrOpts && typeof signalOrOpts.aborted === 'boolean' ? signalOrOpts : undefined;
+      const opts = (maybeOpts && typeof maybeOpts === 'object')
+        ? maybeOpts
+        : (signalOrOpts && typeof signalOrOpts === 'object' && typeof signalOrOpts.aborted !== 'boolean' ? signalOrOpts : {});
+      return resolveCloudVisualAsset(product, {
+        verifiedPhotoRows,
+        verifiedPhotoTasks,
+        photoCache,
+        photoByteCache,
+        supabaseOrigin: env.SUPABASE_URL,
+        fetchImpl,
+        ...(signal ? { signal } : {}),
+        ...(opts.rawBytesOnly === true ? { rawBytesOnly: true } : {}),
+      });
+    };
 
     // ── PRIMARY PATH (Phase 11 — Deployed Cloud Parity): Unified Autonomous Visual Stylist ──
     // Runs by default in deployed cloud whenever vision is requested & configured
@@ -2541,12 +2723,14 @@ export async function handleStylist6CloudGenerate({ method, headers, bodyText, e
       !legacyAtelierSeamOverride &&
       visualAsked &&
       !visualDisabled &&
-      (hasNvidiaKey || hasOpenrouterKey) &&
+      (hasNvidiaKey || hasOpenrouterKey || hasGeminiKey) &&
       sourceMode === 'catalog' &&
       remainingMs() >= 15_000,
     );
     const visualEvents = [];
-    let visualCriticActiveModel = hasOpenrouterKey ? OPENROUTER_VISION_MODEL : NVIDIA_VISION_MODEL;
+    let visualCriticActiveModel = hasGeminiKey
+      ? 'gemini-2.5-flash'
+      : (hasOpenrouterKey ? OPENROUTER_VISION_MODEL : NVIDIA_VISION_MODEL);
     let autonomousApplied = false;
     let computedDeck = null;
     let creativePlan = { status: 'disabled_or_deadline', briefs: [], providerCalls: 0 };
@@ -2561,6 +2745,7 @@ export async function handleStylist6CloudGenerate({ method, headers, bodyText, e
       const autonomousRouter = getSharedProviderRouter({
         nvidiaApiKey: hasNvidiaKey ? nvidiaKey : '',
         openrouterApiKey: hasOpenrouterKey ? openrouterKey : '',
+        geminiApiKey: hasGeminiKey ? geminiKey : '',
         ...(fetchImpl ? { fetchImpl } : {}),
       });
       let autonomousRes = null;
@@ -2576,6 +2761,7 @@ export async function handleStylist6CloudGenerate({ method, headers, bodyText, e
           providerRouter: autonomousRouter,
           nvidiaApiKey: hasNvidiaKey ? nvidiaKey : '',
           openrouterApiKey: hasOpenrouterKey ? openrouterKey : '',
+          geminiApiKey: hasGeminiKey ? geminiKey : '',
           photoCache: photoByteCache,
           resolvePhoto: resolveProduct,
           authorizePhoto: isInferenceAuthorized,
