@@ -752,6 +752,17 @@ export function createProviderRouter(config = {}) {
     return true;
   }
 
+  function isModelUnavailable(spec) {
+    const key = `${spec.provider}:${spec.model}`;
+    const entry = modelCooldowns.get(key);
+    if (!entry || entry.reason !== 'model_unavailable' || entry.untilMs <= 0) return false;
+    if (entry.untilMs <= nowFn()) {
+      modelCooldowns.delete(key);
+      return false;
+    }
+    return true;
+  }
+
   function recordModelTimeout(spec, isFastPrimaryProbe) {
     if (modelCooldownMs <= 0) return;
     const key = `${spec.provider}:${spec.model}`;
@@ -991,15 +1002,27 @@ export function createProviderRouter(config = {}) {
     }
 
     if (chain.length > 1) {
-      const active = [];
-      const cooled = [];
+      const prioritizeOpenBehindHealthy = Number.isFinite(req.hedgeDelayMs) && req.hedgeDelayMs > 0;
+      const healthy = [];
+      const degraded = [];
+      const unavailable = [];
       for (const spec of chain) {
-        if (isModelCooledDown(spec)) cooled.push(spec);
-        else active.push(spec);
+        if (isModelUnavailable(spec)) {
+          unavailable.push(spec);
+          continue;
+        }
+        const breakerOpen = prioritizeOpenBehindHealthy
+          && providers[spec.provider]?.breaker?.snapshot?.()?.state === 'open';
+        if (!breakerOpen && !isModelCooledDown(spec)) {
+          healthy.push(spec);
+        } else {
+          degraded.push(spec);
+        }
       }
-      if (active.length > 0 && cooled.length > 0) {
-        return [...active, ...cooled];
+      if (healthy.length + degraded.length > 0) {
+        return [...healthy, ...degraded];
       }
+      return unavailable;
     }
 
     return chain;
@@ -1415,11 +1438,16 @@ export function createProviderRouter(config = {}) {
     const buildTargetOpts = (idx, callerSignal) => {
       const spec = chain[idx];
       const hasFastPrimaryProbe = idx === 0 && chain.length > 1 && Number.isFinite(req.primaryTimeoutMs) && req.primaryTimeoutMs > 0;
-      const attemptProviderTimeoutMs = hasFastPrimaryProbe
+      const cooledFallback = idx > 0 && isModelCooledDown(spec);
+      let attemptProviderTimeoutMs = hasFastPrimaryProbe
         ? Math.min(req.providerTimeoutMs || req.primaryTimeoutMs, req.primaryTimeoutMs)
         : (req.providerTimeoutMs || null);
+      if (cooledFallback) {
+        attemptProviderTimeoutMs = Math.min(attemptProviderTimeoutMs || 4_000, 4_000);
+      }
       const isFastPrimaryProbe = Boolean(
-        hasFastPrimaryProbe && Number.isFinite(attemptProviderTimeoutMs) && attemptProviderTimeoutMs < (spec.defaultTimeoutMs || 15_000),
+        cooledFallback
+        || (hasFastPrimaryProbe && Number.isFinite(attemptProviderTimeoutMs) && attemptProviderTimeoutMs < (spec.defaultTimeoutMs || 15_000)),
       );
       return {
         deadlineAt,

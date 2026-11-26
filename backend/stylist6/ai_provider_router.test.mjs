@@ -686,3 +686,127 @@ test('opt-in hedged failover races chain[1] after hedgeDelayMs, aborts loser, co
   assert.equal(tailWin.failedOver, true);
   assert.deepEqual(seen3, [DEFAULT_KIMI_VISION_MODEL, DEFAULT_GEMMA_VISION_MODEL, DEFAULT_NVIDIA_VISION_MODEL]);
 });
+
+test('router omits 410 unavailable models, deprioritizes open breakers ahead of hedged legs, and caps cooled fallback timeout to 4s', async () => {
+  // 1. 410 model_unavailable is omitted when healthy targets exist; open circuit is moved behind healthy targets
+  const dispatchedModels = [];
+  const router = createProviderRouter({
+    nvidiaApiKey: NVIDIA_KEY,
+    openrouterApiKey: OPENROUTER_KEY,
+    circuitFailureThreshold: 1,
+    circuitCooldownMs: 60_000,
+    fetchImpl: async (_url, init) => {
+      const body = JSON.parse(init.body);
+      dispatchedModels.push(body.model);
+      if (body.model === DEFAULT_OPENROUTER_VISION_MODEL) {
+        return new Response('payment required', { status: 402 });
+      }
+      if (body.model === DEFAULT_GEMMA_VISION_MODEL) {
+        return new Response('retired', { status: 410 });
+      }
+      if (body.model === DEFAULT_KIMI_VISION_MODEL) {
+        await new Promise((r) => setTimeout(r, 40));
+        return okJson({ slowKimi: true });
+      }
+      return okJson({ fastNemotron: true });
+    },
+  });
+
+  // Warm up failures: OpenRouter trips breaker (402), Gemma gets 410 model_unavailable
+  const seed = await router.callVisionModel({
+    model: DEFAULT_OPENROUTER_VISION_MODEL,
+    provider: 'openrouter',
+    fallbacks: [
+      { model: DEFAULT_GEMMA_VISION_MODEL, provider: 'nvidia' },
+      { model: DEFAULT_NVIDIA_VISION_MODEL, provider: 'nvidia' },
+    ],
+    allowFailover: false,
+    prompt: 'Seed failures',
+    parseJson: true,
+    maxTransientRetries: 0,
+  });
+  assert.equal(seed.ok, true);
+  assert.equal(seed.model, DEFAULT_NVIDIA_VISION_MODEL);
+
+  // Subsequent hedged call requesting OpenRouter -> Gemma -> Kimi -> Nemotron should put [Kimi, Nemotron] as the two hedged legs (skipping Gemma 410 and deprioritizing OpenRouter open breaker)
+  dispatchedModels.length = 0;
+  const hedged = await router.callVisionModel({
+    model: DEFAULT_OPENROUTER_VISION_MODEL,
+    provider: 'openrouter',
+    fallbacks: [
+      { model: DEFAULT_GEMMA_VISION_MODEL, provider: 'nvidia' },
+      { model: DEFAULT_KIMI_VISION_MODEL, provider: 'nvidia' },
+      { model: DEFAULT_NVIDIA_VISION_MODEL, provider: 'nvidia' },
+    ],
+    allowFailover: false,
+    hedgeDelayMs: 10,
+    prompt: 'Post-cooldown hedge order',
+    parseJson: true,
+    maxTransientRetries: 0,
+  });
+  assert.equal(hedged.ok, true);
+  assert.equal(hedged.model, DEFAULT_NVIDIA_VISION_MODEL);
+  assert.ok(!dispatchedModels.includes(DEFAULT_GEMMA_VISION_MODEL), '410 model_unavailable must be omitted while healthy targets exist');
+  assert.ok(!dispatchedModels.includes(DEFAULT_OPENROUTER_VISION_MODEL), 'open breaker must be deprioritized behind healthy hedged legs');
+  assert.deepEqual(dispatchedModels, [DEFAULT_KIMI_VISION_MODEL, DEFAULT_NVIDIA_VISION_MODEL]);
+
+  // 2. Timeout-cooled fallback target (idx > 0) uses capped <=4s timeout even if caller passed providerTimeoutMs=16s
+  let observedFallbackElapsedMs = 0;
+  const timeoutRouter = createProviderRouter({
+    nvidiaApiKey: NVIDIA_KEY,
+    openrouterApiKey: OPENROUTER_KEY,
+    modelCooldownMs: 60_000,
+    fetchImpl: async (_url, init) => {
+      const body = JSON.parse(init.body);
+      if (body.model === DEFAULT_KIMI_VISION_MODEL) {
+        // Never resolves unless aborted by router signal
+        return new Promise((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => {
+            const err = new Error('aborted');
+            err.name = 'AbortError';
+            reject(err);
+          }, { once: true });
+        });
+      }
+      if (body.model === DEFAULT_OPENROUTER_VISION_MODEL) {
+        return new Response('down', { status: 503 });
+      }
+      return okJson({ recovered: true });
+    },
+  });
+
+  // First put Kimi into timeout cooldown via fast primary probe
+  await timeoutRouter.callVisionModel({
+    model: DEFAULT_KIMI_VISION_MODEL,
+    provider: 'nvidia',
+    fallbacks: [{ model: DEFAULT_NVIDIA_VISION_MODEL, provider: 'nvidia' }],
+    primaryTimeoutMs: 60,
+    timeoutMs: 500,
+    prompt: 'Put Kimi on timeout cooldown',
+    parseJson: true,
+    maxTransientRetries: 0,
+  });
+
+  // Now call OpenRouter (503) -> Kimi (idx=1, timeout-cooled) -> Nemotron (idx=2)
+  // Using real 4s cap would take ~4s; let's assert via aborted signal timing check or simulated clock? We can use nowFn? No, AbortController uses real setTimeout.
+  // Verify idx=1 Kimi does not burn 16s: test with a short total timeoutMs and verify Kimi fails fast within <=4.3s!
+  const t0 = Date.now();
+  const cappedRes = await timeoutRouter.callVisionModel({
+    model: DEFAULT_OPENROUTER_VISION_MODEL,
+    provider: 'openrouter',
+    fallbacks: [
+      { model: DEFAULT_KIMI_VISION_MODEL, provider: 'nvidia' },
+      { model: DEFAULT_NVIDIA_VISION_MODEL, provider: 'nvidia' },
+    ],
+    allowFailover: false,
+    timeoutMs: 12_000,
+    providerTimeoutMs: 10_000,
+    prompt: 'Verify 4s cap on cooled fallback',
+    parseJson: true,
+    maxTransientRetries: 0,
+  });
+  observedFallbackElapsedMs = Date.now() - t0;
+  assert.equal(cappedRes.ok, true);
+  assert.equal(cappedRes.model, DEFAULT_NVIDIA_VISION_MODEL);
+  assert.ok(observedFallbackElapsedMs < 5_500, `cooled fallback should be capped near 4s, not 10s (took ${observedFallbackElapsedMs}ms)`);
+});

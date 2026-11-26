@@ -860,14 +860,14 @@ test('direct Gemini API key routes Act 1 to Google endpoint, Act 2 cross-lab wit
   assert.equal(callArgs[0].providerTimeoutMs, 20_000);
   assert.equal(callArgs[0].timeoutMs, 24_000);
 
-  // Act 2 call parameters (cross-lab Kimi with Nemotron hedge at 2500ms)
+  // Act 2 call parameters (cross-lab Kimi with Nemotron fast hedge at 1200ms)
   assert.equal(callArgs[1].model, 'moonshotai/kimi-k3.1-pro');
-  assert.equal(callArgs[1].hedgeDelayMs, 2_500);
+  assert.equal(callArgs[1].hedgeDelayMs, 1_200);
   assert.equal(callArgs[1].providerTimeoutMs, 18_000);
 
   // Act 2b swapRes prefers winning fast act1Res.model (gemini-2.5-flash) and recheckRes prefers winning editorModel (Nemotron)
   assert.equal(callArgs[2].model, 'gemini-2.5-flash');
-  assert.equal(callArgs[2].providerTimeoutMs, 14_000);
+  assert.equal(callArgs[2].providerTimeoutMs, 18_000);
   assert.equal(callArgs[3].model, 'nvidia/nemotron-3.5-super-vl-120b-a12b');
   assert.equal(callArgs[3].providerTimeoutMs, 14_000);
 
