@@ -50,6 +50,15 @@ export const DEFAULT_SHOWROOM_MAX_BYTES = 1024 * 1024;
 export const DEFAULT_SWAP_MAX_BYTES = 768 * 1024;
 export const DEFAULT_FETCH_TIMEOUT_MS = 8000;
 
+const LOOK_BOARD_TARGET_MAX_BYTES = 380 * 1024;
+const PORTFOLIO_TARGET_MAX_BYTES = 520 * 1024;
+const SHOWROOM_TARGET_MAX_BYTES = 560 * 1024;
+const SWAP_TARGET_MAX_BYTES = 440 * 1024;
+const SHOWROOM_FETCH_CONCURRENCY = 24;
+const WAVE1_BACKFILL_FETCH_TIMEOUT_MS = 2400;
+const BACKFILL_FETCH_TIMEOUT_MS = 2600;
+const SWAP_QUEUE_MAX_CANDIDATES = 12;
+
 const SUPPORTED_DECODE_FORMATS = new Set(['jpeg', 'png', 'webp', 'avif']);
 const CANONICAL_SLOTS = ['outerwear', 'top', 'bottom', 'shoes'];
 
@@ -263,9 +272,10 @@ export async function decodeNormalizedPhotoBytes(rawBytes, {
     sequentialRead: true,
   };
 
+  const sharpInstance = sharpImpl(rawBytes, sharpOpts);
   let meta;
   try {
-    meta = await sharpImpl(rawBytes, sharpOpts).metadata();
+    meta = await sharpInstance.metadata();
   } catch {
     const err = new Error('decode_failed');
     err.code = 'decode_failed';
@@ -288,7 +298,10 @@ export async function decodeNormalizedPhotoBytes(rawBytes, {
 
   if (Number.isInteger(width) && Number.isInteger(height) && width > 0 && height > 0) {
     try {
-      const rendered = await sharpImpl(rawBytes, sharpOpts)
+      const pipeline = typeof sharpInstance?.rotate === 'function'
+        ? sharpInstance
+        : sharpImpl(rawBytes, sharpOpts);
+      const rendered = await pipeline
         .rotate()
         .flatten({ background })
         .resize(width, height, {
@@ -375,6 +388,45 @@ async function readBoundedImageBody(response, maxBytes = MAX_INPUT_IMAGE_BYTES, 
   }
 }
 
+const inFlightPhotoFetches = new WeakMap();
+
+function getInFlightMap(photoCache) {
+  if (!photoCache || (typeof photoCache !== 'object' && typeof photoCache !== 'function')) return null;
+  let map = inFlightPhotoFetches.get(photoCache);
+  if (!map) {
+    map = new Map();
+    inFlightPhotoFetches.set(photoCache, map);
+  }
+  return map;
+}
+
+function raceWithSignalAbort(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    const err = new Error('Aborted');
+    err.name = 'AbortError';
+    return Promise.reject(err);
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      const err = new Error('Aborted');
+      err.name = 'AbortError';
+      reject(err);
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    Promise.resolve(promise).then(
+      (val) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(val);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
 async function resolveItemRawBytes(item, {
   resolvePhoto = null,
   authorizePhoto = null,
@@ -428,67 +480,97 @@ async function resolveItemRawBytes(item, {
     return { ok: false, status: 'deadline', cacheHit: false };
   }
 
-  // 4. Injectable trusted photo resolver (e.g. request-scoped cloud cache)
-  if (typeof resolvePhoto === 'function') {
+  // 3b. In-flight promise coalescing per photoCache so concurrent renders never double-fetch the same URL
+  const inflight = getInFlightMap(photoCache);
+  if (inflight && cacheKey && inflight.has(cacheKey)) {
     try {
-      const resolved = await Promise.resolve(resolvePhoto(item, signal));
-      const buf = Buffer.isBuffer(resolved)
-        ? resolved
-        : Buffer.isBuffer(resolved?.bytes)
-          ? resolved.bytes
-          : null;
-      if (!buf || buf.length < 32) {
-        return { ok: false, status: 'source_missing', cacheHit: false };
-      }
-      if (buf.length > MAX_INPUT_IMAGE_BYTES) {
-        return { ok: false, status: 'oversize', cacheHit: false };
-      }
-      if (photoCache && cacheKey && typeof photoCache.set === 'function') {
-        await Promise.resolve(photoCache.set(cacheKey, buf));
-      }
-      return { ok: true, bytes: buf, cacheHit: false };
-    } catch (err) {
-      const code = err?.mediaFailure || err?.code || 'fetch_failed';
-      return { ok: false, status: code, cacheHit: false };
+      return await raceWithSignalAbort(inflight.get(cacheKey), signal);
+    } catch {
+      return { ok: false, status: signal?.aborted ? 'deadline' : 'fetch_failed', cacheHit: false };
     }
   }
 
-  // 5. Direct SSRF-validated HTTPS fetch
-  if (!imageUrl || typeof fetchImpl !== 'function') {
-    return { ok: false, status: 'missing', cacheHit: false };
-  }
-  const fetchController = new AbortController();
-  const timer = setTimeout(() => fetchController.abort(), Math.max(300, Math.min(15_000, fetchTimeoutMs)));
-  const fetchSignal = signal ? AbortSignal.any([signal, fetchController.signal]) : fetchController.signal;
-  try {
-    const response = await fetchImpl(imageUrl, {
-      method: 'GET',
-      redirect: 'error',
-      signal: fetchSignal,
-      headers: {
-        'User-Agent': 'AIWardrobe-Stylist6-EditorialBoard/1.0',
-        Accept: 'image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8',
-      },
+  const executeFetch = async () => {
+    const fetchController = new AbortController();
+    const timer = setTimeout(() => fetchController.abort(), Math.max(300, Math.min(15_000, fetchTimeoutMs)));
+    const fetchSignal = signal ? AbortSignal.any([signal, fetchController.signal]) : fetchController.signal;
+    try {
+      // 4. Injectable trusted photo resolver (e.g. request-scoped cloud cache)
+      if (typeof resolvePhoto === 'function') {
+        try {
+          const resolved = await raceWithSignalAbort(
+            Promise.resolve(resolvePhoto(item, fetchSignal, { rawBytesOnly: true })),
+            fetchSignal,
+          );
+          const buf = Buffer.isBuffer(resolved)
+            ? resolved
+            : Buffer.isBuffer(resolved?.bytes)
+              ? resolved.bytes
+              : null;
+          if (!buf || buf.length < 32) {
+            return { ok: false, status: 'source_missing', cacheHit: false };
+          }
+          if (buf.length > MAX_INPUT_IMAGE_BYTES) {
+            return { ok: false, status: 'oversize', cacheHit: false };
+          }
+          if (photoCache && cacheKey && typeof photoCache.set === 'function') {
+            await Promise.resolve(photoCache.set(cacheKey, buf));
+          }
+          return { ok: true, bytes: buf, cacheHit: false };
+        } catch (err) {
+          if (signal?.aborted) return { ok: false, status: 'deadline', cacheHit: false };
+          const code = err?.mediaFailure || err?.code || 'fetch_failed';
+          return { ok: false, status: code, cacheHit: false };
+        }
+      }
+
+      // 5. Direct SSRF-validated HTTPS fetch
+      if (!imageUrl || typeof fetchImpl !== 'function') {
+        return { ok: false, status: 'missing', cacheHit: false };
+      }
+      const response = await raceWithSignalAbort(
+        fetchImpl(imageUrl, {
+          method: 'GET',
+          redirect: 'error',
+          signal: fetchSignal,
+          headers: {
+            'User-Agent': 'AIWardrobe-Stylist6-EditorialBoard/1.0',
+            Accept: 'image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8',
+          },
+        }),
+        fetchSignal,
+      );
+      if (!response?.ok) {
+        void response?.body?.cancel?.().catch(() => {});
+        const code = Number(response?.status);
+        const status = [401, 403, 404, 429].includes(code)
+          ? `http_${code}`
+          : code >= 500 ? 'http_5xx' : 'fetch_failed';
+        return { ok: false, status, cacheHit: false };
+      }
+      const raw = await readBoundedImageBody(response, MAX_INPUT_IMAGE_BYTES, fetchSignal);
+      if (photoCache && cacheKey && typeof photoCache.set === 'function') {
+        await Promise.resolve(photoCache.set(cacheKey, raw));
+      }
+      return { ok: true, bytes: raw, cacheHit: false };
+    } catch (err) {
+      if (signal?.aborted) return { ok: false, status: 'deadline', cacheHit: false };
+      return { ok: false, status: err?.code || 'fetch_failed', cacheHit: false };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  if (inflight && cacheKey) {
+    const task = executeFetch();
+    inflight.set(cacheKey, task);
+    task.finally(() => {
+      if (inflight.get(cacheKey) === task) inflight.delete(cacheKey);
     });
-    if (!response?.ok) {
-      void response?.body?.cancel?.().catch(() => {});
-      const code = Number(response?.status);
-      const status = [401, 403, 404, 429].includes(code)
-        ? `http_${code}`
-        : code >= 500 ? 'http_5xx' : 'fetch_failed';
-      return { ok: false, status, cacheHit: false };
-    }
-    const raw = await readBoundedImageBody(response, MAX_INPUT_IMAGE_BYTES, fetchSignal);
-    if (photoCache && cacheKey && typeof photoCache.set === 'function') {
-      await Promise.resolve(photoCache.set(cacheKey, raw));
-    }
-    return { ok: true, bytes: raw, cacheHit: false };
-  } catch (err) {
-    if (signal?.aborted) return { ok: false, status: 'deadline', cacheHit: false };
-    return { ok: false, status: err?.code || 'fetch_failed', cacheHit: false };
-  } finally {
-    clearTimeout(timer);
+    return task;
   }
+
+  return executeFetch();
 }
 
 function mapItemsToBoardSlots(items) {
@@ -511,14 +593,76 @@ function mapItemsToBoardSlots(items) {
   return { bySlot, slotLabels };
 }
 
-async function encodeBoundedJpeg(sharpPipeline, maxBytes, qualities = [82, 72, 60]) {
-  let lastBuf = null;
-  for (const quality of qualities) {
-    const buf = await sharpPipeline.clone().jpeg({ quality, progressive: false, mozjpeg: false }).toBuffer();
-    lastBuf = buf;
-    if (buf.length <= maxBytes) return { ok: true, buffer: buf, quality };
+export async function encodeBoundedJpeg(
+  sharpPipeline,
+  maxBytes,
+  qualities = [78, 68, 58, 48],
+  { sharpImpl = sharp, fallbackMaxBytes = maxBytes } = {},
+) {
+  const qualityList = Array.isArray(qualities) && qualities.length > 0 ? qualities : [78, 68, 58, 48];
+  const targetBytes = Math.max(1, Number(maxBytes) || 1);
+  const hardMaxBytes = Math.max(targetBytes, Number(fallbackMaxBytes) || targetBytes);
+
+  const firstQuality = qualityList[0];
+  let lastBuf = await sharpPipeline
+    .jpeg({ quality: firstQuality, progressive: false, mozjpeg: false, chromaSubsampling: '4:2:0' })
+    .toBuffer();
+  if (lastBuf.length <= targetBytes) {
+    return { ok: true, buffer: lastBuf, quality: firstQuality };
   }
-  return { ok: false, buffer: lastBuf, quality: qualities.at(-1) };
+
+  let bestUnderHard = lastBuf.length <= hardMaxBytes ? { buffer: lastBuf, quality: firstQuality } : null;
+
+  if (qualityList.length > 1) {
+    let rawCanvas = null;
+    if (typeof sharpPipeline.raw === 'function') {
+      try {
+        const rasterized = await sharpPipeline.raw().toBuffer({ resolveWithObject: true });
+        if (
+          Buffer.isBuffer(rasterized?.data)
+          && rasterized?.info?.width > 0
+          && rasterized?.info?.height > 0
+          && rasterized?.info?.channels > 0
+        ) {
+          rawCanvas = rasterized;
+        }
+      } catch {
+        rawCanvas = null;
+      }
+    }
+
+    for (const quality of qualityList.slice(1)) {
+      let buf;
+      if (rawCanvas) {
+        buf = await sharpImpl(rawCanvas.data, {
+          raw: {
+            width: rawCanvas.info.width,
+            height: rawCanvas.info.height,
+            channels: rawCanvas.info.channels,
+          },
+        })
+          .jpeg({ quality, progressive: false, mozjpeg: false, chromaSubsampling: '4:2:0' })
+          .toBuffer();
+      } else {
+        const nextPipe = typeof sharpPipeline.clone === 'function' ? sharpPipeline.clone() : sharpPipeline;
+        buf = await nextPipe
+          .jpeg({ quality, progressive: false, mozjpeg: false, chromaSubsampling: '4:2:0' })
+          .toBuffer();
+      }
+      lastBuf = buf;
+      if (buf.length <= targetBytes) {
+        return { ok: true, buffer: buf, quality };
+      }
+      if (buf.length <= hardMaxBytes) {
+        bestUnderHard = { buffer: buf, quality };
+      }
+    }
+  }
+
+  if (bestUnderHard) {
+    return { ok: true, buffer: bestUnderHard.buffer, quality: bestUnderHard.quality };
+  }
+  return { ok: false, buffer: lastBuf, quality: qualityList.at(-1) };
 }
 
 // Proportion-aware studio zones for 1024x1024 Look Board
@@ -759,7 +903,13 @@ export async function renderEditorialLookBoard(items, options = {}) {
     ];
 
     const pipeline = sharpImpl(baseSvg).composite(composites);
-    const encoded = await encodeBoundedJpeg(pipeline, maxOutputBytes, [82, 72, 60, 50]);
+    const hasExplicitMaxBytes = options.maxOutputBytes != null;
+    const encoded = await encodeBoundedJpeg(
+      pipeline,
+      hasExplicitMaxBytes ? maxOutputBytes : LOOK_BOARD_TARGET_MAX_BYTES,
+      [78, 68, 58, 48],
+      { sharpImpl, fallbackMaxBytes: maxOutputBytes },
+    );
     if (!encoded.ok) {
       return {
         ok: false,
@@ -1110,7 +1260,13 @@ export async function renderPortfolioComparisonSheet(looks, options = {}) {
     ];
 
     const pipeline = sharpImpl(baseSvg).composite(composites);
-    const encoded = await encodeBoundedJpeg(pipeline, maxOutputBytes, [80, 70, 58, 48]);
+    const hasExplicitMaxBytes = options.maxOutputBytes != null;
+    const encoded = await encodeBoundedJpeg(
+      pipeline,
+      hasExplicitMaxBytes ? maxOutputBytes : PORTFOLIO_TARGET_MAX_BYTES,
+      [76, 66, 56, 46],
+      { sharpImpl, fallbackMaxBytes: maxOutputBytes },
+    );
     if (!encoded.ok) {
       note('oversized');
       return {
@@ -1182,6 +1338,86 @@ function unwrapGarmentEntry(entry) {
   if (!entry || typeof entry !== 'object') return null;
   if (entry.item && typeof entry.item === 'object') return entry.item;
   return entry;
+}
+
+async function runStreamingQueue({
+  primaryItems,
+  backfillItems,
+  targetCount,
+  primaryTimeoutMs,
+  backfillTimeoutMs,
+  signal,
+  worker,
+  onLaunch = null,
+}) {
+  const primaryResults = new Array(primaryItems.length);
+  const backfillResults = [];
+  if (primaryItems.length === 0) return [];
+
+  let okCount = 0;
+  let inFlightCount = 0;
+  let nextBackfillIdx = 0;
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const maybeFinish = () => {
+      if (settled) return;
+      const doneBackfill = nextBackfillIdx >= backfillItems.length || okCount >= targetCount || signal?.aborted;
+      if (inFlightCount === 0 && doneBackfill) {
+        settled = true;
+        resolve([...primaryResults, ...backfillResults].filter(Boolean));
+      }
+    };
+
+    const launchBackfillIfNeeded = () => {
+      while (
+        !signal?.aborted
+        && okCount + inFlightCount < targetCount
+        && nextBackfillIdx < backfillItems.length
+      ) {
+        const bIdx = nextBackfillIdx++;
+        const item = backfillItems[bIdx];
+        const itemIdx = primaryItems.length + bIdx;
+        inFlightCount++;
+        onLaunch?.();
+        Promise.resolve(worker(item, itemIdx, backfillTimeoutMs))
+          .then((res) => {
+            backfillResults[bIdx] = res;
+            inFlightCount--;
+            if (res?.ok) okCount++;
+            launchBackfillIfNeeded();
+            maybeFinish();
+          })
+          .catch(() => {
+            backfillResults[bIdx] = { ok: false, item, itemIdx, status: 'fetch_failed' };
+            inFlightCount--;
+            launchBackfillIfNeeded();
+            maybeFinish();
+          });
+      }
+    };
+
+    primaryItems.forEach((item, itemIdx) => {
+      inFlightCount++;
+      Promise.resolve(worker(item, itemIdx, primaryTimeoutMs))
+        .then((res) => {
+          primaryResults[itemIdx] = res;
+          inFlightCount--;
+          if (res?.ok) okCount++;
+          launchBackfillIfNeeded();
+          maybeFinish();
+        })
+        .catch(() => {
+          primaryResults[itemIdx] = { ok: false, item, itemIdx, status: 'fetch_failed' };
+          inFlightCount--;
+          launchBackfillIfNeeded();
+          maybeFinish();
+        });
+    });
+
+    launchBackfillIfNeeded();
+    maybeFinish();
+  });
 }
 
 const SHOWROOM_RACKS = Object.freeze([
@@ -1310,7 +1546,40 @@ export async function renderVisualShowroomBoard(slotPools, options = {}) {
     };
   }
 
-  const fetchAndDecodeItem = async (item, itemIdx) => {
+  const createSemaphore = (concurrency = SHOWROOM_FETCH_CONCURRENCY) => {
+    const cap = Math.max(1, Math.floor(Number(concurrency) || SHOWROOM_FETCH_CONCURRENCY));
+    let active = 0;
+    const queue = [];
+    const acquire = () => new Promise((resolve) => {
+      if (active < cap) {
+        active++;
+        resolve();
+      } else {
+        queue.push(resolve);
+      }
+    });
+    const release = () => {
+      active--;
+      if (queue.length > 0 && active < cap) {
+        active++;
+        const next = queue.shift();
+        next();
+      }
+    };
+    return async (fn) => {
+      await acquire();
+      try {
+        return await fn();
+      } finally {
+        release();
+      }
+    };
+  };
+
+  const fetchAndDecodeItem = async (item, itemIdx, itemFetchTimeoutMs) => {
+    if (combinedSignal.aborted) {
+      return { ok: false, item, itemIdx, status: 'deadline' };
+    }
     const fetched = await resolveItemRawBytes(item, {
       resolvePhoto,
       authorizePhoto,
@@ -1318,7 +1587,7 @@ export async function renderVisualShowroomBoard(slotPools, options = {}) {
       fetchImpl,
       photoCache,
       signal: combinedSignal,
-      fetchTimeoutMs: Math.min(DEFAULT_FETCH_TIMEOUT_MS, deadlineMs),
+      fetchTimeoutMs: itemFetchTimeoutMs,
     });
     if (fetched.cacheHit) cacheHits++;
     else cacheMisses++;
@@ -1339,94 +1608,35 @@ export async function renderVisualShowroomBoard(slotPools, options = {}) {
     }
   };
 
-  const runBounded = async (tasks, concurrency = 16) => {
-    const results = new Array(tasks.length);
-    let cursor = 0;
-    const workerCount = Math.min(Math.max(1, concurrency), tasks.length);
-    await Promise.all(
-      Array.from({ length: workerCount }, async () => {
-        while (cursor < tasks.length) {
-          const i = cursor++;
-          results[i] = await tasks[i]();
-        }
+  try {
+    const limit = createSemaphore(SHOWROOM_FETCH_CONCURRENCY);
+    const rackResults = await Promise.all(
+      requestedByRack.map(async ({ rack, items, primaryItems, backfillItems }, rackIdx) => {
+        const hasBackfill = backfillItems.length > 0;
+        const primaryTimeoutMs = hasBackfill
+          ? Math.min(WAVE1_BACKFILL_FETCH_TIMEOUT_MS, deadlineMs)
+          : Math.min(DEFAULT_FETCH_TIMEOUT_MS, deadlineMs);
+        const backfillTimeoutMs = Math.min(BACKFILL_FETCH_TIMEOUT_MS, deadlineMs);
+
+        const fetchedEntries = await runStreamingQueue({
+          primaryItems,
+          backfillItems,
+          targetCount: perSlotCap,
+          primaryTimeoutMs,
+          backfillTimeoutMs,
+          signal: combinedSignal,
+          onLaunch: () => { totalRequested++; },
+          worker: (item, itemIdx, timeoutMs) => limit(() => fetchAndDecodeItem(item, itemIdx, timeoutMs)),
+        });
+
+        return {
+          rack,
+          rackIdx,
+          targetRackSlots: Math.min(perSlotCap, items.length),
+          fetchedEntries,
+        };
       }),
     );
-    return results;
-  };
-
-  try {
-    // Wave 1: Fetch the primary top-ranked items (up to perSlotCap per rack) with bounded concurrency
-    const wave1Tasks = [];
-    const wave1Buckets = requestedByRack.map(() => []);
-    requestedByRack.forEach(({ primaryItems }, rackIdx) => {
-      primaryItems.forEach((item, itemIdx) => {
-        wave1Tasks.push(async () => {
-          const res = await fetchAndDecodeItem(item, itemIdx);
-          wave1Buckets[rackIdx][itemIdx] = res;
-        });
-      });
-    });
-    await runBounded(wave1Tasks, 16);
-
-    // Wave 2: Automatic backfill for any rack with failed/skipped primary downloads
-    // so every showroom shelf reaches up to perSlotCap (8/8 = 32/32) clean studio photos!
-    if (!combinedSignal.aborted) {
-      const backfillTasks = [];
-      const backfillBuckets = requestedByRack.map(() => []);
-      requestedByRack.forEach(({ primaryItems, backfillItems }, rackIdx) => {
-        const okCount = wave1Buckets[rackIdx].filter((e) => e?.ok).length;
-        const deficit = perSlotCap - okCount;
-        if (deficit <= 0 || backfillItems.length === 0) return;
-        // Fetch enough backfill candidates (deficit + small cushion) in parallel
-        const slice = backfillItems.slice(0, Math.min(backfillItems.length, deficit + 3));
-        totalRequested += slice.length;
-        slice.forEach((item, bIdx) => {
-          backfillTasks.push(async () => {
-            const res = await fetchAndDecodeItem(item, primaryItems.length + bIdx);
-            backfillBuckets[rackIdx][bIdx] = res;
-          });
-        });
-      });
-      if (backfillTasks.length > 0) {
-        await runBounded(backfillTasks, 16);
-      }
-      // Second quick backfill pass if any rack STILL has a deficit and queued items remain
-      if (!combinedSignal.aborted) {
-        const wave3Tasks = [];
-        const wave3Buckets = requestedByRack.map(() => []);
-        requestedByRack.forEach(({ primaryItems, backfillItems }, rackIdx) => {
-          const okCount = wave1Buckets[rackIdx].filter((e) => e?.ok).length
-            + backfillBuckets[rackIdx].filter((e) => e?.ok).length;
-          const alreadyTried = backfillBuckets[rackIdx].length;
-          const deficit = perSlotCap - okCount;
-          if (deficit <= 0 || alreadyTried >= backfillItems.length) return;
-          const rest = backfillItems.slice(alreadyTried);
-          totalRequested += rest.length;
-          rest.forEach((item, rIdx) => {
-            wave3Tasks.push(async () => {
-              const res = await fetchAndDecodeItem(item, primaryItems.length + alreadyTried + rIdx);
-              wave3Buckets[rackIdx][rIdx] = res;
-            });
-          });
-        });
-        if (wave3Tasks.length > 0) {
-          await runBounded(wave3Tasks, 16);
-          wave3Buckets.forEach((entries, rackIdx) => {
-            backfillBuckets[rackIdx].push(...entries);
-          });
-        }
-      }
-      backfillBuckets.forEach((entries, rackIdx) => {
-        wave1Buckets[rackIdx].push(...entries);
-      });
-    }
-
-    const rackResults = requestedByRack.map(({ rack, items }, rackIdx) => ({
-      rack,
-      rackIdx,
-      targetRackSlots: Math.min(perSlotCap, items.length),
-      fetchedEntries: wave1Buckets[rackIdx].filter(Boolean),
-    }));
 
     if (combinedSignal.aborted) {
       return {
@@ -1609,7 +1819,13 @@ export async function renderVisualShowroomBoard(slotPools, options = {}) {
     ];
 
     const pipeline = sharpImpl(baseSvg).composite(composites);
-    const encoded = await encodeBoundedJpeg(pipeline, maxOutputBytes, [80, 70, 58, 48]);
+    const hasExplicitMaxBytes = options.maxOutputBytes != null;
+    const encoded = await encodeBoundedJpeg(
+      pipeline,
+      hasExplicitMaxBytes ? maxOutputBytes : SHOWROOM_TARGET_MAX_BYTES,
+      [76, 66, 56, 46],
+      { sharpImpl, fallbackMaxBytes: maxOutputBytes },
+    );
     if (!encoded.ok) {
       return {
         ok: false,
@@ -1754,7 +1970,7 @@ export async function renderVisualSwapBoard(lockedItems, targetSlot, candidates,
     lockedBySlot[normTargetSlot] = null;
   }
 
-  const candidateList = [];
+  const candidateQueue = [];
   const seenCandidateIds = new Set();
   for (const entry of Array.isArray(candidates) ? candidates : []) {
     const item = unwrapGarmentEntry(entry);
@@ -1762,11 +1978,14 @@ export async function renderVisualSwapBoard(lockedItems, targetSlot, candidates,
     const dedupeKey = item.id != null ? String(item.id) : null;
     if (dedupeKey && seenCandidateIds.has(dedupeKey)) continue;
     if (dedupeKey) seenCandidateIds.add(dedupeKey);
-    candidateList.push(item);
-    if (candidateList.length >= candidateCap) break;
+    candidateQueue.push(item);
+    if (candidateQueue.length >= Math.max(candidateCap, SWAP_QUEUE_MAX_CANDIDATES)) break;
   }
 
-  const totalCandidatesRequested = candidateList.length;
+  const primaryCandidates = candidateQueue.slice(0, candidateCap);
+  const backfillCandidates = candidateQueue.slice(candidateCap, SWAP_QUEUE_MAX_CANDIDATES);
+
+  let totalCandidatesRequested = primaryCandidates.length;
   const candidateTokens = {};
   const lockedSlotStatus = {};
   const skippedCandidates = [];
@@ -1868,8 +2087,20 @@ export async function renderVisualSwapBoard(lockedItems, targetSlot, candidates,
           }
         }),
       ),
-      Promise.all(
-        candidateList.map(async (item) => {
+      runStreamingQueue({
+        primaryItems: primaryCandidates,
+        backfillItems: backfillCandidates,
+        targetCount: candidateCap,
+        primaryTimeoutMs: backfillCandidates.length > 0
+          ? Math.min(WAVE1_BACKFILL_FETCH_TIMEOUT_MS, deadlineMs)
+          : Math.min(DEFAULT_FETCH_TIMEOUT_MS, deadlineMs),
+        backfillTimeoutMs: Math.min(BACKFILL_FETCH_TIMEOUT_MS, deadlineMs),
+        signal: combinedSignal,
+        onLaunch: () => { totalCandidatesRequested++; },
+        worker: async (item, _idx, itemFetchTimeoutMs) => {
+          if (combinedSignal.aborted) {
+            return { ok: false, item, status: 'deadline' };
+          }
           const fetched = await resolveItemRawBytes(item, {
             resolvePhoto,
             authorizePhoto,
@@ -1877,7 +2108,7 @@ export async function renderVisualSwapBoard(lockedItems, targetSlot, candidates,
             fetchImpl,
             photoCache,
             signal: combinedSignal,
-            fetchTimeoutMs: Math.min(DEFAULT_FETCH_TIMEOUT_MS, deadlineMs),
+            fetchTimeoutMs: itemFetchTimeoutMs,
           });
           if (fetched.cacheHit) cacheHits++;
           else cacheMisses++;
@@ -1895,8 +2126,8 @@ export async function renderVisualSwapBoard(lockedItems, targetSlot, candidates,
           } catch (err) {
             return { ok: false, item, status: err?.code || 'decode_failed' };
           }
-        }),
-      ),
+        },
+      }),
     ]);
 
     if (combinedSignal.aborted) {
@@ -1932,7 +2163,9 @@ export async function renderVisualSwapBoard(lockedItems, targetSlot, candidates,
         });
         continue;
       }
-      renderedCandidates.push(c);
+      if (renderedCandidates.length < candidateCap) {
+        renderedCandidates.push(c);
+      }
     }
 
     if (renderedCandidates.length === 0) {
@@ -2110,7 +2343,13 @@ export async function renderVisualSwapBoard(lockedItems, targetSlot, candidates,
     ];
 
     const pipeline = sharpImpl(baseSvg).composite(composites);
-    const encoded = await encodeBoundedJpeg(pipeline, maxOutputBytes, [82, 72, 60, 48]);
+    const hasExplicitMaxBytes = options.maxOutputBytes != null;
+    const encoded = await encodeBoundedJpeg(
+      pipeline,
+      hasExplicitMaxBytes ? maxOutputBytes : SWAP_TARGET_MAX_BYTES,
+      [78, 68, 58, 48],
+      { sharpImpl, fallbackMaxBytes: maxOutputBytes },
+    );
     if (!encoded.ok) {
       return {
         ok: false,

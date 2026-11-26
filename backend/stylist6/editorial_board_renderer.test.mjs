@@ -20,6 +20,7 @@ import {
   createPhotoByteCache,
   validateEditorialImageUrl,
   decodeNormalizedPhotoBytes,
+  encodeBoundedJpeg,
 } from './editorial_board_renderer.mjs';
 
 async function syntheticPhoto(format, hexColor, w = 220, h = 300) {
@@ -508,4 +509,289 @@ test('Phase 10 Defect B: renderVisualShowroomBoard Wave-2 backfills failed downl
   assert.equal(board.tokensBySlot.top.length, 8);
   assert.equal(board.tokensBySlot.shoes.length, 8);
   assert.equal(board.skipped.length, 12, '12 failed primary URLs recorded honestly in skipped');
+});
+
+test('renderVisualShowroomBoard streams per-rack backfill under hung CDN at ~2400ms and preserves primary rank order', async () => {
+  const validJpg = await syntheticPhoto('jpeg', '#32485C', 160, 220);
+  const events = [];
+  const startTime = performance.now();
+
+  const fetchImpl = async (url, opts) => {
+    events.push({ url, at: performance.now() - startTime });
+    if (url.includes('/hung-top-1.jpg')) {
+      return new Promise((_, reject) => {
+        opts?.signal?.addEventListener('abort', () => {
+          const err = new Error('Aborted');
+          err.name = 'AbortError';
+          reject(err);
+        }, { once: true });
+      });
+    }
+    if (url.includes('/fail-outerwear-2.jpg')) {
+      return new Response('missing', { status: 404 });
+    }
+    if (url.includes('/slow-outerwear-1.jpg')) {
+      await new Promise((r) => setTimeout(r, 120));
+      return new Response(validJpg, { status: 200 });
+    }
+    return new Response(validJpg, { status: 200 });
+  };
+
+  const makeRack = (slot) => Array.from({ length: 12 }, (_, idx) => {
+    let suffix = `ok-${slot}-${idx + 1}.jpg`;
+    if (slot === 'top' && idx === 0) suffix = 'hung-top-1.jpg';
+    if (slot === 'outerwear' && idx === 0) suffix = 'slow-outerwear-1.jpg';
+    if (slot === 'outerwear' && idx === 1) suffix = 'fail-outerwear-2.jpg';
+    return {
+      id: `${slot}-${idx + 1}`,
+      macroCategory: slot,
+      brand: 'Atelier',
+      price: 150 + idx * 10,
+      currency: 'USD',
+      imageUrl: `https://static.zara.net/${suffix}`,
+    };
+  });
+
+  const board = await renderVisualShowroomBoard(
+    {
+      top: makeRack('top'),
+      outerwear: makeRack('outerwear'),
+      bottom: makeRack('bottom'),
+      shoes: makeRack('shoes'),
+    },
+    { maxPerSlot: 8, maxQueuePerSlot: 12, deadlineMs: 6500, fetchImpl },
+  );
+  const elapsedMs = performance.now() - startTime;
+
+  assert.equal(board.ok, true);
+  assert.equal(board.renderedCount, 32, 'must reach full 32/32 even with hung CDN + 404');
+  assert.deepEqual(board.slotCounts, { top: 8, outerwear: 8, bottom: 8, shoes: 8 });
+  assert.ok(elapsedMs < 4500, `Wave-1 hung CDN must time out at ~2400ms instead of 8000ms (got ${Math.round(elapsedMs)}ms)`);
+
+  // Primary rank order preserved: slow outerwear-1 remains L1 ahead of outerwear-3..outerwear-8 and backfill outerwear-9
+  assert.equal(board.tokens.L1.id, 'outerwear-1');
+  assert.equal(board.tokens.L2.id, 'outerwear-3');
+  assert.equal(board.tokens.L8.id, 'outerwear-9');
+  assert.equal(board.tokens.T1.id, 'top-2');
+  assert.equal(board.tokens.T8.id, 'top-9');
+
+  // Outerwear backfill (#9) started immediately when outerwear-2 failed, well before top-1 timed out at ~2400ms
+  const outerwearBackfillEvent = events.find((e) => e.url.includes('/ok-outerwear-9.jpg'));
+  const topBackfillEvent = events.find((e) => e.url.includes('/ok-top-9.jpg'));
+  assert.ok(outerwearBackfillEvent, 'outerwear backfill must run');
+  assert.ok(topBackfillEvent, 'top backfill must run');
+  assert.ok(outerwearBackfillEvent.at < 500, `outerwear backfill must stream immediately (got ${Math.round(outerwearBackfillEvent.at)}ms)`);
+  assert.ok(topBackfillEvent.at >= 2200, `top backfill waits for top-1 2400ms timeout (got ${Math.round(topBackfillEvent.at)}ms)`);
+});
+
+test('resolveItemRawBytes coalesces concurrent in-flight URL fetches per photoCache and passes rawBytesOnly: true to resolvePhoto', async () => {
+  const jpg = await syntheticPhoto('jpeg', '#4B5D6B', 160, 200);
+  const cache = createPhotoByteCache({ maxEntries: 32 });
+  const fetchCounts = new Map();
+
+  const fetchImpl = async (url) => {
+    fetchCounts.set(url, (fetchCounts.get(url) || 0) + 1);
+    await new Promise((r) => setTimeout(r, 40));
+    return new Response(jpg, { status: 200 });
+  };
+
+  const sharedItems = [
+    { id: 'o1', slot: 'outerwear', imageUrl: 'https://static.zara.net/shared-outer.jpg' },
+    { id: 't1', slot: 'top', imageUrl: 'https://static.zara.net/shared-top.jpg' },
+    { id: 'b1', slot: 'bottom', imageUrl: 'https://static.zara.net/shared-bottom.jpg' },
+    { id: 's1', slot: 'shoes', imageUrl: 'https://static.zara.net/shared-shoes.jpg' },
+  ];
+
+  const [boardA, boardB] = await Promise.all([
+    renderEditorialLookBoard(sharedItems, { photoCache: cache, fetchImpl, requireAllPhotos: true }),
+    renderEditorialLookBoard(sharedItems, { photoCache: cache, fetchImpl, requireAllPhotos: true }),
+  ]);
+
+  assert.equal(boardA.ok, true);
+  assert.equal(boardB.ok, true);
+  for (const item of sharedItems) {
+    assert.equal(fetchCounts.get(item.imageUrl), 1, `concurrent renders must coalesce ${item.imageUrl} to 1 fetch`);
+  }
+
+  // Also verify resolvePhoto receives { rawBytesOnly: true } and coalesces across concurrent calls
+  const resolveCounts = new Map();
+  let seenRawBytesOnly = false;
+  const cache2 = createPhotoByteCache({ maxEntries: 32 });
+  const resolvePhoto = async (item, _signal, opts) => {
+    if (opts?.rawBytesOnly === true) seenRawBytesOnly = true;
+    resolveCounts.set(item.imageUrl, (resolveCounts.get(item.imageUrl) || 0) + 1);
+    await new Promise((r) => setTimeout(r, 30));
+    return { bytes: jpg };
+  };
+
+  const [boardC, boardD] = await Promise.all([
+    renderEditorialLookBoard(sharedItems, { photoCache: cache2, resolvePhoto, requireAllPhotos: true }),
+    renderEditorialLookBoard(sharedItems, { photoCache: cache2, resolvePhoto, requireAllPhotos: true }),
+  ]);
+  assert.equal(boardC.ok, true);
+  assert.equal(boardD.ok, true);
+  assert.equal(seenRawBytesOnly, true);
+  for (const item of sharedItems) {
+    assert.equal(resolveCounts.get(item.imageUrl), 1, `concurrent resolvePhoto calls must coalesce ${item.imageUrl}`);
+  }
+});
+
+test('renderVisualSwapBoard backfills up to 12 candidates under failed and hung CDNs to render full R1..R6', async () => {
+  const lockedJpg = await syntheticPhoto('jpeg', '#2B3A4D', 180, 260);
+  const candJpg = await syntheticPhoto('jpeg', '#6A4E3B', 200, 160);
+  const cache = createPhotoByteCache({ maxEntries: 32 });
+  const startedAt = performance.now();
+
+  const fetchImpl = async (url, opts) => {
+    if (url.includes('cand-fail')) return new Response('gone', { status: 404 });
+    if (url.includes('cand-hung')) {
+      return new Promise((_, reject) => {
+        opts?.signal?.addEventListener('abort', () => {
+          const err = new Error('Aborted');
+          err.name = 'AbortError';
+          reject(err);
+        }, { once: true });
+      });
+    }
+    return new Response(url.includes('cand') ? candJpg : lockedJpg, { status: 200 });
+  };
+
+  const lockedItems = [
+    { id: 'lock-outer', macroCategory: 'outerwear', brand: 'Canali', price: 620, currency: 'USD', imageUrl: 'https://static.zara.net/swap-lock-outer.jpg' },
+    { id: 'lock-top', macroCategory: 'top', brand: 'Eton', price: 185, currency: 'USD', imageUrl: 'https://static.zara.net/swap-lock-top.jpg' },
+    { id: 'lock-bottom', macroCategory: 'bottom', brand: 'Incotex', price: 245, currency: 'USD', imageUrl: 'https://static.zara.net/swap-lock-bottom.jpg' },
+  ];
+
+  const candidates = [
+    { id: 'cand-1', macroCategory: 'shoes', brand: 'Velasca', price: 280, currency: 'USD', imageUrl: 'https://static.zara.net/cand-1.jpg' },
+    { id: 'cand-2-fail', macroCategory: 'shoes', brand: 'Fail', price: 210, currency: 'USD', imageUrl: 'https://static.zara.net/cand-fail-2.jpg' },
+    { id: 'cand-3', macroCategory: 'shoes', brand: 'Carmina', price: 390, currency: 'USD', imageUrl: 'https://static.zara.net/cand-3.jpg' },
+    { id: 'cand-4-hung', macroCategory: 'shoes', brand: 'Hung', price: 340, currency: 'USD', imageUrl: 'https://static.zara.net/cand-hung-4.jpg' },
+    { id: 'cand-5', macroCategory: 'shoes', brand: 'Meermin', price: 260, currency: 'USD', imageUrl: 'https://static.zara.net/cand-5.jpg' },
+    { id: 'cand-6', macroCategory: 'shoes', brand: 'Berwick', price: 240, currency: 'USD', imageUrl: 'https://static.zara.net/cand-6.jpg' },
+    { id: 'cand-7-bf', macroCategory: 'shoes', brand: 'Alden', price: 520, currency: 'USD', imageUrl: 'https://static.zara.net/cand-7.jpg' },
+    { id: 'cand-8-bf', macroCategory: 'shoes', brand: 'Crockett', price: 560, currency: 'USD', imageUrl: 'https://static.zara.net/cand-8.jpg' },
+    { id: 'cand-9-bf', macroCategory: 'shoes', brand: 'Loake', price: 310, currency: 'USD', imageUrl: 'https://static.zara.net/cand-9.jpg' },
+  ];
+
+  const swapBoard = await renderVisualSwapBoard(lockedItems, 'shoes', candidates, {
+    maxCandidates: 6,
+    deadlineMs: 6500,
+    photoCache: cache,
+    fetchImpl,
+  });
+  const elapsedMs = performance.now() - startedAt;
+
+  assert.equal(swapBoard.ok, true);
+  assert.equal(swapBoard.renderedCount, 6);
+  assert.deepEqual(Object.keys(swapBoard.candidateTokens), ['R1', 'R2', 'R3', 'R4', 'R5', 'R6']);
+  assert.equal(swapBoard.candidateTokens.R1.id, 'cand-1');
+  assert.equal(swapBoard.candidateTokens.R2.id, 'cand-3');
+  assert.equal(swapBoard.candidateTokens.R3.id, 'cand-5');
+  assert.equal(swapBoard.candidateTokens.R4.id, 'cand-6');
+  assert.equal(swapBoard.candidateTokens.R5.id, 'cand-7-bf');
+  assert.equal(swapBoard.candidateTokens.R6.id, 'cand-8-bf');
+  assert.equal(swapBoard.skippedCandidates.length, 2);
+  assert.ok(elapsedMs < 4500, `Swap board hung candidate must time out at ~2400ms (got ${Math.round(elapsedMs)}ms)`);
+});
+
+test('encodeBoundedJpeg avoids clone re-compositing via single raw rasterization and preserves mock pipeline compatibility; decodeNormalizedPhotoBytes decodes in one sharpImpl call', async () => {
+  // 1. Verify decodeNormalizedPhotoBytes invokes sharpImpl only once when width & height are provided
+  const jpg = await syntheticPhoto('jpeg', '#5A4A3A', 120, 160);
+  let sharpCallsForDecode = 0;
+  const countingDecodeSharp = (input, opts) => {
+    sharpCallsForDecode++;
+    return sharp(input, opts);
+  };
+  const decoded = await decodeNormalizedPhotoBytes(jpg, { width: 80, height: 100, sharpImpl: countingDecodeSharp });
+  assert.equal(sharpCallsForDecode, 1, 'decodeNormalizedPhotoBytes must use single sharpImpl instance');
+  assert.equal(decoded.info.width, 80);
+  assert.equal(decoded.info.height, 100);
+
+  // 2. Verify high-entropy Look Board stepping down through qualities never calls pipeline.clone() and composites only once
+  const noisyRgb = Buffer.alloc(240 * 320 * 3);
+  for (let i = 0; i < noisyRgb.length; i++) {
+    noisyRgb[i] = (i * 73 + (i >> 3) * 41) & 0xff;
+  }
+  const noisyJpg = await sharp(noisyRgb, { raw: { width: 240, height: 320, channels: 3 } }).jpeg({ quality: 95 }).toBuffer();
+
+  let compositeCalls = 0;
+  let cloneCalls = 0;
+  let rawRasterCalls = 0;
+  const spySharp = (input, opts) => {
+    const inst = sharp(input, opts);
+    const origComposite = inst.composite.bind(inst);
+    const origClone = inst.clone.bind(inst);
+    const origRaw = inst.raw.bind(inst);
+    inst.composite = (layers) => {
+      compositeCalls++;
+      return origComposite(layers);
+    };
+    inst.clone = () => {
+      cloneCalls++;
+      return origClone();
+    };
+    inst.raw = () => {
+      rawRasterCalls++;
+      return origRaw();
+    };
+    return inst;
+  };
+
+  // Pick a tight maxOutputBytes so quality 78 exceeds it and forces raw rasterization + lower quality encode
+  const firstPassBoard = await renderEditorialLookBoard(
+    [
+      { id: 'n1', slot: 'outerwear', brand: 'Test', bytes: noisyJpg },
+      { id: 'n2', slot: 'top', brand: 'Test', bytes: noisyJpg },
+      { id: 'n3', slot: 'bottom', brand: 'Test', bytes: noisyJpg },
+      { id: 'n4', slot: 'shoes', brand: 'Test', bytes: noisyJpg },
+    ],
+    { sharpImpl: spySharp },
+  );
+  assert.equal(firstPassBoard.ok, true);
+  const tightCap = Math.max(20 * 1024, firstPassBoard.jpegBuffer.length - 8 * 1024);
+
+  compositeCalls = 0;
+  cloneCalls = 0;
+  rawRasterCalls = 0;
+  const boundedBoard = await renderEditorialLookBoard(
+    [
+      { id: 'n1', slot: 'outerwear', brand: 'Test', bytes: noisyJpg },
+      { id: 'n2', slot: 'top', brand: 'Test', bytes: noisyJpg },
+      { id: 'n3', slot: 'bottom', brand: 'Test', bytes: noisyJpg },
+      { id: 'n4', slot: 'shoes', brand: 'Test', bytes: noisyJpg },
+    ],
+    { sharpImpl: spySharp, maxOutputBytes: tightCap },
+  );
+  assert.equal(boundedBoard.ok, true);
+  assert.ok(boundedBoard.jpegBuffer.length <= tightCap);
+  assert.equal(compositeCalls, 1, 'composited pipeline constructed once');
+  assert.equal(cloneCalls, 0, 'encodeBoundedJpeg must NOT call sharpPipeline.clone() when .raw() is available');
+  // raw() is called 4 times by decodeNormalizedPhotoBytes (once per slot) + 1 time by encodeBoundedJpeg = 5
+  assert.equal(rawRasterCalls, 5, 'encodeBoundedJpeg rasterizes composited canvas to raw buffer ONCE');
+
+  // 3. Verify mock pipeline compatibility when .raw() / resolveWithObject isn't supported
+  let mockCloneCalls = 0;
+  const makeMockPipeline = () => {
+    let q = 78;
+    const pipe = {
+      clone() {
+        mockCloneCalls++;
+        return makeMockPipeline();
+      },
+      jpeg(opts) {
+        q = opts.quality;
+        return pipe;
+      },
+      async toBuffer() {
+        return q >= 75 ? Buffer.alloc(50_000, 1) : Buffer.alloc(10_000, 2);
+      },
+    };
+    return pipe;
+  };
+  const mockEncoded = await encodeBoundedJpeg(makeMockPipeline(), 20_000, [78, 68]);
+  assert.equal(mockEncoded.ok, true);
+  assert.equal(mockEncoded.quality, 68);
+  assert.equal(mockEncoded.buffer.length, 10_000);
+  assert.equal(mockCloneCalls, 1);
 });
