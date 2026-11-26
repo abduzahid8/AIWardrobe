@@ -1125,3 +1125,74 @@ test('preferFastJsonObject downgrades strict json_schema to json_object only on 
   const fastGemini = normalizeProviderPayload(DEFAULT_GEMINI_VISION_MODEL, 'gemini', payload, { preferFastJsonObject: true });
   assert.equal(fastGemini.response_format.type, 'json_schema', 'direct Gemini preserves json_schema even with preferFastJsonObject');
 });
+
+test('primaryTimeoutMs only caps the caller-requested primary model and never truncates or cools down a promoted fallback', async () => {
+  const seen = [];
+  let nemotronCalls = 0;
+  const router = createProviderRouter({
+    nvidiaApiKey: NVIDIA_KEY,
+    openrouterApiKey: '',
+    modelCooldownMs: 60_000,
+    fetchImpl: async (_url, init) => {
+      const body = JSON.parse(init.body);
+      seen.push(body.model);
+      if (body.model === DEFAULT_KIMI_VISION_MODEL) {
+        return new Promise((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+        });
+      }
+      nemotronCalls += 1;
+      if (nemotronCalls === 1) {
+        return okJson({ warmed: true });
+      }
+      // Second Nemotron call takes 120ms (> primaryTimeoutMs=45ms, < providerTimeoutMs=800ms)
+      await new Promise((resolve, reject) => {
+        const t = setTimeout(resolve, 120);
+        init.signal?.addEventListener('abort', () => {
+          clearTimeout(t);
+          reject(new Error('aborted'));
+        }, { once: true });
+      });
+      return okJson({ promotedSurvived: true });
+    },
+  });
+
+  // 1. Cool down Kimi via hedged Act 2 race where Nemotron wins
+  const seed = await router.callVisionModel({
+    model: DEFAULT_KIMI_VISION_MODEL,
+    provider: 'nvidia',
+    fallbacks: [{ model: DEFAULT_NVIDIA_VISION_MODEL, provider: 'nvidia' }],
+    allowFailover: false,
+    hedgeDelayMs: 15,
+    primaryTimeoutMs: 45,
+    providerTimeoutMs: 800,
+    timeoutMs: 2_000,
+    prompt: 'Cool down Kimi',
+    parseJson: true,
+    maxTransientRetries: 0,
+  });
+  assert.equal(seed.ok, true);
+  assert.equal(seed.model, DEFAULT_NVIDIA_VISION_MODEL);
+
+  // 2. Next call still passes model=Kimi + primaryTimeoutMs=45, but buildAttemptChain promotes Nemotron to chain[0].
+  //    Nemotron (taking 120ms) MUST NOT inherit Kimi's 45ms primaryTimeoutMs!
+  seen.length = 0;
+  const promoted = await router.callVisionModel({
+    model: DEFAULT_KIMI_VISION_MODEL,
+    provider: 'nvidia',
+    fallbacks: [{ model: DEFAULT_NVIDIA_VISION_MODEL, provider: 'nvidia' }],
+    allowFailover: false,
+    hedgeDelayMs: 15,
+    primaryTimeoutMs: 45,
+    providerTimeoutMs: 800,
+    timeoutMs: 2_000,
+    prompt: 'Promoted Nemotron must use full providerTimeoutMs',
+    parseJson: true,
+    maxTransientRetries: 0,
+  });
+  assert.equal(promoted.ok, true, 'promoted Nemotron must not be prematurely aborted by Kimi primaryTimeoutMs');
+  assert.equal(promoted.model, DEFAULT_NVIDIA_VISION_MODEL);
+  assert.equal(promoted.parsedJson?.promotedSurvived, true);
+  assert.deepEqual(seen, [DEFAULT_NVIDIA_VISION_MODEL]);
+  assert.equal(router.getProviderHealth().providers.nvidia.state, 'closed');
+});

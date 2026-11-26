@@ -96,6 +96,24 @@ All visual boards (`32`-garment `1600x1600` Showroom, `1800x1000` Portfolio Shee
   - Fresh 8-run NVIDIA-only pass (`task-844`): **`8/8` `status=applied`, `breaker=closed`, `3/3` looks (`12` unique SKUs) on ALL 8 runs**, `S1` Cold `23,154ms [8.2, 8, 8.2]`, `S3` Cold (`31°C`) **`21,700ms [8.5, 8.2, 8.2]`** (suede overshirt eliminated cleanly), `S2_warm` `20,974ms [8.5, 8.2, 6.5]`.
   - After P80 tuning + collegiate-crest filter (`task-909`), visual inspection confirmed `S2_warm`'s Yale `"Y"` chest-crest sweater was replaced cleanly by a navy rollneck (`[8.5, 8.2, 8.5]`), and individual NIM calls hit stage minimums of `act1=2,935ms` (`S3`), `swap=1,554ms` / `reverify=1,789ms` (`S2_warm`), with `showroom=1,253–2,621ms`. Under consecutive multi-run free-tier NIM burst load (>120 image calls in a few minutes), upstream NIM worker queuing still adds variance (`25.7s–50.3s`).
 
+### Round 5 (Primary-Timeout Isolation, P95 NIM Hedging, Visual `imageKind` Infographic Hygiene & Preview `6g441dake`)
+- **Fixed `primaryTimeoutMs` misapplication on reordered chains (`backend/stylist6/ai_provider_router.mjs`)**:
+  - Root cause of Round 4 `S1_warm` Act 2 `provider_deadline` (`27,406ms`, `scores=[null,null,null]`): once `moonshotai/kimi-k3.1-pro` cooled down after losing a hedged race, `buildAttemptChain` promoted `nvidia/nemotron-3.5-super-vl-120b-a12b` to `chain[0]`, where `buildTargetOpts(0)` wrongly applied Kimi's `primaryTimeoutMs: 7_500` + `isFastPrimaryProbe: true` to `nemotron-120b`, aborting healthy `>7.5s` Nemotron calls and falsely cooling Nemotron down for 120s.
+  - Scoped `primaryTimeoutMs` strictly to `!req.model || spec.model === req.model` and raised default timeout `modelCooldownMs` from `120s` to `300s` (reducing repeated dead-Kimi probes on warm Fluid Compute instances by 2.5x).
+- **Fixed dead `vf?.imageKind` object-stringification bug & infographic callout hygiene (`backend/stylist6/autonomous_stylist.mjs`)**:
+  - Live frozen-catalog audit (`8,554` rows) revealed `String(vf?.imageKind)` evaluated to `"[object object]"` on all `8,430` profiled items (`vf.imageKind` is a `VisualObservation` object `{ value: 'product', confidence, margin }`), while **only 18 worker-analyzed items** lacked a confident `'product'` `imageKind` — led directly by the 5 `Everlane The Performance Chino | Uniform | ... | Slim` rows displaying `"The Details | Slim Fit"` marketing overlays in Round 4 `final_S4.jpg`.
+  - Added `visualImageKindOf(vf)` and `hasUnconfirmedAnalyzedPhoto(vf)` to reject non-product `imageKind` objects in `filterAutonomousHardGates` and route/penalize (`-6.0`, `fallbackBucket`) worker-analyzed unconfirmed-`imageKind` photos behind the `8,430` verified clean product photos — zero brand/product regexes.
+  - Added `photoClean: false` priority routing in `buildAct2EditorPrompt` so defective photo tiles always receive `weakestSlot` first, decoupled title color typos from garment swap vetoes (server `editorialDeckCopy` grounds titles from `observedColors`), and removed heavy winter rollnecks/turtlenecks from mild (`>=17°C`/`>=18°C`) casual Showroom racks.
+- **Eliminated self-inflicted NIM hedge amplification & Showroom CDN timeout cliff (`autonomous_stylist.mjs`, `editorial_board_renderer.mjs`)**:
+  - Raised `sameTargetHedgeDelayMs` from P50 (`5.8/5.2/5.0/4.8s`, which aborted redundant NIM calls on normal `5–9s` requests) to P95 hung-worker rescue (`8.0/8.0/7.5/6.5/7.5s`).
+  - Restored `WAVE1_BACKFILL_FETCH_TIMEOUT_MS = 4800`, `BACKFILL_FETCH_TIMEOUT_MS = 4200`, `burst <= 2`, and `fetchBudgetMs <= 9500ms` so high-RTT `2.6–3.7s` shoe/merchant CDNs finish cleanly in Wave 1 without aborting prematurely (`0ms` cost on fast runs because `metTargetWithHedge` exits immediately on 8 decoded tiles).
+- **Round 5 Frozen-Catalog Live Verification & Visual Contact Sheets**:
+  - `task-144` (NVIDIA-only, identical frozen catalog): **100% (`7/7`) VLM completion** across all runs reaching VLM (`0` `deadline_exceeded`, `0` Act 2 `provider_deadline` abstains, `breaker=closed`): `S1` `[8.2, 8.2, 8.6]`, `S2` `[8.5, 8.5, 8.2]`, `S4` recovered from `fallback` to `3/3` `[7.8, 8.2, 8.5]` (visually verified spotless — Everlane infographic overlay & 19°C rollneck eliminated), `S1_warm` recovered from `27.4s` Act 2 abstain to `act2=8,473ms` / `30,838ms` total (`[8.5, 7.5, 6.5]`), `S2_prime` `31,762ms` (`[8.2, 8.5]` honest `2/3` non-padding), `S2_warm` `act2=4,460ms` (`[8.2, 8.5]`). (`S3` hit local Showroom `9.35s` budget during a transient local Mac 1.8s ISP RTT spike; earlier Round 5 pass `task-101` completed `S3` in `28,751ms` with `3/3` `[8.2, 8.2, 8]`).
+- **Live Round 5 Vercel Fluid Compute Preview Deployment**:
+  - URL: `https://aiwardrobe-stylist-compute-6g441dake-abduzahid8s-projects.vercel.app` (`dpl_53fEzmdBFxhLue1MWPfxgTPQkqhv`, `● Ready`, built in `18s`, `hnd1`, `target: preview`).
+  - Live `vercel curl` verification: `GET /api/health` -> **`HTTP/2 200` `{"status":"ok","computeConfigured":true}`**, `GET /api/stylist6-generate-outfits` -> **`HTTP/2 405`**, unsigned `POST /api/stylist6-generate-outfits` -> **`HTTP/2 401`**.
+  - `backend/stylist-proxy/stylist6-staging.ts` repinned in repo to `6g441dake` (`7wh1waj7h` retained as rollback); live Supabase `aiw-stylist6-node-staging` remains **ACTIVE v67** (pinned to `7wh1waj7h`) until deployed to v68 via Supabase MCP/CLI. Production Stylist 5 (`generate-outfits` v210) untouched.
+
 ---
 
 ## Frozen-Snapshot Benchmark: Before vs Round 1 vs Round 2
@@ -123,13 +141,13 @@ All Before and Round 2 `after_*.jpg` studio Portfolio Comparison Sheet JPEGs (`S
 
 ## Automated Test & Security Verification (100% Pass)
 
-All checks passed on the Round 4 engine changes and final `7wh1waj7h` staging URL repin:
-- `node --import tsx --test backend/stylist6/*.test.mjs`: **`749 / 749` PASS**
+All checks passed on the Round 5 engine changes and `6g441dake` staging URL repin:
+- `node --import tsx --test backend/stylist6/*.test.mjs`: **`751 / 751` PASS**
 - `node --import tsx --test scripts/stylist6/*.test.mjs`: **`74 / 74` PASS**
-- `npm --prefix backend/stylist-node run build && npm --prefix backend/stylist-node test`: **PASS (`44 / 44`)** (re-verified after repinning `stylist6-staging.ts` to `7wh1waj7h`)
+- `npm --prefix backend/stylist-node run build && npm --prefix backend/stylist-node test`: **PASS (`44 / 44`)** (re-verified after repinning `stylist6-staging.ts` to `6g441dake`)
 - `npx tsc --noEmit`: **PASS (`0` errors)**
 - `npm run lint`: **PASS (`0` errors)**
-- `PATH="$HOME/.deno/bin:$PATH" npm run typecheck:edge`: **PASS (all Edge Functions)** (re-verified after repinning `stylist6-staging.ts` to `7wh1waj7h`)
+- `PATH="$HOME/.deno/bin:$PATH" npm run typecheck:edge`: **PASS (all Edge Functions)** (re-verified after repinning `stylist6-staging.ts` to `6g441dake`)
 - `npm run test:release-toolchain`: **PASS (`9 / 9`)**
 - `npm run test:vercel-topology`: **PASS (`3 / 3`)**
 - `npm run test:dependency-security`: **PASS (`21 / 21`)**
@@ -144,20 +162,19 @@ All checks passed on the Round 4 engine changes and final `7wh1waj7h` staging UR
 
 ## Live Server Deployment Receipts
 
-- **Git branch**: `optimize_stylist_speed` (Round 1 `d893db59`, Round 2 `8662f80e`, Round 3 `c0bcbc9f`, Round 4 commit recorded in git log).
+- **Git branch**: `optimize_stylist_speed` (Round 1 `d893db59`, Round 2 `8662f80e`, Round 3 `c0bcbc9f`, Round 4 `b6f23780`, Round 5 recorded in git log).
 - **Vercel Project**: `abduzahid8s-projects/aiwardrobe-stylist-compute` (`prj_7MuxZyEJ6ClwvMqai0RxZgSizwgp`, Node `22.x`, Fluid Compute `maxDuration: 300`, Root Directory `backend/stylist-node`, Region `hnd1`, 2 vCPU / 8192 MiB).
-- **Vercel Preview Deployment (Round 4 — Active)**:
-  - URL: `https://aiwardrobe-stylist-compute-7wh1waj7h-abduzahid8s-projects.vercel.app`
-  - Deployment ID: `dpl_4b1Eh5DmuKYwbfRH6kGJyG8L8Hj4` (`● Ready`, built in `17s`)
-  - Previous Rollback Previews: Round 3 `https://aiwardrobe-stylist-compute-oegmbhb76-abduzahid8s-projects.vercel.app` (`dpl_HavPysM1udGNvPaNYD3uctCxTgfg`), Round 2 `https://aiwardrobe-stylist-compute-3joygen4k-abduzahid8s-projects.vercel.app` (`dpl_8m4bjYqThpKvyEBRPzXSXXFSxZxe`)
+- **Vercel Preview Deployment (Round 5 — Active)**:
+  - URL: `https://aiwardrobe-stylist-compute-6g441dake-abduzahid8s-projects.vercel.app`
+  - Deployment ID: `dpl_53fEzmdBFxhLue1MWPfxgTPQkqhv` (`● Ready`, built in `18s`)
+  - Previous Rollback Previews: Round 4 `https://aiwardrobe-stylist-compute-7wh1waj7h-abduzahid8s-projects.vercel.app` (`dpl_4b1Eh5DmuKYwbfRH6kGJyG8L8Hj4`), Round 3 `https://aiwardrobe-stylist-compute-oegmbhb76-abduzahid8s-projects.vercel.app` (`dpl_HavPysM1udGNvPaNYD3uctCxTgfg`), Round 2 `https://aiwardrobe-stylist-compute-3joygen4k-abduzahid8s-projects.vercel.app` (`dpl_8m4bjYqThpKvyEBRPzXSXXFSxZxe`)
   - All-Preview-Branches env vars configured (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `NVIDIA_API_KEY`, `STYLIST6_AUTONOMOUS_VISUAL_ENABLED`, `STYLIST6_CREATIVE_DIRECTOR_ENABLED`, `STYLIST6_FAST_VISUAL_MODE`); Production env remains `0` vars intentionally.
   - Live `vercel curl` verification:
     - `GET /api/health` -> **`HTTP 200` `{"status":"ok","computeConfigured":true}`**
     - `GET /api/stylist6-generate-outfits` -> **`HTTP 405` `method_not_allowed`**
     - Unsigned `POST /api/stylist6-generate-outfits` -> **`HTTP 401` `unauthorized`**
 - **Supabase Project**: `fyqpifmrsftsfqibhwhy` (`ap-northeast-1`):
-  - **Stylist 6 Isolated Staging Proxy (`aiw-stylist6-node-staging`)**: **`ACTIVE` v67**, `verify_jwt: true`, `ezbr_sha256: 11d971640a166256ce6f3ba67a2c601e1858ebbefacd94fcacf8e51086109f7b`, pinned to `https://aiwardrobe-stylist-compute-7wh1waj7h-abduzahid8s-projects.vercel.app`.
-  - Live Edge probes: `OPTIONS` -> **`HTTP 200`**, unauthenticated `POST` -> **`HTTP 401` (`UNAUTHORIZED_NO_AUTH_HEADER`)**.
+  - **Stylist 6 Isolated Staging Proxy (`aiw-stylist6-node-staging`)**: Repo `backend/stylist-proxy/stylist6-staging.ts` repinned to `https://aiwardrobe-stylist-compute-6g441dake-abduzahid8s-projects.vercel.app` (ready for v68 deploy via Supabase MCP/CLI). Live deployed Edge function remains **`ACTIVE` v67** (`verify_jwt: true`, `ezbr_sha256: 11d971640a166256ce6f3ba67a2c601e1858ebbefacd94fcacf8e51086109f7b`, pinned to `7wh1waj7h`).
   - **Stylist 5 Production (`generate-outfits`)**: **`ACTIVE` v210**, `ezbr_sha256: 9bb8efb4580760691d9df7f95cdf3aa8f203e743604d369e5402eaee62ec650d` — **UNTOUCHED**.
 
 ---

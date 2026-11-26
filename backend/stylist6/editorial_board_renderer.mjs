@@ -55,8 +55,8 @@ const PORTFOLIO_TARGET_MAX_BYTES = 520 * 1024;
 const SHOWROOM_TARGET_MAX_BYTES = 560 * 1024;
 const SWAP_TARGET_MAX_BYTES = 440 * 1024;
 const SHOWROOM_FETCH_CONCURRENCY = 32;
-const WAVE1_BACKFILL_FETCH_TIMEOUT_MS = 2500;
-const BACKFILL_FETCH_TIMEOUT_MS = 2400;
+const WAVE1_BACKFILL_FETCH_TIMEOUT_MS = 4800;
+const BACKFILL_FETCH_TIMEOUT_MS = 4200;
 const STREAMING_HEDGE_DELAY_MS = 850;
 const SWAP_QUEUE_MAX_CANDIDATES = 12;
 
@@ -1443,7 +1443,7 @@ async function runStreamingQueue({
         hedgeFired = true;
         if (settled || queueSignal.aborted) return;
         const needed = Math.max(0, targetCount - okCount);
-        const burst = Math.min(needed, 3, backfillItems.length - nextBackfillIdx);
+        const burst = Math.min(needed, 2, backfillItems.length - nextBackfillIdx);
         for (let i = 0; i < burst; i++) {
           launchBackfillCandidate();
         }
@@ -1528,7 +1528,7 @@ export async function renderVisualShowroomBoard(slotPools, options = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), clampedDeadlineMs);
   const fetchBudgetController = new AbortController();
-  const fetchBudgetMs = Math.min(7_000, Math.max(250, Math.floor(clampedDeadlineMs * 0.78)));
+  const fetchBudgetMs = Math.min(9_500, Math.max(250, Math.floor(clampedDeadlineMs * 0.85)));
   const fetchTimer = setTimeout(() => fetchBudgetController.abort(), fetchBudgetMs);
   const combinedSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
   const fetchPhaseSignal = signal

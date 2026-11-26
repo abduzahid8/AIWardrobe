@@ -21,15 +21,15 @@
 import { signStylistTransport, STYLIST_TRANSPORT_MAX_BODY_BYTES } from '../stylist-node/transport/signature.mjs';
 
 // Pinned Stylist 6 Fluid Compute staging deployment (branch optimize_stylist_speed).
-// Active READY Compute Preview 7wh1waj7h (dpl_4b1Eh5DmuKYwbfRH6kGJyG8L8Hj4; maxDuration: 300; hnd1; computeConfigured: true).
-// Previous rollback targets: oegmbhb76 (dpl_HavPysM1udGNvPaNYD3uctCxTgfg; Round 3 / Supabase v66), 3joygen4k (dpl_8m4bjYqThpKvyEBRPzXSXXFSxZxe; Round 2 / Supabase v65), 8jgyobyrp (dpl_8EyfVdsBjQaaQccahZCpFkeq445e; Round 1), 9gwqkmv1c (dpl_Csnzst8PsgKbG9N1JTfyU6ERBYA5; commit 7155977a), 5c925fhk2 (commit 822fd095), gibkm7rl5 (commit 3b2779d2), Render canary (stylist6-render-staging.ts).
+// Active READY Compute Preview 6g441dake (dpl_53fEzmdBFxhLue1MWPfxgTPQkqhv; maxDuration: 300; hnd1; computeConfigured: true).
+// Previous rollback targets: 7wh1waj7h (dpl_4b1Eh5DmuKYwbfRH6kGJyG8L8Hj4; Round 4 / Supabase v67), oegmbhb76 (dpl_HavPysM1udGNvPaNYD3uctCxTgfg; Round 3 / Supabase v66), 3joygen4k (dpl_8m4bjYqThpKvyEBRPzXSXXFSxZxe; Round 2 / Supabase v65), 8jgyobyrp (dpl_8EyfVdsBjQaaQccahZCpFkeq445e; Round 1), 9gwqkmv1c (dpl_Csnzst8PsgKbG9N1JTfyU6ERBYA5; commit 7155977a), 5c925fhk2 (commit 822fd095), gibkm7rl5 (commit 3b2779d2), Render canary (stylist6-render-staging.ts).
 // Runs Autonomous Visual Stylist (Act 1 32-SKU Showroom + Act 2 Portfolio Editor +
-// Parallel Visual Swaps) with Round 4 NVIDIA-only json_object turbo, showroom tail tuning, and hot-weather/collegiate-crest polish.
+// Parallel Visual Swaps) with Round 5 primaryTimeoutMs isolation, P95 NIM hedging, visual imageKind object hygiene, and showroom CDN resilience.
 // Production Stylist 5 remains untouched.
 // Keep the JWT + HMAC transport and quotas unchanged; no production routing.
 // Fail-closed idempotency + RLS migration included.
 // Repoint ONLY to another verified Stylist 6 staging Preview, never to production.
-const DEFAULT_NODE_ORIGIN = 'https://aiwardrobe-stylist-compute-7wh1waj7h-abduzahid8s-projects.vercel.app';
+const DEFAULT_NODE_ORIGIN = 'https://aiwardrobe-stylist-compute-6g441dake-abduzahid8s-projects.vercel.app';
 const NODE_ROUTE = '/api/stylist6-generate-outfits';
 const MAX_COMPUTE_RESPONSE_BYTES = 2 * 1024 * 1024;
 const CORS = {

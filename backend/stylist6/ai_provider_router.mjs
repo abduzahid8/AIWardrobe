@@ -742,7 +742,7 @@ export function createProviderRouter(config = {}) {
   const MODEL_UNAVAILABLE_COOLDOWN_MS = 30 * 60_000;
   const modelCooldownMs = Number.isFinite(config.modelCooldownMs) && config.modelCooldownMs >= 0
     ? config.modelCooldownMs
-    : 120_000;
+    : 300_000;
   const modelCooldowns = new Map();
 
   function isModelCooledDown(spec) {
@@ -1467,7 +1467,12 @@ export function createProviderRouter(config = {}) {
     };
     const buildTargetOpts = (idx, callerSignal) => {
       const spec = chain[idx];
-      const hasFastPrimaryProbe = idx === 0 && chain.length > 1 && Number.isFinite(req.primaryTimeoutMs) && req.primaryTimeoutMs > 0;
+      const isRequestedPrimary = !req.model || spec.model === req.model;
+      const hasFastPrimaryProbe = idx === 0
+        && chain.length > 1
+        && isRequestedPrimary
+        && Number.isFinite(req.primaryTimeoutMs)
+        && req.primaryTimeoutMs > 0;
       const cooledFallback = idx > 0 && isModelCooledDown(spec);
       let attemptProviderTimeoutMs = hasFastPrimaryProbe
         ? Math.min(req.providerTimeoutMs || req.primaryTimeoutMs, req.primaryTimeoutMs)

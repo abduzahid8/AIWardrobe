@@ -1141,3 +1141,68 @@ test('hot-weather 31C deprioritizes suede outerwear behind breathable linen/cott
     assert.equal(call.type, 'json_object', `NVIDIA call on ${call.model} must use fast json_object`);
   }
 });
+
+test('visual imageKind object filtering rejects diagram/infographic photos, deprioritizes unconfirmed analyzed photos, and keeps 19C casual racks free of winter rollnecks', () => {
+  const sourceHash = '0123456789abcdef0123456789abcdef';
+  const imageSha = 'a'.repeat(64);
+  const makeVf = (url, extras = {}) => ({
+    version: 1,
+    sourceHash,
+    imageUrl: url,
+    imageSha256: imageSha,
+    model: 'clip-v1',
+    revision: 'r1',
+    attributes: { color: { value: 'black', confidence: 0.95, margin: 0.5, evidence: 'image-model' } },
+    imageQuality: { width: 1000, height: 1250 },
+    ...extras,
+  });
+
+  const cleanChino = makeCatalogItem('bot-clean-chino', 'bottom', 'chino', 'Clean Tailored Chino Black', { color: 'black', price: 110 });
+  cleanChino.visualSourceHash = sourceHash;
+  cleanChino.visualFashion = makeVf(cleanChino.imageUrl, {
+    imageKind: { value: 'product', confidence: 0.99, margin: 0.98, evidence: 'image-model' },
+  });
+
+  const unconfirmedChino = makeCatalogItem('bot-unconfirmed-infographic', 'bottom', 'chino', 'The Performance Chino | Uniform | Black | Slim', { color: 'black', price: 110 });
+  unconfirmedChino.visualSourceHash = sourceHash;
+  unconfirmedChino.visualFashion = makeVf(unconfirmedChino.imageUrl); // imageQuality present, imageKind omitted (failed confident product classification)
+
+  const diagramChino = makeCatalogItem('bot-diagram-obj', 'bottom', 'chino', 'Diagram Spec Chino Black', { color: 'black', price: 110 });
+  diagramChino.visualSourceHash = sourceHash;
+  diagramChino.visualFashion = makeVf(diagramChino.imageUrl, {
+    imageKind: { value: 'diagram', confidence: 0.98, margin: 0.9, evidence: 'image-model' },
+  });
+
+  const rollneckTop = makeCatalogItem('top-mild-rollneck', 'top', 'fine-knit', 'Merino Rollneck Sweater Navy', { color: 'navy', price: 140 });
+  const cottonPolo = makeCatalogItem('top-mild-polo', 'top', 'polo', 'Breathable Cotton Pique Polo Navy', { color: 'navy', price: 110 });
+
+  const eligible = filterAutonomousHardGates(
+    [diagramChino, unconfirmedChino, cleanChino, rollneckTop, cottonPolo, ...makeRichCatalog()],
+    { context: { style: 'minimalist', occasion: 'Casual', weather: { temp: 19 } } },
+  );
+  const eligibleIds = new Set(eligible.map((x) => x.id));
+  assert.equal(eligibleIds.has('bot-diagram-obj'), false, 'object-shaped imageKind:{value:"diagram"} must be rejected by hard gate');
+  assert.equal(eligibleIds.has('bot-clean-chino'), true);
+  assert.equal(eligibleIds.has('bot-unconfirmed-infographic'), true);
+
+  const pools19C = curateShowroomSelection(eligible, {
+    context: { style: 'minimalist', occasion: 'Casual', weather: { temp: 19 } },
+    maxPerSlot: 6,
+  }).slotPools;
+  const cleanIdx = pools19C.bottom.findIndex((x) => x.id === 'bot-clean-chino');
+  const unconfirmedIdx = pools19C.bottom.findIndex((x) => x.id === 'bot-unconfirmed-infographic');
+  assert.ok(cleanIdx >= 0 && (unconfirmedIdx === -1 || unconfirmedIdx > cleanIdx), 'confirmed product photo must outrank unconfirmed analyzed infographic photo');
+
+  const poloIdx = pools19C.top.findIndex((x) => x.id === 'top-mild-polo');
+  const rollneckIdx = pools19C.top.findIndex((x) => x.id === 'top-mild-rollneck');
+  assert.ok(poloIdx >= 0 && (rollneckIdx === -1 || rollneckIdx > poloIdx), '19C mild casual rack must prioritize breathable polo over heavy rollneck');
+
+  const editorPrompt = buildAct2EditorPrompt({
+    context: { style: 'minimalist', occasion: 'Casual', weather: { temp: 19 } },
+    looks: [{
+      items: [cottonPolo, makeRichCatalog().find((x) => x.macroCategory === 'outerwear'), cleanChino, makeRichCatalog().find((x) => x.macroCategory === 'shoes')],
+      autonomousMeta: { title: 'Clean Weekend', stylingTips: [] },
+    }],
+  });
+  assert.match(editorPrompt, /photoClean: false.*weakestSlot.*defective photo/i, 'Act 2 prompt must direct photoClean:false swaps to the defective photo slot first');
+});
