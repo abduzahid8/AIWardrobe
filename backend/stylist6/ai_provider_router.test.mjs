@@ -1196,3 +1196,40 @@ test('primaryTimeoutMs only caps the caller-requested primary model and never tr
   assert.deepEqual(seen, [DEFAULT_NVIDIA_VISION_MODEL]);
   assert.equal(router.getProviderHealth().providers.nvidia.state, 'closed');
 });
+
+test('selectCrossLabModel skips 410-retired models for subsequent cross-lab calls', async () => {
+  const router = createProviderRouter({
+    nvidiaApiKey: NVIDIA_KEY,
+    openrouterApiKey: '',
+    fetchImpl: async (_url, init) => {
+      const body = JSON.parse(init.body);
+      if (body.model === DEFAULT_GEMMA_VISION_MODEL) {
+        return new Response('gemma retired', { status: 410 });
+      }
+      return okJson({ ok: true });
+    },
+  });
+
+  const probe = await router.callVisionModel({
+    model: DEFAULT_GEMMA_VISION_MODEL,
+    provider: 'nvidia',
+    allowFailover: false,
+    prompt: 'probe 410',
+    parseJson: true,
+    maxTransientRetries: 0,
+  });
+  assert.equal(probe.ok, false);
+  assert.equal(probe.httpStatus, 410);
+
+  const pick = router.selectCrossLabModel(DEFAULT_NVIDIA_VISION_MODEL, {
+    capability: 'vision',
+    allowSameLabFallback: true,
+  });
+  assert.ok(pick);
+  assert.equal(pick.model, DEFAULT_KIMI_VISION_MODEL);
+  assert.equal(
+    pick.fallbacks.some((f) => f.model === DEFAULT_GEMMA_VISION_MODEL),
+    false,
+    '410-retired Gemma must be excluded from selectCrossLabModel fallbacks while active candidates remain',
+  );
+});

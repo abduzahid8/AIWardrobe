@@ -940,9 +940,9 @@ function buildAct1Prompt({ context, personalStyleDna, styleDnaPromptBlock, taste
           ? ['- Mild weather (18-25°C): favor breathable shirts, polos, tees, and fine lightweight layers over heavy winter rollnecks or chunky knitwear.']
           : [])),
     `- Compose ${targetCount} genuinely distinct, modern, complete 4-item outfits (one top T*, one outerwear L*, one bottom B*, one shoes S* each) that you would genuinely be proud to put a client in today.`,
-    '- Pair layers cleanly: under cardigans choose crisp button-down shirts, collared polos, or refined tees; pair fine knits, turtlenecks, and mocknecks with structured blazers, overcoats, or leather/suede/wool jackets.',
-    '- Choose silhouettes and fabrics that honor the occasion: for Date Night, Work, or Formal, select clean tailored wool trousers, pleated trousers, crisp chinos, or dark structured denim, reserving velvet dinner blazers for evening/date/formal wear. Match footwear formality to the outer layer (sleek loafers, oxfords, derbies, or chelsea boots with tailored blazers; keep minimal sneakers for relaxed overshirts, casual jackets, or cardigans).',
-    '- Vary fabric textures across the four pieces so an outfit has rich contrast rather than three identical heavy corduroy or velvet pieces stacked together; keep all 4 pieces in one harmonious formality register and let a favorite accent color shine as one or two intentional touches balanced by timeless neutrals.',
+    '- Pair layers cleanly: under cardigans choose crisp woven button-down shirts, Oxford/poplin shirts, or smooth cotton tees (NEVER sweaters, knit polos, or pullovers under a knit cardigan); pair fine knits, turtlenecks, and mocknecks with structured blazers, overcoats, or leather/suede/wool jackets.',
+    '- Choose silhouettes and fabrics that honor the occasion: for Date Night, Work, or Formal, select clean tailored wool trousers, pleated trousers, crisp chinos, or dark structured denim, reserving velvet dinner blazers for evening/date/formal wear. For Work, Executive, Old Money, or Formal looks, anchor blazers and overcoats with crisp dress shirts, Oxford/poplin shirts, or sleek fine-gauge knits rather than casual short-sleeve polos. Match footwear formality to the outer layer (sleek loafers, oxfords, derbies, or chelsea boots with tailored blazers; keep minimal sneakers for relaxed overshirts, casual jackets, or cardigans).',
+    '- Vary fabric textures and create intentional tonal contrast between top and bottom (avoid flat identical-shade top and bottom with zero contrast, or three identical heavy corduroy/velvet pieces stacked together); keep all 4 pieces in one harmonious formality register and let a favorite accent color shine as one or two intentional touches balanced by timeless neutrals.',
     '- Give each outfit its own distinct outerwear silhouette, color mood, texture interplay, and footwear character, using each garment at most once across all outfits (except any client-pinned piece noted below).',
     '- Write Stylist\'s Notes and styling tips warmly and affirmatively for the client: keep `stylistNote` to 1 crisp sentence (<=18 words) and `stylingTips` to 1-2 crisp tips (<=10 words each) focused strictly on how the chosen pieces and actually photographed colors/details/closures work together (omit negative lectures, comparisons to unchosen items, internal codes, or rules).',
     '- Give each outfit a crisp, evocative 2-4 word editorial title (<=30 chars) accurately naming its ACTUAL visibly photographed colors, textures, and occasion time (never call charcoal "Navy" or daytime Work "Evening"), with zero repeated words or literal item-pair clichés.',
@@ -1223,16 +1223,18 @@ export function detectLayeringOrOccasionDefect(items, context = {}, pinnedIds = 
   if (outer && top) {
     const outerArch = classifyShowroomArchetype(outer, 'outerwear');
     const topArch = classifyShowroomArchetype(top, 'top');
-    const isPulloverKnit = ['fine_knit', 'turtleneck'].includes(topArch)
-      && !/\b(?:polo|shirt|button|henley|tee|t-?shirt)\b/i.test(String(top.name || ''));
-    if (outerArch === 'cardigan' && isPulloverKnit) {
+    const topName = String(top.name || '');
+    const isSweaterOrPullover = /\b(?:sweater|pullover|jumper|rollneck|turtleneck|mock[- ]?neck)\b/i.test(topName)
+      || (['fine_knit', 'turtleneck'].includes(topArch)
+        && !/\b(?:polo|shirt|button|henley|tee|t-?shirt)\b/i.test(topName));
+    if (outerArch === 'cardigan' && isSweaterOrPullover) {
       const topPinned = pinned.has(String(top.id || ''));
       const slot = topPinned && !pinned.has(String(outer.id || '')) ? 'outerwear' : 'top';
       return {
         weakestSlot: slot,
         code: 'sweater_under_cardigan',
         repairBrief: slot === 'top'
-          ? 'Replace the pullover knit sweater underneath the cardigan with a crisp dress shirt, Oxford shirt, or collared polo so layering looks clean rather than double-knit.'
+          ? 'Replace the knit pullover/polo sweater underneath the cardigan with a crisp dress shirt, Oxford shirt, or smooth cotton tee so layering looks clean rather than double-knit.'
           : 'Replace the knit cardigan with a structured wool blazer, overcoat, or suede/leather jacket to frame the knit cleanly.',
       };
     }
@@ -1331,7 +1333,7 @@ function selectSwapCandidates(eligibleItems, {
     } else if (Number.isFinite(temp) && temp >= 18 && (targetSlot === 'top' || targetSlot === 'outerwear') && HOT_WEATHER_TURTLENECK_RE.test(name)) {
       score -= 3.5;
     }
-    if (targetSlot === 'top' && lockedOuterArch === 'cardigan' && ['fine_knit', 'turtleneck'].includes(arch)) score -= 8;
+    if (targetSlot === 'top' && lockedOuterArch === 'cardigan' && (['fine_knit', 'turtleneck'].includes(arch) || /\b(?:sweater|pullover|jumper)\b/i.test(name))) score -= 8;
     if (targetSlot === 'outerwear' && ['fine_knit', 'turtleneck'].includes(lockedTopArch) && arch === 'cardigan') score -= 8;
     if (targetSlot === 'outerwear' && isWorkDaytime && /\bvelvet\b/i.test(name)) score -= 8;
     if (targetSlot === 'bottom' && isElevated && LOUNGE_TROUSER_RE.test(name)) score -= 9;
@@ -1850,8 +1852,8 @@ export async function runAutonomousVisualStylist({
       preferFastJsonObject: true,
       timeoutMs: act2Budget,
       ...(hasFallbacks ? {
-        hedgeDelayMs: editorRoute.model === DEFAULT_KIMI_VISION_MODEL ? 250 : 2_500,
-        ...(editorRoute.model === DEFAULT_KIMI_VISION_MODEL ? { primaryTimeoutMs: 7_500 } : {}),
+        hedgeDelayMs: (editorRoute.model === DEFAULT_KIMI_VISION_MODEL || (editorRoute.provider === 'nvidia' && editorRoute.model !== DEFAULT_NVIDIA_VISION_MODEL)) ? 250 : 2_500,
+        ...((editorRoute.model === DEFAULT_KIMI_VISION_MODEL || (editorRoute.provider === 'nvidia' && editorRoute.model !== DEFAULT_NVIDIA_VISION_MODEL)) ? { primaryTimeoutMs: 7_500 } : {}),
       } : {}),
       sameTargetHedgeDelayMs: 8_000,
       providerTimeoutMs: Math.min(18_000, Math.max(4_000, act2Budget - 2_000)),
@@ -1906,6 +1908,7 @@ export async function runAutonomousVisualStylist({
   }
 
   // ── Act 2b: Parallel Visual Surgical Swaps + 1024x1024 Re-Verification ───
+  phase2PrewarmCtrl.abort();
   const act2bStarted = Date.now();
   const pinnedSet = new Set(requiredIds);
   let surgicalSwapsAttempted = 0;
@@ -2025,7 +2028,7 @@ export async function runAutonomousVisualStylist({
       authorizePhoto,
       fetchImpl,
       signal,
-      deadlineMs: Math.min(4_000, Math.max(1_200, Math.floor(remainingMs() * 0.25))),
+      deadlineMs: Math.min(5_500, Math.max(1_500, Math.floor(remainingMs() * 0.28))),
       ...(sharpImpl ? { sharpImpl } : {}),
     });
     if (!swapBoard?.ok || !Buffer.isBuffer(swapBoard.jpegBuffer) || swapBoard.renderedCount === 0) {
@@ -2044,7 +2047,7 @@ export async function runAutonomousVisualStylist({
       `Client occasion: ${sanitizeText(context.occasion, 48)} · Style: ${sanitizeText(context.style, 36)}.`,
       `Fashion editor feedback to solve: ${effectiveBrief}`,
       'Choose the ONE photographed candidate that transforms this outfit into an unmistakable 9/10 look the client would love wearing. Skip any cropped/blurry/off-occasion photo, sweater-under-cardigan pairing, or drawstring lounge trouser for elevated occasions.',
-      `Provide a fresh evocative 2-4 word \`updatedTitle\` (<=30 chars) describing the COMPLETE 4-piece outfit (never just a single swapped garment name${occIsTailoredWork ? ', and never write "workwear" for tailored office looks' : ''}) matching actual visible colors and occasion with zero repeated words, a concise \`updatedStylistNote\` (1 sentence <=18 words), \`updatedWhyItFlattersYou\` (<=12 words or ""), 1-2 crisp \`updatedStylingTips\` (<=10 words each) grounded strictly in visible garment details (never use internal labels like "locked", "kept", or "swapped", and never invent closure buttons on buttonless tops), and a concise \`swapRationale\` (<=10 words).`,
+      `Provide a short evocative 2-4 word editorial \`updatedTitle\` (MAX 30 chars, e.g. "Warm Camel Tailoring" or "Crisp Weekend Ease" — NEVER list all 4 garment names or just one single garment name${occIsTailoredWork ? ', and never write "workwear" for tailored office looks' : ''}) matching actual visible colors and occasion with zero repeated words, a concise \`updatedStylistNote\` (1 sentence <=18 words), \`updatedWhyItFlattersYou\` (<=12 words or ""), 1-2 crisp \`updatedStylingTips\` (<=10 words each) grounded strictly in visible garment details (never use internal labels like "locked", "kept", or "swapped", and never invent closure buttons on buttonless tops), and a concise \`swapRationale\` (<=10 words).`,
       'Return STRICT JSON ONLY with exact keys: {"selectedToken":"R1","updatedTitle":"...","updatedStylistNote":"...","updatedWhyItFlattersYou":"...","updatedStylingTips":["..."],"swapRationale":"..."}',
       JSON.stringify({ candidates: swapLedger }),
     ].join('\n');
@@ -2074,7 +2077,7 @@ export async function runAutonomousVisualStylist({
       preferFastJsonObject: true,
       timeoutMs: Math.min(20_000, Math.max(3_500, remainingMs() - 3_500)),
       providerTimeoutMs: Math.min(18_000, Math.max(3_500, remainingMs() - 4_000)),
-      sameTargetHedgeDelayMs: runnableSwapJobs.length >= 2 ? 7_500 : 6_500,
+      ...(runnableSwapJobs.length === 1 ? { sameTargetHedgeDelayMs: 6_500 } : {}),
       signal,
       parseJson: true,
       maxTransientRetries: 0,
@@ -2420,7 +2423,17 @@ export async function runAutonomousVisualStylist({
   for (let i = 0; i < workingLooks.length; i++) {
     const look = workingLooks[i];
     const rev = reviewsByIndex.get(i) || null;
-    if (editorSucceeded && rev && !rev.approved && rev.score < MIN_DISPLAY_FLOOR_SCORE) {
+    const unresolvedDefect = detectLayeringOrOccasionDefect(look.items, context, pinnedSet);
+    if (
+      editorSucceeded
+      && rev
+      && !rev.approved
+      && (
+        rev.score < MIN_DISPLAY_FLOOR_SCORE
+        || rev.photoClean === false
+        || (unresolvedDefect && rev.score < 7.0)
+      )
+    ) {
       continue;
     }
     const observedSlotColors = rev?.observedColors || look.autonomousMeta?.observedSlotColors || null;

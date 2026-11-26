@@ -1350,6 +1350,7 @@ async function runStreamingQueue({
   signal,
   worker,
   onLaunch = null,
+  onOk = null,
 }) {
   const primaryResults = new Array(primaryItems.length);
   const backfillResults = [];
@@ -1413,7 +1414,10 @@ async function runStreamingQueue({
         .then((res) => {
           backfillResults[bIdx] = res;
           inFlightCount--;
-          if (res?.ok) okCount++;
+          if (res?.ok) {
+            okCount++;
+            onOk?.(okCount);
+          }
           launchBackfillIfNeeded();
           maybeFinish();
         })
@@ -1458,7 +1462,10 @@ async function runStreamingQueue({
           primaryResults[itemIdx] = res;
           primarySettledCount++;
           inFlightCount--;
-          if (res?.ok) okCount++;
+          if (res?.ok) {
+            okCount++;
+            onOk?.(okCount);
+          }
           launchBackfillIfNeeded();
           maybeFinish();
         })
@@ -1693,6 +1700,25 @@ export async function renderVisualShowroomBoard(slotPools, options = {}) {
     }
   };
 
+  let quorumTimer = null;
+  let quorumElapsed = false;
+  const rackOkCounts = requestedByRack.map(() => 0);
+  const rackQuorumTargets = requestedByRack.map((r) => Math.min(r.items.length, Math.max(Math.floor(Number(minPerSlot) || 0), 6)));
+  const canQuorumEarlyFinish = perSlotCap >= 6 && fetchBudgetMs > 4_500;
+  const checkQuorumEarlyFinish = () => {
+    if (!canQuorumEarlyFinish || !quorumElapsed || fetchBudgetController.signal.aborted) return;
+    if (requestedByRack.every((r, idx) => r.items.length === 0 || rackOkCounts[idx] >= rackQuorumTargets[idx])) {
+      fetchBudgetController.abort();
+    }
+  };
+  if (canQuorumEarlyFinish) {
+    quorumTimer = setTimeout(() => {
+      quorumTimer = null;
+      quorumElapsed = true;
+      checkQuorumEarlyFinish();
+    }, 4_200);
+  }
+
   try {
     const limit = createSemaphore(SHOWROOM_FETCH_CONCURRENCY);
     const rackResults = await Promise.all(
@@ -1711,6 +1737,10 @@ export async function renderVisualShowroomBoard(slotPools, options = {}) {
           backfillTimeoutMs,
           signal: fetchPhaseSignal,
           onLaunch: () => { totalRequested++; },
+          onOk: (count) => {
+            rackOkCounts[rackIdx] = count;
+            checkQuorumEarlyFinish();
+          },
           worker: (item, itemIdx, timeoutMs, queueSignal) => limit(
             () => fetchAndDecodeItem(item, itemIdx, timeoutMs, queueSignal),
             queueSignal,
@@ -1989,6 +2019,7 @@ export async function renderVisualShowroomBoard(slotPools, options = {}) {
   } finally {
     clearTimeout(timer);
     clearTimeout(fetchTimer);
+    if (quorumTimer !== null) clearTimeout(quorumTimer);
     fetchBudgetController.abort();
     controller.abort();
   }
@@ -2108,9 +2139,16 @@ export async function renderVisualSwapBoard(lockedItems, targetSlot, candidates,
     };
   }
 
+  const clampedDeadlineMs = Math.max(400, Math.min(20_000, deadlineMs));
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), Math.max(400, Math.min(20_000, deadlineMs)));
+  const timer = setTimeout(() => controller.abort(), clampedDeadlineMs);
+  const fetchBudgetController = new AbortController();
+  const fetchBudgetMs = Math.min(Math.floor(clampedDeadlineMs * 0.80), Math.max(250, clampedDeadlineMs - 400));
+  const fetchTimer = setTimeout(() => fetchBudgetController.abort(), fetchBudgetMs);
   const combinedSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+  const fetchPhaseSignal = signal
+    ? AbortSignal.any([signal, controller.signal, fetchBudgetController.signal])
+    : AbortSignal.any([controller.signal, fetchBudgetController.signal]);
 
   const candCardW = 230;
   const candCardH = 375;
@@ -2137,8 +2175,8 @@ export async function renderVisualSwapBoard(lockedItems, targetSlot, candidates,
             allowlist,
             fetchImpl,
             photoCache,
-            signal: combinedSignal,
-            fetchTimeoutMs: Math.min(DEFAULT_FETCH_TIMEOUT_MS, deadlineMs),
+            signal: fetchPhaseSignal,
+            fetchTimeoutMs: Math.min(DEFAULT_FETCH_TIMEOUT_MS, fetchBudgetMs),
           });
           if (fetched.cacheHit) cacheHits++;
           else cacheMisses++;
@@ -2184,13 +2222,13 @@ export async function renderVisualSwapBoard(lockedItems, targetSlot, candidates,
         backfillItems: backfillCandidates,
         targetCount: candidateCap,
         primaryTimeoutMs: backfillCandidates.length > 0
-          ? Math.min(WAVE1_BACKFILL_FETCH_TIMEOUT_MS, deadlineMs)
-          : Math.min(DEFAULT_FETCH_TIMEOUT_MS, deadlineMs),
-        backfillTimeoutMs: Math.min(BACKFILL_FETCH_TIMEOUT_MS, deadlineMs),
-        signal: combinedSignal,
+          ? Math.min(WAVE1_BACKFILL_FETCH_TIMEOUT_MS, Math.max(250, fetchBudgetMs - 150))
+          : Math.min(DEFAULT_FETCH_TIMEOUT_MS, fetchBudgetMs),
+        backfillTimeoutMs: Math.min(BACKFILL_FETCH_TIMEOUT_MS, Math.max(250, fetchBudgetMs - 150)),
+        signal: fetchPhaseSignal,
         onLaunch: () => { totalCandidatesRequested++; },
-        worker: async (item, _idx, itemFetchTimeoutMs, queueSignal = combinedSignal) => {
-          const activeSignal = queueSignal || combinedSignal;
+        worker: async (item, _idx, itemFetchTimeoutMs, queueSignal = fetchPhaseSignal) => {
+          const activeSignal = queueSignal || fetchPhaseSignal;
           if (activeSignal.aborted) {
             return { ok: false, item, status: 'deadline' };
           }
@@ -2512,6 +2550,8 @@ export async function renderVisualSwapBoard(lockedItems, targetSlot, candidates,
     };
   } finally {
     clearTimeout(timer);
+    clearTimeout(fetchTimer);
     controller.abort();
+    fetchBudgetController.abort();
   }
 }

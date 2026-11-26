@@ -861,8 +861,10 @@ export function createProviderRouter(config = {}) {
     const { excludedFamilies, excludedLabs, excludedModels } = normalizeExcludeSet(excludeFamily);
     for (const m of excludeModels || []) excludedModels.add(String(m || '').toLowerCase());
 
-    const candidates = availableModelsForCapability(capability);
-    if (!candidates.length) return null;
+    const allCandidates = availableModelsForCapability(capability);
+    if (!allCandidates.length) return null;
+    const activeCandidates = allCandidates.filter((spec) => !isModelUnavailable(spec));
+    const candidates = activeCandidates.length > 0 ? activeCandidates : allCandidates;
 
     const scoreCandidate = (spec) => {
       const snap = providers[spec.provider].breaker.snapshot();
@@ -1467,7 +1469,9 @@ export function createProviderRouter(config = {}) {
     };
     const buildTargetOpts = (idx, callerSignal) => {
       const spec = chain[idx];
-      const isRequestedPrimary = !req.model || spec.model === req.model;
+      const isRequestedPrimary = req.model
+        ? (spec.model === req.model && (!req.provider || spec.provider === req.provider))
+        : !chain.some((other, k) => k > 0 && isModelCooledDown(other));
       const hasFastPrimaryProbe = idx === 0
         && chain.length > 1
         && isRequestedPrimary

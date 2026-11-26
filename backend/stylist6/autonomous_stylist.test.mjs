@@ -1206,3 +1206,77 @@ test('visual imageKind object filtering rejects diagram/infographic photos, depr
   });
   assert.match(editorPrompt, /photoClean: false.*weakestSlot.*defective photo/i, 'Act 2 prompt must direct photoClean:false swaps to the defective photo slot first');
 });
+
+test('polo sweater under cardigan is caught as sweater_under_cardigan, and unapproved photoClean:false looks are excluded even at score 6.8', async () => {
+  const poloSweaterUnderCardigan = detectLayeringOrOccasionDefect([
+    makeCatalogItem('t-polo-sweater', 'top', 'knit-polo', 'GANT Wool Silk Blend Polo Sweater Dark Brown Melange', { color: 'brown', price: 180 }),
+    makeCatalogItem('l-alpaca-card', 'outerwear', 'cardigan', 'MANGO Alpaca wool blend knit cardigan', { color: 'brown', price: 160 }),
+    makeCatalogItem('b-trou-3', 'bottom', 'tailored-trouser', 'Zara SLIM FIT PLEATED TROUSERS', { color: 'brown', price: 90 }),
+    makeCatalogItem('s-oxf-3', 'shoes', 'oxford', 'TLB Mallorca 199 ARTISTA', { color: 'brown', price: 420 }),
+  ], { style: 'old_money', occasion: 'Work' });
+  assert.equal(poloSweaterUnderCardigan?.code, 'sweater_under_cardigan', 'knit polo sweater under knit cardigan must be flagged as double-knit');
+
+  const oxfordUnderCardigan = detectLayeringOrOccasionDefect([
+    makeCatalogItem('t-ox-shirt', 'top', 'dress-shirt', 'Crisp White Cotton Oxford Shirt', { color: 'white', price: 120 }),
+    makeCatalogItem('l-alpaca-card', 'outerwear', 'cardigan', 'MANGO Alpaca wool blend knit cardigan', { color: 'brown', price: 160 }),
+    makeCatalogItem('b-trou-3', 'bottom', 'tailored-trouser', 'Charcoal Tailored Trousers', { color: 'charcoal', price: 140 }),
+    makeCatalogItem('s-loaf-3', 'shoes', 'loafer', 'Brown Suede Penny Loafers', { color: 'brown', price: 240 }),
+  ], { style: 'old_money', occasion: 'Work' });
+  assert.equal(oxfordUnderCardigan, null, 'crisp woven shirt under cardigan must remain clean');
+
+  // Verify unapproved photoClean:false look at score 6.8 is excluded (never padded) when swap cannot rescue it
+  const jpegBytes = await makeTestJpeg(48, 56, 68);
+  let callNum = 0;
+  const res = await runAutonomousVisualStylist({
+    request: { style: 'minimalist', occasion: 'Casual', weather: { temp: 19 } },
+    catalog: makeRichCatalog(),
+    nvidiaApiKey: 'nvapi-test-photoclean-gate-0123456789',
+    openrouterApiKey: '',
+    maxRefinements: 0,
+    timeoutMs: 30_000,
+    fetchImpl: async (url, init = {}) => {
+      if (new URL(String(url)).hostname === 'media.frgroup.uz') {
+        return new Response(jpegBytes, { status: 200, headers: { 'Content-Type': 'image/jpeg' } });
+      }
+      callNum += 1;
+      const body = JSON.parse(init.body);
+      if (callNum === 1) {
+        const data = JSON.parse(body.messages[0].content[0].text.split('\n').reverse().find((l) => l.trim().startsWith('{')));
+        const t = data.showroomRacks.top.map((x) => x.token);
+        const l = data.showroomRacks.outerwear.map((x) => x.token);
+        const b = data.showroomRacks.bottom.map((x) => x.token);
+        const s = data.showroomRacks.shoes.map((x) => x.token);
+        return new Response(JSON.stringify({
+          choices: [{
+            message: {
+              content: JSON.stringify({
+                outfits: [
+                  { title: 'Clean Minimalist Look', top: t[0], outerwear: l[0], bottom: b[0], shoes: s[0], stylistNote: 'Balanced tailored look.', whyItFlattersYou: '', stylingTips: ['Keep collar neat.'] },
+                  { title: 'Soft Weekend Edit', top: t[1], outerwear: l[1], bottom: b[1], shoes: s[1], stylistNote: 'Relaxed weekend layering.', whyItFlattersYou: '', stylingTips: ['Cuff hems once.'] },
+                  { title: 'Defective Photo Look', top: t[2], outerwear: l[2], bottom: b[2], shoes: s[2], stylistNote: 'Casual contrast pairing.', whyItFlattersYou: '', stylingTips: ['Pair cleanly.'] },
+                ],
+              }),
+            },
+          }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({
+        choices: [{
+          message: {
+            content: JSON.stringify({
+              reviews: [
+                { lookToken: 'L00', score: 8.6, approved: true, occasionFit: true, distinctFromOthers: true, photoClean: true, observedColors: { top: 'navy', outerwear: 'navy', bottom: 'charcoal', shoes: 'black' }, weakestSlot: 'none', repairBrief: '', critiqueSummary: 'Clean and balanced.' },
+                { lookToken: 'L01', score: 8.4, approved: true, occasionFit: true, distinctFromOthers: true, photoClean: true, observedColors: { top: 'white', outerwear: 'olive', bottom: 'beige', shoes: 'brown' }, weakestSlot: 'none', repairBrief: '', critiqueSummary: 'Distinct casual contrast.' },
+                { lookToken: 'L02', score: 6.8, approved: false, occasionFit: true, distinctFromOthers: true, photoClean: false, observedColors: { top: 'grey', outerwear: 'black', bottom: 'black', shoes: 'white' }, weakestSlot: 'bottom', repairBrief: 'Replace infographic photo.', critiqueSummary: 'Bottom tile has marketing spec overlay.' },
+              ],
+              portfolioNote: 'Two clean looks.',
+            }),
+          },
+        }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    },
+  });
+  assert.equal(res.status, 'applied');
+  assert.equal(res.deck.outfits.length, 2, 'unapproved photoClean:false look at 6.8 must be excluded instead of padded');
+  assert.deepEqual(res.diagnostics.editorScores, [8.6, 8.4]);
+});

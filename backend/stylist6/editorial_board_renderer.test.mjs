@@ -830,3 +830,42 @@ test('renderVisualShowroomBoard launches all 32 primary rack items concurrently 
   assert.equal(first32.filter((u) => u.startsWith('shoes-')).length, 8, 'shoes rack must never be starved on initial 32-item wave');
   assert.ok(elapsedMs < 1_500, `aborted showroom fetch should settle promptly (took ${elapsedMs}ms)`);
 });
+
+test('renderVisualSwapBoard cuts off fetch phase before deadlineMs and composites decoded candidates when one candidate hangs', async () => {
+  const fastJpg = await sharp({
+    create: { width: 120, height: 150, channels: 3, background: { r: 70, g: 82, b: 96 } },
+  }).jpeg({ quality: 82 }).toBuffer();
+
+  const lockedItems = [
+    { id: 'lk-top', slot: 'top', brand: 'Test', imageUrl: 'https://images.zara.net/lk-top.jpg' },
+    { id: 'lk-out', slot: 'outerwear', brand: 'Test', imageUrl: 'https://images.zara.net/lk-out.jpg' },
+    { id: 'lk-bot', slot: 'bottom', brand: 'Test', imageUrl: 'https://images.zara.net/lk-bot.jpg' },
+  ];
+  const candidates = [
+    ...Array.from({ length: 5 }, (_, i) => ({
+      id: `cand-fast-${i}`,
+      slot: 'shoes',
+      brand: 'FastBrand',
+      imageUrl: `https://images.zara.net/cand-fast-${i}.jpg`,
+    })),
+    { id: 'cand-hung', slot: 'shoes', brand: 'HungBrand', imageUrl: 'https://images.zara.net/cand-hung.jpg' },
+    { id: 'cand-hung-bf', slot: 'shoes', brand: 'HungBrand2', imageUrl: 'https://images.zara.net/cand-hung-bf.jpg' },
+  ];
+
+  const board = await renderVisualSwapBoard(lockedItems, 'shoes', candidates, {
+    authorizePhoto: () => true,
+    deadlineMs: 1_200,
+    fetchImpl: async (url, init) => {
+      if (String(url).includes('hung')) {
+        return new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+        });
+      }
+      return new Response(fastJpg, { status: 200, headers: { 'Content-Type': 'image/jpeg' } });
+    },
+  });
+
+  assert.equal(board.ok, true, `renderVisualSwapBoard must composite 5 decoded candidates instead of aborting on 1 hung candidate (error=${board.error})`);
+  assert.equal(board.renderedCount, 5);
+  assert.ok(Buffer.isBuffer(board.jpegBuffer) && board.jpegBuffer.length > 5_000);
+});

@@ -110,9 +110,26 @@ All visual boards (`32`-garment `1600x1600` Showroom, `1800x1000` Portfolio Shee
 - **Round 5 Frozen-Catalog Live Verification & Visual Contact Sheets**:
   - `task-144` (NVIDIA-only, identical frozen catalog): **100% (`7/7`) VLM completion** across all runs reaching VLM (`0` `deadline_exceeded`, `0` Act 2 `provider_deadline` abstains, `breaker=closed`): `S1` `[8.2, 8.2, 8.6]`, `S2` `[8.5, 8.5, 8.2]`, `S4` recovered from `fallback` to `3/3` `[7.8, 8.2, 8.5]` (visually verified spotless — Everlane infographic overlay & 19°C rollneck eliminated), `S1_warm` recovered from `27.4s` Act 2 abstain to `act2=8,473ms` / `30,838ms` total (`[8.5, 7.5, 6.5]`), `S2_prime` `31,762ms` (`[8.2, 8.5]` honest `2/3` non-padding), `S2_warm` `act2=4,460ms` (`[8.2, 8.5]`). (`S3` hit local Showroom `9.35s` budget during a transient local Mac 1.8s ISP RTT spike; earlier Round 5 pass `task-101` completed `S3` in `28,751ms` with `3/3` `[8.2, 8.2, 8]`).
 - **Live Round 5 Vercel Fluid Compute Preview Deployment**:
-  - URL: `https://aiwardrobe-stylist-compute-6g441dake-abduzahid8s-projects.vercel.app` (`dpl_53fEzmdBFxhLue1MWPfxgTPQkqhv`, `● Ready`, built in `18s`, `hnd1`, `target: preview`).
+  - URL: `https://aiwardrobe-stylist-compute-6g441dake-abduzahid8s-projects.vercel.app` (`dpl_53fEzmdBFxhLue1MWPfxgTPQkqhv`, `● Ready`, built in `18s`, `hnd1`, `target: preview`; retained as rollback).
+
+### Round 5b (Swap Board Fetch-Budget Regression Fix, 4.2s Showroom Quorum, 410 Cross-Lab Skip, Double-Knit Polo-Sweater & `photoClean:false` Gates & Preview `a5f1eb4wi`)
+- **Fixed Round 5 `renderVisualSwapBoard` timeout regression (`backend/stylist6/editorial_board_renderer.mjs`)**:
+  - Round 5 raised `WAVE1_BACKFILL_FETCH_TIMEOUT_MS` to `4800ms` (`> autonomous_stylist.mjs`'s `4000ms` swap-board `deadlineMs`) while `renderVisualSwapBoard` lacked a separate `fetchBudgetController`. Any single slow swap candidate aborted `combinedSignal` at `4000ms` and discarded all 5 already-decoded candidates — killing `3/7` Round 5 swaps (`S4`, `S1_warm`, `S2_warm`).
+  - Added a dedicated `fetchBudgetController` (`min(floor(0.80 * deadlineMs), deadlineMs - 400)`) to `renderVisualSwapBoard`, bumped caller `deadlineMs` to `5500ms` (0ms cost on fast/cached runs), and added a `4.2s` Showroom quorum early-finish once all 4 racks decode `>= 6` tiles (eliminating `5.1s` tail stalls on `S4`/`S1_prime`/`S1_warm` while preserving full `9.35s` budget whenever any rack has `< 6` tiles).
+- **Eliminated 410-retired Gemma cross-lab stalls & parallel-swap 4-way NIM breaker trips (`ai_provider_router.mjs`, `autonomous_stylist.mjs`)**:
+  - Filtered `isModelUnavailable(spec)` (`HTTP 404/410`, verified live `google/gemma-4-31b-it` = `410 Gone`) inside `selectCrossLabModel`, scoped `primaryTimeoutMs` by both `model` and `provider`, hedged any non-Nemotron NVIDIA cross-lab editor probe at `250ms`, aborted `phase2PrewarmCtrl` before Act 2b starts, and disabled duplicate `sameTargetHedgeDelayMs` when `>= 2` swap VLM calls are already running concurrently (preventing 2->4 concurrent 120B VL spikes on a single NIM key).
+- **Closed real contact-sheet fashion defects (`backend/stylist6/autonomous_stylist.mjs`)**:
+  - Caught explicit `Polo Sweater` / pullover sweaters under cardigans in `detectLayeringOrOccasionDefect` & `selectSwapCandidates` (fixing `S1_warm` L02 `GANT Wool Silk Blend Polo Sweater` under `MANGO Alpaca wool blend knit cardigan`), excluded unapproved `photoClean: false` looks (even at `6.8/10`) and unfixed `< 7.0` layering defects from `finalEntries`, aligned Act 1 layering/work-register/contrast prompts with Act 2, and fixed swap `updatedTitle` phrasing to prevent 8-word inventory-list rejections.
+- **Round 5b Live NVIDIA-Only Frozen-Catalog Verification & Visual Contact Sheets**:
+  - `S2_recheck`: **`20,090ms`** (`3/3` `[8.5, 8.5, 8.2]`, `2/2` swaps, `breaker=closed`, `rendered=32`, vs Round 5 `38.8s` — **`-48%`**).
+  - `S3_recheck` (31°C): **`23,058ms`** (`3/3` `[8.2, 8.5, 6.5]`, `2/2` swaps, `breaker=closed`, `rendered=32`, recovered from Round 5 `fallback`).
+  - `S4_recheck` (19°C): **`20,269ms`** (`3/3` `[8.2, 8.2, 8.0]`, `2/2` swaps, `breaker=closed`, `rendered=32`, vs Round 5 `59.9s` `[7.8, 8.2, 8.5]` — **`-66%`**).
+  - `S1_warm`: **`[8.2, 8.5, 8.2]`** (`2/2` swaps, `act2=3,867ms`, vs Round 5 `[8.5, 7.5, 6.5]` sweater-under-cardigan `act2=8,473ms`).
+  - `S2_warm`: **`27,691ms`** (`3/3` `[8.2, 8.0, 8.5]`, `1/1` swap, `act2=3,674ms`, vs Round 5 `50.6s` `2/3` looks — **`-45%`**).
+- **Live Round 5b Vercel Fluid Compute Preview Deployment**:
+  - URL: `https://aiwardrobe-stylist-compute-a5f1eb4wi-abduzahid8s-projects.vercel.app` (`dpl_A5VPePKcR48MvwShjXpcbowjsuEo`, `● Ready`, built in `17s`, `hnd1`, `target: preview`).
   - Live `vercel curl` verification: `GET /api/health` -> **`HTTP/2 200` `{"status":"ok","computeConfigured":true}`**, `GET /api/stylist6-generate-outfits` -> **`HTTP/2 405`**, unsigned `POST /api/stylist6-generate-outfits` -> **`HTTP/2 401`**.
-  - `backend/stylist-proxy/stylist6-staging.ts` repinned in repo to `6g441dake` (`7wh1waj7h` retained as rollback); live Supabase `aiw-stylist6-node-staging` remains **ACTIVE v67** (pinned to `7wh1waj7h`) until deployed to v68 via Supabase MCP/CLI. Production Stylist 5 (`generate-outfits` v210) untouched.
+  - `backend/stylist-proxy/stylist6-staging.ts` repinned in repo to `a5f1eb4wi` (`6g441dake` & `7wh1waj7h` retained as rollback); live Supabase `aiw-stylist6-node-staging` remains **ACTIVE v67** (pinned to `7wh1waj7h`) until deployed to v68 via Supabase MCP/CLI. Production Stylist 5 (`generate-outfits` v210) untouched.
 
 ---
 
@@ -141,13 +158,13 @@ All Before and Round 2 `after_*.jpg` studio Portfolio Comparison Sheet JPEGs (`S
 
 ## Automated Test & Security Verification (100% Pass)
 
-All checks passed on the Round 5 engine changes and `6g441dake` staging URL repin:
-- `node --import tsx --test backend/stylist6/*.test.mjs`: **`751 / 751` PASS**
+All checks passed on the Round 5b engine changes and `a5f1eb4wi` staging URL repin:
+- `node --import tsx --test backend/stylist6/*.test.mjs`: **`754 / 754` PASS**
 - `node --import tsx --test scripts/stylist6/*.test.mjs`: **`74 / 74` PASS**
-- `npm --prefix backend/stylist-node run build && npm --prefix backend/stylist-node test`: **PASS (`44 / 44`)** (re-verified after repinning `stylist6-staging.ts` to `6g441dake`)
+- `npm --prefix backend/stylist-node run build && npm --prefix backend/stylist-node test`: **PASS (`44 / 44`)** (re-verified after repinning `stylist6-staging.ts` to `a5f1eb4wi`)
 - `npx tsc --noEmit`: **PASS (`0` errors)**
 - `npm run lint`: **PASS (`0` errors)**
-- `PATH="$HOME/.deno/bin:$PATH" npm run typecheck:edge`: **PASS (all Edge Functions)** (re-verified after repinning `stylist6-staging.ts` to `6g441dake`)
+- `PATH="$HOME/.deno/bin:$PATH" npm run typecheck:edge`: **PASS (all Edge Functions)** (re-verified after repinning `stylist6-staging.ts` to `a5f1eb4wi`)
 - `npm run test:release-toolchain`: **PASS (`9 / 9`)**
 - `npm run test:vercel-topology`: **PASS (`3 / 3`)**
 - `npm run test:dependency-security`: **PASS (`21 / 21`)**
