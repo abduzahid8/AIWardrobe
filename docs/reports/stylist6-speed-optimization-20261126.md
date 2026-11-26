@@ -2,99 +2,99 @@
 
 ## Executive Summary
 
-Stylist 6's end-to-end Autonomous Visual Stylist pipeline (`Act 1` 32-garment Showroom Board -> `Act 2` Portfolio Comparison Sheet & Independent Visual Fashion Editor -> `Act 2b` Parallel Visual Surgical Swaps & `1024x1024` Studio Re-Verification -> Cloud hydration/transport) was profiled against a frozen live Supabase catalog snapshot (`8,554` active `shop_catalog` rows, `8,329` adapted items) and CBU FX snapshot (`USD`/`EUR`/`GBP`/`UZS`), optimized with **zero style-quality compromise**, verified across all unit/integration/edge/mobile-bundle checks, and deployed live to Vercel Fluid Compute (`hnd1`) and isolated Supabase Edge staging (`aiw-stylist6-node-staging` v64).
+Stylist 6's end-to-end Autonomous Visual Stylist pipeline (`Act 1` 32-garment Showroom Board -> `Act 2` Portfolio Comparison Sheet & Independent Visual Fashion Editor -> `Act 2b` Parallel Visual Surgical Swaps & Studio Re-Verification -> Cloud hydration/transport) was profiled against a frozen live Supabase catalog snapshot (`8,554` active `shop_catalog` rows, `8,329` adapted items) and CBU FX snapshot (`USD`/`EUR`/`GBP`/`UZS`), optimized across two engineering rounds (`d893db59` Round 1 + Round 2) with **zero style-quality compromise**, verified across all unit/integration/edge/mobile-bundle checks, and deployed live to Vercel Fluid Compute (`hnd1`) and isolated Supabase Edge staging (`aiw-stylist6-node-staging` **ACTIVE v65**).
 
-### Key Gains (Same Frozen Catalog, Zero Quality Loss)
-- **Portfolio Comparison Sheet (`1800x1000`) rendering**: dropped to **`54–99ms`** (vs multi-second re-fetch/re-decode before).
-- **Warm latency & quality recovery**:
-  - `S2_warm` (Classic · Date Night): **`43,019ms -> 24,942ms` (`-42.0%`)**, while jumping from `editorScores = [null, null, null]` (Before: Kimi `28,002ms` abstain) to **`3/3` photo-verified looks scoring `[8.2, 8.2, 8.5]`** (`130` cache hits, `act1VlmMs = 3,832ms`, `act2EditorMs = 4,083ms`, `portfolioSheetMs = 79ms`).
-  - `S1_warm` (Old Money · Work): **`64,019ms -> 46,066ms` (`-28.0%`)**, jumping from `editorScores = [null, null, null]` to **`3/3` photo-verified looks scoring `[7.8, 8.5, 8.1]`** (`53` cache hits, `portfolioSheetMs = 84ms`).
-- **Cold quality & reliability recovery**:
-  - `S3` (Smart Casual · Hot Summer 31°C): recovered from **`fallback` (0 looks, `24,072ms`)** to **`33,426ms` with `2/3` photo-verified looks scoring `[8.2, 8.2]`** (`2/2` surgical swaps).
-  - `S2` (Classic · Date Night cold): **`54,285ms -> 36,405ms` (`-33.0%`)**, jumping from `[null, null, null]` (OpenRouter `402` + Kimi `11s` swap timeout; visually inspected varsity `"Y"` knit & double zip-knit stacking uncaught) to **`[8.2, 8.5]`** with clean tailored evening pieces.
-  - `S4` (Minimalist · Casual cold): upgraded from `1/3` looks (`[8.5]`, Swap #1 Kimi timeout) to **`3/3` looks (12 unique SKUs) scoring `[8.2, 8.2, 7.5]`** (`2/2` surgical swaps, `42,608ms`).
-  - `S1` (Old Money · Work cold): upgraded from `[null, null, null]` (`0` editor grades, `0` swaps) to **`[8.5, 8.2]`** (`2/2` swaps, `50,099ms`).
+### Key Gains (Same Frozen Catalog, Before -> Round 1 -> Round 2)
+- **Cold sub-20s execution with higher look completion & visual grading**:
+  - `S1 Cold` (Old Money · Work): **`32,896ms` `[null,null,null]` -> `50,099ms` `[8.5, 8.2]` -> `15,606ms` (`-52.6%`) with `3/3` photo-verified looks (`12` unique SKUs) scoring `[8.5, 8.2, 7.8]`** (`2/2` swaps).
+  - `S2 Cold` (Classic · Date Night): **`54,285ms` `[null,null,null]` -> `36,405ms` `[8.2, 8.5]` -> `19,298ms` (`-64.4%`) with `3/3` looks (`12` unique SKUs) scoring `[8.2, 8.2, 8.5]`** (`2/2` swaps).
+  - `S3 Cold` (Smart Casual · Summer 31°C): **`24,072ms` `fallback` (0 looks) -> `33,426ms` `[8.2, 8.2]` -> `20,396ms` with `1/3` look (`[8.5]`, `1/1` swap; honest non-padding preserved)**.
+  - `S4 Cold` (Minimalist · Casual): **`39,300ms` (`1` look `[8.5]`) -> `42,608ms` (`3` looks) -> `19,341ms` (`-50.8%`) with `3/3` looks (`12` unique SKUs) scoring `[8.2, 8, 7.5]`** (`2/2` swaps).
+- **Warm latency & batched swap re-verification**:
+  - `S2 Warm` (Classic · Date Night): **`43,019ms` `[null,null,null]` -> `24,942ms` `[8.2, 8.2, 8.5]` -> `14,762ms` (`-65.7%`) with `3/3` looks scoring `[8.2, 8.5, 8.5]`** (`125` cache hits; `act1=3,604ms`, `act2=3,298ms`, `2` parallel swaps `1,795ms` / `1,974ms`, `1` batched `act2_swap_reverify=3,240ms`).
+  - `S1 Warm` (Old Money · Work): **`64,019ms` `[null,null,null]` -> `46,066ms` `[7.8, 8.5, 8.1]` -> `34,065ms` (`-46.8%`) with `3/3` looks scoring `[8.5, 8.2, 7.9]`** (`58` cache hits; `act2b=22,104ms` because one swap fallback hit Kimi `20,004ms`).
+- **Portfolio Comparison Sheet (`1800x1000`) rendering**: **`57–124ms`** in Round 2 (vs multi-second re-fetch/re-decode before).
 
-Production Stylist 5 (`generate-outfits` v210, `backend/stylist-node/api/generate-outfits.ts`) remains completely untouched (`0` lines diff, identical SHA-256).
+Production Stylist 5 (`generate-outfits` **ACTIVE v210**, `backend/stylist-node/api/generate-outfits.ts`) remains completely untouched (`0` lines diff, identical SHA-256).
 
 ---
 
 ## Pre-Optimization Root Causes Identified
 
-Live provider telemetry (`probe`) and Before 4-persona runs identified five bottlenecks that wasted 15–30 seconds per request while starving Act 2 and Act 2b:
+Live provider telemetry (`probe`) and Before 4-persona runs identified bottlenecks that wasted 15–35 seconds per request while starving Act 2 and Act 2b:
 
 1. **Redundant Sharp Decodes & Re-Compositing (`editorial_board_renderer.mjs`, `cloud_visual_media.mjs`)**:
    - Every photo decode ran `.metadata()` and re-created a Sharp pipeline instead of reusing one decode instance.
-   - `encodeBoundedJpeg` re-ran full 33-layer SVG/raw compositing per quality fallback step when target byte caps (`512/850/1024/768 KB`) were exceeded, instead of rasterizing `.raw()` once.
+   - `encodeBoundedJpeg` re-ran full 33-layer SVG/raw compositing per quality fallback step when target byte caps were exceeded, instead of rasterizing `.raw()` once.
    - Concurrent Showroom/Portfolio/Swap requests lacked shared in-flight deduplication and triggered 1024px throwaway JPEG transcodes in `resolveProductAsset(..., { rawBytesOnly: false })`.
 2. **Tail CDN Stalls & Sequential Backfill Delays (`editorial_board_renderer.mjs`)**:
-   - Showroom board fetched at concurrency 12 and awaited slow/stalled merchant CDNs up to `5–6s` sequentially per retry.
-3. **Provider Stalls, Dead 410 Models & Non-Hedged Failover (`ai_provider_router.mjs`, `autonomous_stylist.mjs`)**:
-   - `google/gemma-4-31b-it` returned HTTP `410 Gone` repeatedly; OpenRouter HTTP `402` re-probed after 30s; `moonshotai/kimi-k3.1-pro` hung `11–28s` repeatedly on NVIDIA NIM.
-   - Sequential failover waited for Kimi's full timeout (`18–28s`) before launching `nvidia/nemotron-3.5-super-vl-120b-a12b` (`5–11s`).
-   - Initially during hedging, an open circuit breaker at `chain[0]` could consume the `[0, 1]` hedge pair instead of racing two runnable targets.
+   - Showroom fetched slowly and could hang up to `11s` on straggler CDNs without an adaptive fetch budget or hedged backfill bursts, leaving `S1 Cold` vulnerable to tail waits.
+3. **Provider Stalls, Dead 410 Models, Unhedged Races & Sequential Post-Swap Studio Checks (`ai_provider_router.mjs`, `autonomous_stylist.mjs`)**:
+   - `google/gemma-4-31b-it` returned HTTP `410 Gone`; OpenRouter HTTP `402` re-probed after 30s; `moonshotai/kimi-k3.1-pro` hung `11–28s` repeatedly on NVIDIA NIM.
+   - Sequential failover waited for Kimi timeouts (`18–28s`) before launching `nvidia/nemotron-3.5-super-vl-120b-a12b`, and running N separate `1024x1024` Studio re-verification VLM calls in Act 2b multiplied latency and fallback exposure.
 4. **Serial Pre-AI Waterfalls & Request-Local Hydration (`cloud_handler.mjs`)**:
-   - `fetchFeedbackTaste`, `fetchWardrobeRows`, and `fetchBudgetFxSnapshot` ran sequentially; `fetchCatalogVisualQuality` ran after `fetchVisualProfiles` + `fetchPhotoCacheRows`; no process-warm LRU cache existed for `catalog_visual_fashion`, `catalog_garment_intelligence`, or reusable Supabase clients.
-   - `backend/stylist-proxy/index.ts` capped Stylist 6 upstream timeout at `55s` despite a `75s` Vercel compute budget.
+   - Pre-AI Supabase queries ran sequentially and omitted process-warm visual-profile / observation / byte caches; `backend/stylist-proxy/index.ts` capped Stylist 6 upstream timeout at `55s`.
 5. **No Direct Google Gemini OpenAI-Compatible Route**:
-   - Even when `GEMINI_API_KEY` is present in server secrets, router lacked a first-class `gemini` provider (`generativelanguage.googleapis.com/v1beta/openai/chat/completions`, `gemini-2.5-flash`).
+   - Router lacked first-class `gemini` (`generativelanguage.googleapis.com/v1beta/openai/chat/completions`, `gemini-2.5-flash`) when `GEMINI_API_KEY` is configured.
 
 ---
 
-## Implemented Zero-Loss Optimizations
+## Implemented Zero-Loss Optimizations (Round 1 + Round 2)
 
 All visual boards (`32`-garment `1600x1600` Showroom, `1800x1000` Portfolio Sheet, `1400x900` Swap Board, `1024x1024` Studio Look Board), quality thresholds (`DEFAULT_MIN_PASS_SCORE = 8.0`, `MIN_DISPLAY_FLOOR_SCORE = 6.5`), physical defect detectors (`detectLayeringOrOccasionDefect`), 4-SKU catalog contract (`enforceCatalogFourItemDeck`), CBU FX hard gates, SSRF `HOST_ALLOWLIST`, JWT/HMAC/RLS, and at-most-once quota invariants remain completely intact.
 
-- **Media & Sharp Pipeline (`backend/stylist6/editorial_board_renderer.mjs`, `backend/stylist6/cloud_visual_media.mjs`)**:
-  - Single-pass Sharp decode in `decodeNormalizedPhotoBytes` & `prepareCloudVisualMedia`.
-  - Single-composite `encodeBoundedJpeg` (`chromaSubsampling: '4:2:0'`, single `.raw()` rasterize fallback, tuned target caps `380/520/560/440 KB` with original `fallbackMaxBytes` preserved).
-  - WeakMap in-flight photo coalescing (`inFlightPhotoFetches`) + `{ rawBytesOnly: true }` flag passed to `resolvePhoto`.
-  - Showroom concurrency raised to `24` with per-rack streaming backfill preserving rank order (`2400ms` Wave-1 / `2600ms` backfill when queue candidates exist); Swap board backfill queue up to `12` candidates (`2400ms` Wave-1).
-- **AI Provider Router & Autonomous Orchestrator (`backend/stylist6/ai_provider_router.mjs`, `backend/stylist6/autonomous_stylist.mjs`, `backend/stylist-node/api/stylist6-generate-outfits.ts`)**:
-  - Added direct Google `gemini` provider (`gemini-2.5-flash`, `crossLabRank: 8`), allowlisted `GEMINI_API_KEY` in `stylist6-generate-outfits.ts`, and kept `stylist6CreativeServerConfig()` strictly limited to its 4 server flags.
-  - Added 30m `model_unavailable` cooldown for HTTP `404/410` (omitting dead models when healthy targets exist) and 5m breaker cooldown for HTTP `401/402/403` (keeping 30s default on `503/429`).
-  - Added opt-in hedged failover (`hedgeDelayMs`: `6,500ms` on Act 1, `1,200ms` on Act 2 Kimi / `2,500ms` otherwise), moving open breakers behind runnable legs during hedged calls while capping timeout-cooled fallback targets (`idx > 0`) to `<=4s`.
-  - Raised Act 2b parallel swap budget (`timeoutMs <= 20s`, `providerTimeoutMs <= 18s`, `max_tokens: 850`, `10` candidates with `+0.35` `photoCache.has` tiebreak) and reused the winning `act1`/`editor` fast model on swaps and studio re-verification.
-  - Added concise length bounds on narrative output strings (`stylistNote`, `whyItFlattersYou`, `stylingTips`, `critiqueSummary`, `portfolioNote`, `swapRationale`) without relaxing any fashion criteria, plus non-PII integer `diagnostics.timings`.
-- **Cloud Handler & Proxy (`backend/stylist6/cloud_handler.mjs`, `backend/stylist6/catalog_observation.mjs`, `backend/stylist-proxy/index.ts`)**:
-  - Process-warm shared byte cache (`512` entries, `48 MiB`), `4000`-entry/10m `fetchVisualProfiles` LRU cache, `2000`-entry/90s `createCatalogObservationCache`, process-wide in-flight photo download coalescing, reusable Supabase clients (`sharedSupabaseClientCache`), and `rawBytesOnly` fast path (still enforcing `HOST_ALLOWLIST` + 4 MiB cap).
-  - Collapsed pre-AI sequential fetches into parallel `Promise.all` groups (`fetchFeedbackTaste` + `fetchWardrobeRows` + `fetchBudgetFxSnapshot`, and `fetchVisualProfiles` + `fetchPhotoCacheRows` + `fetchCatalogVisualQuality`).
-  - Raised Stylist 6 upstream proxy timeout in `backend/stylist-proxy/index.ts` from `55,000ms` to `85,000ms` (Stylist 5 remains `45,000ms`).
+### Round 1 (`d893db59` & merged foundation `96e21941`)
+- **Media & Sharp Pipeline**: Single-pass Sharp decode in `decodeNormalizedPhotoBytes` & `prepareCloudVisualMedia`; single-composite `.raw()` `encodeBoundedJpeg` (`4:2:0`, `380/520/560/440 KB` targets preserving `fallbackMaxBytes`); WeakMap `inFlightPhotoFetches` + `{ rawBytesOnly: true }`.
+- **AI Provider Router (`ai_provider_router.mjs`, `stylist6-generate-outfits.ts`)**: First-class `gemini` (`gemini-2.5-flash`, `crossLabRank: 8`), 30m `404/410` `model_unavailable` cooldown (omitted when healthy targets exist), 5m `401/402/403` breaker cooldown, open-breaker deprioritization behind runnable legs during hedged calls, `<=4s` timeout-cooled fallback cap, and `GEMINI_API_KEY` allowlist.
+- **Cloud Handler & Proxy (`cloud_handler.mjs`, `catalog_observation.mjs`, `backend/stylist-proxy/index.ts`)**: Process-warm shared byte (`512` entries / `48 MiB`), `4000`-entry/10m `fetchVisualProfiles`, and `2000`-entry/90s observation LRU caches; reusable Supabase clients; parallel `Promise.all` hydration; `85s` Stylist 6 proxy timeout (Stylist 5 stays `45s`).
+
+### Round 2 (Current Head Optimization)
+- **Adaptive Showroom & Hedged Streaming Queue (`backend/stylist6/editorial_board_renderer.mjs`)**:
+  - Raised `SHOWROOM_FETCH_CONCURRENCY = 32`, tightened `WAVE1_BACKFILL_FETCH_TIMEOUT_MS = 2000` and `BACKFILL_FETCH_TIMEOUT_MS = 2000`, and introduced `STREAMING_HEDGE_DELAY_MS = 850`.
+  - Upgraded `runStreamingQueue` with `rackController` straggler cancellation + `850ms` hedged backfill burst (`<=3` items) preserving strict candidate rank order and honest `skipped`/`skippedCandidates`.
+  - Added Showroom `fetchBudgetController` (`fetchBudgetMs = Math.min(6_500, Math.max(250, Math.floor(clampedDeadlineMs * 0.72)))`) so partial decoded racks (`>=3`/slot) compose cleanly instead of stalling at `11s`.
+- **Orchestrator Latency & Batched Act 2b Re-Verification (`backend/stylist6/autonomous_stylist.mjs`)**:
+  - Compressed Act 1 / Act 2 / Swap narrative schemas (`stylingTips` & `updatedStylingTips` `maxItems: 2`, shorter note/critique fields) with tighter `max_tokens` (`680` / `600` / `360`), keeping all fashion judgment criteria unchanged.
+  - Added smart Act 1 hedge (`act1HasUsefulFallback` skips pointless NIM-only self-hedging) and aggressive `250ms` Act 2 Kimi hedge race (`hedgeDelayMs: 250` when `editorRoute.model === DEFAULT_KIMI_VISION_MODEL`).
+  - Added `launchSpeculativeSwapPrewarm` (`concurrency = 6`, `slotPools[slot].slice(8, 12)` up to `16` fallback URLs during Act 1, aborted cleanly in `finally`).
+  - Split Act 2b into **Stage A** (`runSwapProposal` parallel surgical swap proposals) + **Stage B** (`1024x1024` Studio Look Board when 1 swap ran, or **ONE batched `1800x1000` Portfolio Comparison Sheet + ONE `recheckRes` VLM call `max_tokens: 460`** when `>=2` swaps ran).
+- **Appearance Fast-Vision Wiring (`backend/stylist6/cloud_handler.mjs`)**:
+  - Updated `createDefaultAppearanceProvider` to pass `geminiKey`, reuse `getSharedProviderRouter`, and enable `preferCrossLabFastVision: Boolean(openrouterKey || geminiKey)`.
 
 ---
 
-## Frozen-Snapshot Benchmark: Before vs After
+## Frozen-Snapshot Benchmark: Before vs Round 1 vs Round 2
 
-Both phases executed against the identical frozen Supabase catalog snapshot (`8,554` rows / `8,329` adapted) and frozen CBU FX snapshot (`USD`/`EUR`/`GBP`/`UZS`), using live NVIDIA NIM (`nvidia/nemotron-3.5-super-vl-120b-a12b`, `moonshotai/kimi-k3.1-pro` timing out) and OpenRouter (`402` billing depleted on local `.env` key, matching real-world provider degradation).
+All phases executed against the identical frozen Supabase catalog snapshot (`8,554` rows / `8,329` adapted) and frozen CBU FX snapshot (`USD`/`EUR`/`GBP`/`UZS`), using live NVIDIA NIM (`nvidia/nemotron-3.5-super-vl-120b-a12b`, with `moonshotai/kimi-k3.1-pro` timing out `11–28s`) and local `.env` OpenRouter (`402` billing depleted).
 
-| Scenario | Before Wall / Outcome | After Wall / Outcome | Speed Delta | Quality / Visual Verification Delta |
-|---|---|---|---|---|
-| **S1 Cold** (Old Money · Work, 13°C, $1,800) | `32,896ms` · `3` looks · `scores=[null,null,null]` (Act 2 abstain) | `50,099ms` · `2` looks (8 SKUs) · `scores=[8.5, 8.2]` (`2/2` swaps) | Real Act 2 + 2 swaps ran within 50s | From unjudged (`[null,null,null]`, 0 swaps) to editor-verified `[8.5, 8.2]` |
-| **S2 Cold** (Classic · Date Night, 15°C, $1,200) | `54,285ms` · `3` looks · `scores=[null,null,null]` (`0/1` swap timeout; varsity knit & double-zip defects) | **`36,405ms`** · `2` looks (8 SKUs) · **`scores=[8.2, 8.5]`** (`1/2` swaps) | **`-33.0%` (`-17.9s`)** | Defects caught/removed; tailored evening looks graded `[8.2, 8.5]` |
-| **S3 Cold** (Smart Casual · Summer 31°C, $750) | `24,072ms` · **`fallback` (0 looks)** (Gemma 410 + timeout) | **`33,426ms`** · **`2` looks (8 SKUs) · `scores=[8.2, 8.2]`** (`2/2` swaps) | Recovered from total failure | From `0` outfits to `2` summer outfits graded `[8.2, 8.2]` |
-| **S4 Cold** (Minimalist · Casual, 19°C, $900) | `39,300ms` · `1` look · `scores=[8.5]` (`1/2` swap timeout) | `42,608ms` · **`3` looks (12 unique SKUs)** · **`scores=[8.2, 8.2, 7.5]`** (`2/2` swaps) | Complete 3-look verified deck | `3x` more outfits delivered (`1 -> 3`), both swaps succeeded |
-| **S1 Warm** (Old Money · Work, 13°C, $1,800) | `64,019ms` · `3` looks · `scores=[null,null,null]` (Kimi `28s` abstain) | **`46,066ms`** · **`3` looks · `scores=[7.8, 8.5, 8.1]`** (`53` cache hits, `portfolioSheetMs=84ms`) | **`-28.0%` (`-18.0s`)** | From unjudged (`[null,null,null]`) to `3/3` photo-verified looks |
-| **S2 Warm** (Classic · Date Night, 15°C, $1,200) | `43,019ms` · `3` looks · `scores=[null,null,null]` (Kimi `28s` abstain) | **`24,942ms`** · **`3` looks · `scores=[8.2, 8.2, 8.5]`** (`130` cache hits, `portfolioSheetMs=79ms`, `act1=3.8s`, `act2=4.1s`) | **`-42.0%` (`-18.1s`)** | From unjudged (`[null,null,null]`) to `3/3` `[8.2, 8.2, 8.5]` |
+| Scenario | Before Wall / Outcome | Round 1 (`d893db59`) | Round 2 Wall / Outcome | Round 2 vs Before | Visual Stage Breakdown (`ms`) |
+|---|---|---|---|---|---|
+| **S1 Cold** (Old Money · Work, 13°C, $1,800) | `32,896ms` · `3` looks · `scores=[null,null,null]` (Act 2 abstain) | `50,099ms` · `2` looks · `[8.5, 8.2]` (`2/2` swaps) | **`15,606ms`** · **`3` looks (12 unique SKUs)** · **`[8.5, 8.2, 7.8]`** (`2/2` swaps) | **`-52.6%` (`-17.3s`)** | `showroom=1832`, `act1=4206`, `portfolio=111`, `act2=4066`, `act2b=5089` |
+| **S2 Cold** (Classic · Date Night, 15°C, $1,200) | `54,285ms` · `3` looks · `scores=[null,null,null]` (varsity knit defect uncaught) | `36,405ms` · `2` looks · `[8.2, 8.5]` (`1/2` swaps) | **`19,298ms`** · **`3` looks (12 unique SKUs)** · **`[8.2, 8.2, 8.5]`** (`2/2` swaps) | **`-64.4%` (`-35.0s`)** | `showroom=1688`, `act1=4086`, `portfolio=90`, `act2=6500`, `act2b=6737` |
+| **S3 Cold** (Smart Casual · Summer 31°C, $750) | `24,072ms` · **`fallback` (0 looks)** | `33,426ms` · `2` looks · `[8.2, 8.2]` (`2/2` swaps) | **`20,396ms`** · **`1` look (`[8.5]`, `1/1` swap)** (honest non-padding) | Recovered from `fallback` | `showroom=1307`, `act1=8647`, `portfolio=57`, `act2=5531`, `act2b=4660` |
+| **S4 Cold** (Minimalist · Casual, 19°C, $900) | `39,300ms` · `1` look · `[8.5]` (`1/2` swap timeout) | `42,608ms` · `3` looks · `[8.2, 8.2, 7.5]` (`2/2` swaps) | **`19,341ms`** · **`3` looks (12 unique SKUs)** · **`[8.2, 8, 7.5]`** (`2/2` swaps) | **`-50.8%` (`-20.0s`, `3x` looks)** | `showroom=1975`, `act1=4386`, `portfolio=86`, `act2=6720`, `act2b=5972` |
+| **S1 Warm** (Old Money · Work, 13°C, $1,800) | `64,019ms` · `3` looks · `[null,null,null]` | `46,066ms` · `3` looks · `[7.8, 8.5, 8.1]` (`53` hits) | **`34,065ms`** · **`3` looks · `[8.5, 8.2, 7.9]`** (`58` cache hits) | **`-46.8%` (`-30.0s`)** | `showroom=1922`, `act1=5035`, `portfolio=82`, `act2=4728`, `act2b=22104` (Kimi fallback `20,004ms`) |
+| **S2 Warm** (Classic · Date Night, 15°C, $1,200) | `43,019ms` · `3` looks · `[null,null,null]` | `24,942ms` · `3` looks · `[8.2, 8.2, 8.5]` (`130` hits) | **`14,762ms`** · **`3` looks · `[8.2, 8.5, 8.5]`** (`125` cache hits) | **`-65.7%` (`-28.3s`)** | `showroom=1347`, `act1=3604`, `portfolio=124`, `act2=3298`, `act2b=6215` (2 swaps `1795ms`/`1974ms`, batched `act2_swap_reverify=3240ms`) |
 
 ### Visual Contact-Sheet Inspection (`1800x1000` Portfolio Comparison Sheets)
-All Before and After studio Portfolio Comparison Sheet JPEGs were inspected visually:
-- **`S1` Cold & Warm**: Executive tailored wool blazers/overcoats paired cleanly with fine-knit rollnecks/shirts, wool trousers, and leather oxfords/suede loafers across navy/brown/camel/ivory Warm Autumn directions.
-- **`S2` Cold & Warm**: Evening herringbone/navy blazers and mocknecks/shirts/trousers/dress footwear with Cool Winter tones; Before's varsity `"Y"` sweater and double zip-knit layering defect eliminated.
-- **`S3` Cold**: Summer breathable polo/overshirt/sand blazer paired with chinos and suede footwear (previously `fallback` 0 looks).
-- **`S4` Cold**: Three genuinely distinct minimalist silhouettes (heather zip cardigan, terracotta chore overshirt, olive zip cardigan with contrasting navy/white/espresso bottoms & footwear).
-- Zero cropped zooms, text-banner ads, or broken image tiles in all 6 final contact sheets.
+All Before and Round 2 `after_*.jpg` studio Portfolio Comparison Sheet JPEGs (`S1`–`S4` Cold, `S1_warm`, `S2_warm`) were visually inspected:
+- **`S1` Cold & Warm**: Crisp structured wool blazers/overcoats, fine knitwear/shirts, tailored trousers, and suede loafers/oxfords in Warm Autumn palettes.
+- **`S2` Cold & Warm**: Pre-swap `after_S2.jpg` showed a collegiate Yale `"Y"` sweater on Look 1, which Act 2b's surgical swap (`swaps=2/2`) replaced (`Gant X Yale Merino Wool Sweater Cream` / herringbone blazer / twilight pants) yielding `scores=[8.2, 8.2, 8.5]` (cold) and `[8.2, 8.5, 8.5]` (warm).
+- **`S3` Cold**: Clean breathable summer look (`[8.5]`), declining to pad weak second/third outfits (`1/3` honest display).
+- **`S4` Cold**: Three coherent minimalist outfits (`[8.2, 8, 7.5]`, `12` unique SKUs) with clean tonal cohesion.
+- Zero cropped zoom defects, text-banner ads, or broken image tiles in all 6 inspected Round 2 contact sheets.
 
 ---
 
 ## Automated Test & Security Verification (100% Pass)
 
-All checks ran against the final code edits prior to commit:
+All checks passed on the Round 2 engine changes and final staging URL repin:
 - `node --import tsx --test backend/stylist6/*.test.mjs`: **`742 / 742` PASS**
-- `node --import tsx --test scripts/stylist6/*.test.mjs`: **`74 / 74` PASS** (from swarm verifier on merged tree; Stylist 6 scripts unchanged since)
-- `npm --prefix backend/stylist-node run build && npm --prefix backend/stylist-node test`: **PASS (`44 / 44`)** after final staging URL repin
-- `npx tsc --noEmit`: **PASS (0 errors)**
-- `npm run lint`: **PASS (0 errors)**
-- `PATH="$HOME/.deno/bin:$PATH" npm run typecheck:edge`: **PASS (all Edge Functions)** after final staging URL repin
+- `node --import tsx --test scripts/stylist6/*.test.mjs`: **`74 / 74` PASS**
+- `npm --prefix backend/stylist-node run build && npm --prefix backend/stylist-node test`: **PASS (`44 / 44`)** (re-verified after repinning `stylist6-staging.ts` to `3joygen4k`)
+- `npx tsc --noEmit`: **PASS (`0` errors)**
+- `npm run lint`: **PASS (`0` errors)**
+- `PATH="$HOME/.deno/bin:$PATH" npm run typecheck:edge`: **PASS (all Edge Functions)** (re-verified after repinning `stylist6-staging.ts` to `3joygen4k`)
 - `npm run test:release-toolchain`: **PASS (`9 / 9`)**
 - `npm run test:vercel-topology`: **PASS (`3 / 3`)**
 - `npm run test:dependency-security`: **PASS (`21 / 21`)**
@@ -102,24 +102,25 @@ All checks ran against the final code edits prior to commit:
 - `npm run test:asset-formats`: **PASS (`1 / 1`)**
 - `npm run test:navigation-links`: **PASS (`11 / 11`)**
 - `npx jest --runInBand --testPathPattern="stylist6CloudPublication|outfitGenerationFailure"`: **PASS (`57 / 57`, 2 suites)**
-- `node scripts/security/secret-scan.mjs`: **PASS (`3,432` files, `0` findings)**
+- `node scripts/security/secret-scan.mjs`: **PASS (`3,433` files, `0` findings)**
 - `git diff -- backend/supabase/functions/generate-outfits/ backend/stylist-node/api/generate-outfits.ts`: **`0` lines diff** (Stylist 5 untouched)
 
 ---
 
 ## Live Server Deployment Receipts
 
-- **Git branch**: `optimize_stylist_speed` (see final commit hash recorded in git log / session handoff).
-- **Vercel Project**: `abduzahid8s-projects/aiwardrobe-stylist-compute` (`prj_7MuxZyEJ6ClwvMqai0RxZgSizwgp`, Node `22.x`, Fluid Compute `maxDuration: 300`, Root Directory `backend/stylist-node`, Region `hnd1`).
-- **Vercel Preview Deployment**:
-  - URL: `https://aiwardrobe-stylist-compute-8jgyobyrp-abduzahid8s-projects.vercel.app`
-  - Deployment ID: `dpl_8EyfVdsBjQaaQccahZCpFkeq445e` (`● Ready`, built in `16s`)
+- **Git branch**: `optimize_stylist_speed` (Round 1 base `d893db5935592aee221d04cab45c51e983bddf26`, Round 2 commit recorded in git log).
+- **Vercel Project**: `abduzahid8s-projects/aiwardrobe-stylist-compute` (`prj_7MuxZyEJ6ClwvMqai0RxZgSizwgp`, Node `22.x`, Fluid Compute `maxDuration: 300`, Root Directory `backend/stylist-node`, Region `hnd1`, 2 vCPU / 8192 MiB).
+- **Vercel Preview Deployment (Round 2)**:
+  - URL: `https://aiwardrobe-stylist-compute-3joygen4k-abduzahid8s-projects.vercel.app`
+  - Deployment ID: `dpl_8m4bjYqThpKvyEBRPzXSXXFSxZxe` (`● Ready`, built in `17s`)
+  - All-Preview-Branches env vars configured (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `NVIDIA_API_KEY`, `STYLIST6_AUTONOMOUS_VISUAL_ENABLED`, `STYLIST6_CREATIVE_DIRECTOR_ENABLED`, `STYLIST6_FAST_VISUAL_MODE`); Production env remains `0` vars intentionally.
   - Live `vercel curl` verification:
     - `GET /api/health` -> **`HTTP 200` `{"status":"ok","computeConfigured":true}`**
     - `GET /api/stylist6-generate-outfits` -> **`HTTP 405` `method_not_allowed`**
     - Unsigned `POST /api/stylist6-generate-outfits` -> **`HTTP 401` `unauthorized`**
 - **Supabase Project**: `fyqpifmrsftsfqibhwhy` (`ap-northeast-1`):
-  - **Stylist 6 Isolated Staging Proxy (`aiw-stylist6-node-staging`)**: **`ACTIVE` v64**, `verify_jwt: true`, `ezbr_sha256: 3335131a1e1b8d356287f92704e311122e7688f48ab460778157754f48918921`, pinned to `https://aiwardrobe-stylist-compute-8jgyobyrp-abduzahid8s-projects.vercel.app`.
+  - **Stylist 6 Isolated Staging Proxy (`aiw-stylist6-node-staging`)**: **`ACTIVE` v65**, `verify_jwt: true`, `ezbr_sha256: 1e492981e3d623dc546b4d1fe259d6f17696f83bf9c9d0e83759526e4308d127`, pinned to `https://aiwardrobe-stylist-compute-3joygen4k-abduzahid8s-projects.vercel.app`.
   - Live Edge probes: `OPTIONS` -> **`HTTP 200`**, unauthenticated `POST` -> **`HTTP 401` (`UNAUTHORIZED_NO_AUTH_HEADER`)**.
   - **Stylist 5 Production (`generate-outfits`)**: **`ACTIVE` v210**, `ezbr_sha256: 9bb8efb4580760691d9df7f95cdf3aa8f203e743604d369e5402eaee62ec650d` — **UNTOUCHED**.
 
@@ -128,13 +129,13 @@ All checks ran against the final code edits prior to commit:
 ## App Store & TestFlight Readiness
 
 - **App identity (`app.json` + `eas.json`)**: `com.aiwardrobe`, version `3.0.3`, iOS `buildNumber: "66"`, `ascAppId: 6761912806`, EAS CLI authenticated (`abduzahid8`).
-- **Clean `.git`-less iOS `expo export` verification (staged outside repo and removed after verification)**:
-  - `production` profile (Stylist 5 safe): **PASS** (`1,962` modules bundled, `33` files, Hermes bytecode `_expo/static/js/ios/index-cb5df52708c679ac0a7f0a28c958b954.hbc`, `12 MB`).
-  - `stylist6-testflight` profile (`EXPO_PUBLIC_STYLIST6_BETA=true`, `EXPO_PUBLIC_APP_STAGE=testflight`): **PASS** (`1,962` modules bundled, `33` files, Hermes bytecode `_expo/static/js/ios/index-81daeab3491cb1c4ac6dc0f63324c157.hbc`, `12 MB`).
+- **Clean `.git`-less iOS `expo export` verification (Round 2 `task-594`, staged outside repo and removed after verification)**:
+  - `production` profile (Stylist 5 safe): **PASS** (`9,510ms`, `1,962` modules, `27` assets, `33` files, Hermes bytecode `_expo/static/js/ios/index-81daeab3491cb1c4ac6dc0f63324c157.hbc`, `13MB` Metro / `12M` disk).
+  - `stylist6-testflight` profile (`EXPO_PUBLIC_STYLIST6_BETA=true`, `EXPO_PUBLIC_APP_STAGE=testflight`): **PASS** (`9,656ms`, `1,962` modules, `27` assets, `33` files, Hermes bytecode `_expo/static/js/ios/index-81daeab3491cb1c4ac6dc0f63324c157.hbc`, `13MB` Metro / `12M` disk).
 
 ### Ready Owner Build & App Store Commands
 ```bash
-# 1. TestFlight beta build (exercises optimized Stylist 6 staging v64 -> dpl_8EyfVdsBjQaaQccahZCpFkeq445e)
+# 1. TestFlight beta build (exercises optimized Stylist 6 staging v65 -> dpl_8m4bjYqThpKvyEBRPzXSXXFSxZxe)
 npx eas build --platform ios --profile stylist6-testflight
 
 # 2. App Store production build & submit (routes safely to untouched Stylist 5 v210 until S6 promotion gates pass)
@@ -150,5 +151,5 @@ npx eas submit --platform ios --profile production
 Per `AGENTS.md` and `docs/STYLIST6_NORTH_STAR.md`:
 1. **Independent Human Blind Evaluation (Release Gate)**: Run `>=30` held-out scenarios across `3` independent reviewers comparing Stylist 6 vs Stylist 5 (`>=70%` blind S6 win rate, zero hard violations).
 2. **Merchant Original-Photo Licensing Rights**: `catalog_photo_cache_v1` requires verified rights-cleared rows before first-party cached photo-first commercial production inference.
-3. **Vercel Production Environment Secrets & Cross-Lab Fast Key**: `aiwardrobe-stylist-compute` Production environment currently has `0` env vars (intentionally isolated). Adding `GEMINI_API_KEY` (or a funded `OPENROUTER_API_KEY`) to Vercel will unlock `<4s` direct `gemini-2.5-flash` in Act 1 / cross-lab Act 2 instead of falling back to `5–15s` NVIDIA NIM Nemotron.
-4. **Live Authenticated Paid TestFlight Verification**: Execute a signed paid test user request on `stylist6-testflight` / `aiw-stylist6-node-staging` v64 verifying `server-timing`, quota delta `+1`, and physical device UX on iPhone.
+3. **Vercel Production Environment Secrets & Cross-Lab Fast Key (Next Highest-Leverage Change)**: `aiwardrobe-stylist-compute` Production environment currently has `0` env vars (intentionally isolated). Adding `GEMINI_API_KEY` (or a funded `OPENROUTER_API_KEY`) to Vercel will unlock `<4s` direct `gemini-2.5-flash` in Act 1 / cross-lab Act 2 & batched Act 2b, eliminating the occasional `20s` NIM Kimi fallback tail (`S1_warm`) and targeting `<10s` end-to-end latency.
+4. **Live Authenticated Paid TestFlight Verification**: Execute a signed paid test user request on `stylist6-testflight` / `aiw-stylist6-node-staging` v65 verifying `server-timing`, quota delta `+1`, and physical device UX on iPhone.

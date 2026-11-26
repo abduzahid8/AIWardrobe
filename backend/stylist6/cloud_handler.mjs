@@ -1768,15 +1768,17 @@ export function normalizeStylist6CloudPayload(payload, env = {}) {
 function createDefaultAppearanceProvider(env = {}, fetchImpl = fetch) {
   const nvidiaKey = String(env.NVIDIA_API_KEY || '').trim();
   const openrouterKey = String(env.OPENROUTER_API_KEY || process.env.OPENROUTER_API_KEY || '').trim();
-  if (!nvidiaKey && !openrouterKey) return null;
-  const router = createProviderRouter({
+  const geminiKey = String(env.GEMINI_API_KEY || process.env.GEMINI_API_KEY || '').trim();
+  if (!nvidiaKey && !openrouterKey && !geminiKey) return null;
+  const router = getSharedProviderRouter({
     nvidiaApiKey: nvidiaKey,
     openrouterApiKey: openrouterKey,
-    fetchImpl,
+    geminiApiKey: geminiKey,
+    ...(fetchImpl && fetchImpl !== fetch ? { fetchImpl } : {}),
   });
   return async ({ mimeType, imageBase64, prompt, responseFormat }) => {
     const res = await router.callVisionModel({
-      preferCrossLabFastVision: Boolean(openrouterKey),
+      preferCrossLabFastVision: Boolean(openrouterKey || geminiKey),
       allowFailover: true,
       parseJson: true,
       timeoutMs: 18_000,

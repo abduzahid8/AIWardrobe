@@ -54,9 +54,10 @@ const LOOK_BOARD_TARGET_MAX_BYTES = 380 * 1024;
 const PORTFOLIO_TARGET_MAX_BYTES = 520 * 1024;
 const SHOWROOM_TARGET_MAX_BYTES = 560 * 1024;
 const SWAP_TARGET_MAX_BYTES = 440 * 1024;
-const SHOWROOM_FETCH_CONCURRENCY = 24;
-const WAVE1_BACKFILL_FETCH_TIMEOUT_MS = 2400;
-const BACKFILL_FETCH_TIMEOUT_MS = 2600;
+const SHOWROOM_FETCH_CONCURRENCY = 32;
+const WAVE1_BACKFILL_FETCH_TIMEOUT_MS = 2000;
+const BACKFILL_FETCH_TIMEOUT_MS = 2000;
+const STREAMING_HEDGE_DELAY_MS = 850;
 const SWAP_QUEUE_MAX_CANDIDATES = 12;
 
 const SUPPORTED_DECODE_FORMATS = new Set(['jpeg', 'png', 'webp', 'avif']);
@@ -1354,54 +1355,99 @@ async function runStreamingQueue({
   const backfillResults = [];
   if (primaryItems.length === 0) return [];
 
+  const rackController = new AbortController();
+  const queueSignal = signal ? AbortSignal.any([signal, rackController.signal]) : rackController.signal;
+
   let okCount = 0;
   let inFlightCount = 0;
+  let primarySettledCount = 0;
   let nextBackfillIdx = 0;
+  let hedgeFired = false;
+  let hedgeTimer = null;
 
   return new Promise((resolve) => {
     let settled = false;
+    const finishNow = () => {
+      if (settled) return;
+      settled = true;
+      if (hedgeTimer !== null) {
+        clearTimeout(hedgeTimer);
+        hedgeTimer = null;
+      }
+      rackController.abort();
+      for (let k = 0; k < primaryItems.length; k++) {
+        if (!primaryResults[k]) {
+          primaryResults[k] = { ok: false, item: primaryItems[k], itemIdx: k, status: 'deadline' };
+        }
+      }
+      resolve([...primaryResults, ...backfillResults].filter(Boolean));
+    };
+
     const maybeFinish = () => {
       if (settled) return;
+      const allPrimariesDone = primarySettledCount >= primaryItems.length;
       const doneBackfill = nextBackfillIdx >= backfillItems.length || okCount >= targetCount || signal?.aborted;
-      if (inFlightCount === 0 && doneBackfill) {
-        settled = true;
-        resolve([...primaryResults, ...backfillResults].filter(Boolean));
+      const metTargetWithHedge = okCount >= targetCount && (hedgeFired || allPrimariesDone);
+      if (signal?.aborted || metTargetWithHedge || (inFlightCount === 0 && doneBackfill)) {
+        finishNow();
       }
+    };
+
+    const launchBackfillCandidate = () => {
+      if (queueSignal.aborted || nextBackfillIdx >= backfillItems.length) return false;
+      const bIdx = nextBackfillIdx++;
+      const item = backfillItems[bIdx];
+      const itemIdx = primaryItems.length + bIdx;
+      inFlightCount++;
+      onLaunch?.();
+      Promise.resolve(worker(item, itemIdx, backfillTimeoutMs, queueSignal))
+        .then((res) => {
+          backfillResults[bIdx] = res;
+          inFlightCount--;
+          if (res?.ok) okCount++;
+          launchBackfillIfNeeded();
+          maybeFinish();
+        })
+        .catch(() => {
+          backfillResults[bIdx] = { ok: false, item, itemIdx, status: 'fetch_failed' };
+          inFlightCount--;
+          launchBackfillIfNeeded();
+          maybeFinish();
+        });
+      return true;
     };
 
     const launchBackfillIfNeeded = () => {
       while (
-        !signal?.aborted
+        !queueSignal.aborted
         && okCount + inFlightCount < targetCount
         && nextBackfillIdx < backfillItems.length
       ) {
-        const bIdx = nextBackfillIdx++;
-        const item = backfillItems[bIdx];
-        const itemIdx = primaryItems.length + bIdx;
-        inFlightCount++;
-        onLaunch?.();
-        Promise.resolve(worker(item, itemIdx, backfillTimeoutMs))
-          .then((res) => {
-            backfillResults[bIdx] = res;
-            inFlightCount--;
-            if (res?.ok) okCount++;
-            launchBackfillIfNeeded();
-            maybeFinish();
-          })
-          .catch(() => {
-            backfillResults[bIdx] = { ok: false, item, itemIdx, status: 'fetch_failed' };
-            inFlightCount--;
-            launchBackfillIfNeeded();
-            maybeFinish();
-          });
+        if (!launchBackfillCandidate()) break;
       }
     };
 
+    if (backfillItems.length > 0) {
+      const hedgeMs = Math.min(STREAMING_HEDGE_DELAY_MS, Math.max(150, primaryTimeoutMs - 200));
+      hedgeTimer = setTimeout(() => {
+        hedgeTimer = null;
+        hedgeFired = true;
+        if (settled || queueSignal.aborted) return;
+        const needed = Math.max(0, targetCount - okCount);
+        const burst = Math.min(needed, 3, backfillItems.length - nextBackfillIdx);
+        for (let i = 0; i < burst; i++) {
+          launchBackfillCandidate();
+        }
+        maybeFinish();
+      }, hedgeMs);
+    }
+
     primaryItems.forEach((item, itemIdx) => {
       inFlightCount++;
-      Promise.resolve(worker(item, itemIdx, primaryTimeoutMs))
+      Promise.resolve(worker(item, itemIdx, primaryTimeoutMs, queueSignal))
         .then((res) => {
           primaryResults[itemIdx] = res;
+          primarySettledCount++;
           inFlightCount--;
           if (res?.ok) okCount++;
           launchBackfillIfNeeded();
@@ -1409,6 +1455,7 @@ async function runStreamingQueue({
         })
         .catch(() => {
           primaryResults[itemIdx] = { ok: false, item, itemIdx, status: 'fetch_failed' };
+          primarySettledCount++;
           inFlightCount--;
           launchBackfillIfNeeded();
           maybeFinish();
@@ -1468,9 +1515,16 @@ export async function renderVisualShowroomBoard(slotPools, options = {}) {
   );
   const poolsObj = slotPools && typeof slotPools === 'object' ? slotPools : {};
 
+  const clampedDeadlineMs = Math.max(400, Math.min(25_000, deadlineMs));
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), Math.max(400, Math.min(25_000, deadlineMs)));
+  const timer = setTimeout(() => controller.abort(), clampedDeadlineMs);
+  const fetchBudgetController = new AbortController();
+  const fetchBudgetMs = Math.min(6_500, Math.max(250, Math.floor(clampedDeadlineMs * 0.72)));
+  const fetchTimer = setTimeout(() => fetchBudgetController.abort(), fetchBudgetMs);
   const combinedSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+  const fetchPhaseSignal = signal
+    ? AbortSignal.any([signal, controller.signal, fetchBudgetController.signal])
+    : AbortSignal.any([controller.signal, fetchBudgetController.signal]);
 
   const rackCardW = 185;
   const rackCardH = 336;
@@ -1576,8 +1630,9 @@ export async function renderVisualShowroomBoard(slotPools, options = {}) {
     };
   };
 
-  const fetchAndDecodeItem = async (item, itemIdx, itemFetchTimeoutMs) => {
-    if (combinedSignal.aborted) {
+  const fetchAndDecodeItem = async (item, itemIdx, itemFetchTimeoutMs, workerSignal = fetchPhaseSignal) => {
+    const activeSignal = workerSignal || fetchPhaseSignal;
+    if (activeSignal.aborted) {
       return { ok: false, item, itemIdx, status: 'deadline' };
     }
     const fetched = await resolveItemRawBytes(item, {
@@ -1586,7 +1641,7 @@ export async function renderVisualShowroomBoard(slotPools, options = {}) {
       allowlist,
       fetchImpl,
       photoCache,
-      signal: combinedSignal,
+      signal: activeSignal,
       fetchTimeoutMs: itemFetchTimeoutMs,
     });
     if (fetched.cacheHit) cacheHits++;
@@ -1624,9 +1679,9 @@ export async function renderVisualShowroomBoard(slotPools, options = {}) {
           targetCount: perSlotCap,
           primaryTimeoutMs,
           backfillTimeoutMs,
-          signal: combinedSignal,
+          signal: fetchPhaseSignal,
           onLaunch: () => { totalRequested++; },
-          worker: (item, itemIdx, timeoutMs) => limit(() => fetchAndDecodeItem(item, itemIdx, timeoutMs)),
+          worker: (item, itemIdx, timeoutMs, queueSignal) => limit(() => fetchAndDecodeItem(item, itemIdx, timeoutMs, queueSignal)),
         });
 
         return {
@@ -1765,7 +1820,9 @@ export async function renderVisualShowroomBoard(slotPools, options = {}) {
     if (renderedCount === 0 || failedFloor) {
       return {
         ok: false,
-        error: renderedCount === 0 ? 'no_rendered_photos' : 'insufficient_rendered_photos',
+        error: renderedCount === 0
+          ? (fetchPhaseSignal.aborted ? 'deadline' : 'no_rendered_photos')
+          : 'insufficient_rendered_photos',
         jpegBuffer: null,
         bytes: null,
         width: SHOWROOM_BOARD_WIDTH,
@@ -1898,6 +1955,8 @@ export async function renderVisualShowroomBoard(slotPools, options = {}) {
     };
   } finally {
     clearTimeout(timer);
+    clearTimeout(fetchTimer);
+    fetchBudgetController.abort();
     controller.abort();
   }
 }
@@ -2097,8 +2156,9 @@ export async function renderVisualSwapBoard(lockedItems, targetSlot, candidates,
         backfillTimeoutMs: Math.min(BACKFILL_FETCH_TIMEOUT_MS, deadlineMs),
         signal: combinedSignal,
         onLaunch: () => { totalCandidatesRequested++; },
-        worker: async (item, _idx, itemFetchTimeoutMs) => {
-          if (combinedSignal.aborted) {
+        worker: async (item, _idx, itemFetchTimeoutMs, queueSignal = combinedSignal) => {
+          const activeSignal = queueSignal || combinedSignal;
+          if (activeSignal.aborted) {
             return { ok: false, item, status: 'deadline' };
           }
           const fetched = await resolveItemRawBytes(item, {
@@ -2107,7 +2167,7 @@ export async function renderVisualSwapBoard(lockedItems, targetSlot, candidates,
             allowlist,
             fetchImpl,
             photoCache,
-            signal: combinedSignal,
+            signal: activeSignal,
             fetchTimeoutMs: itemFetchTimeoutMs,
           });
           if (fetched.cacheHit) cacheHits++;

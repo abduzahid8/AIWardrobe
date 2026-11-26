@@ -488,14 +488,18 @@ test('Phase 12 showroom curation deprioritizes daytime work velvet and elevated-
         }],
       }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
+    const toks = ['L00', 'L01', 'L02'].filter((tok) => promptText.includes(tok));
+    const revList = (toks.length ? toks : ['L00']).map((lookToken) => ({
+      lookToken, score: 9.2, approved: true, occasionFit: true, distinctFromOthers: true, photoClean: true,
+      observedColors: { top: 'blue', outerwear: 'charcoal', bottom: 'navy', shoes: 'black' },
+      weakestSlot: 'none', repairBrief: '', critiqueSummary: 'Refined.',
+    }));
     return new Response(JSON.stringify({
       choices: [{
         finish_reason: 'stop',
         message: {
           content: JSON.stringify({
-            reviews: [
-              { lookToken: 'L00', score: 9.2, approved: true, occasionFit: true, distinctFromOthers: true, photoClean: true, observedColors: { top: 'blue', outerwear: 'charcoal', bottom: 'navy', shoes: 'black' }, weakestSlot: 'none', repairBrief: '', critiqueSummary: 'Refined.' },
-            ],
+            reviews: revList,
             portfolioNote: 'Solid.',
           }),
         },
@@ -684,14 +688,18 @@ test('Phase 13 parallel swaps keep candidates disjoint and recover single-slot d
         }],
       }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
+    const reverifyToks = ['L00', 'L01', 'L02'].filter((tok) => promptText.includes(tok));
+    const reverifyList = (reverifyToks.length ? reverifyToks : ['L00']).map((lookToken) => ({
+      lookToken, score: 8.8, approved: true, occasionFit: true, distinctFromOthers: true, photoClean: true,
+      observedColors: { top: 'white', outerwear: 'navy', bottom: 'charcoal', shoes: 'black' },
+      weakestSlot: 'none', repairBrief: '', critiqueSummary: 'Elevated.',
+    }));
     return new Response(JSON.stringify({
       choices: [{
         finish_reason: 'stop',
         message: {
           content: JSON.stringify({
-            reviews: [
-              { lookToken: 'L00', score: 8.8, approved: true, occasionFit: true, distinctFromOthers: true, photoClean: true, observedColors: { top: 'white', outerwear: 'navy', bottom: 'charcoal', shoes: 'black' }, weakestSlot: 'none', repairBrief: '', critiqueSummary: 'Elevated.' },
-            ],
+            reviews: reverifyList,
             portfolioNote: 'Approved.',
           }),
         },
@@ -717,6 +725,11 @@ test('Phase 13 parallel swaps keep candidates disjoint and recover single-slot d
   assert.equal(res.deck.outfits.length, 3, 'single-slot duplicate must recover into all 3 verified looks');
   assert.equal(res.diagnostics.surgicalSwapsAttempted, 3);
   assert.equal(res.diagnostics.surgicalSwapsAccepted, 3);
+  assert.equal(
+    res.visualEvents.filter((e) => e.stage === 'act2_swap_reverify').length,
+    1,
+    '3 simultaneous swaps must re-verify in ONE batched 1800x1000 Portfolio Sheet VLM call',
+  );
   assert.equal(new Set(res.deck.outfits.flatMap((o) => o.items.map((it) => it.id))).size, 12, 'parallel swaps must maintain 12 distinct SKUs');
 });
 
@@ -860,9 +873,9 @@ test('direct Gemini API key routes Act 1 to Google endpoint, Act 2 cross-lab wit
   assert.equal(callArgs[0].providerTimeoutMs, 20_000);
   assert.equal(callArgs[0].timeoutMs, 24_000);
 
-  // Act 2 call parameters (cross-lab Kimi with Nemotron fast hedge at 1200ms)
+  // Act 2 call parameters (cross-lab Kimi with Nemotron fast hedge at 250ms)
   assert.equal(callArgs[1].model, 'moonshotai/kimi-k3.1-pro');
-  assert.equal(callArgs[1].hedgeDelayMs, 1_200);
+  assert.equal(callArgs[1].hedgeDelayMs, 250);
   assert.equal(callArgs[1].providerTimeoutMs, 18_000);
 
   // Act 2b swapRes prefers winning fast act1Res.model (gemini-2.5-flash) and recheckRes prefers winning editorModel (Nemotron)

@@ -511,7 +511,7 @@ test('Phase 10 Defect B: renderVisualShowroomBoard Wave-2 backfills failed downl
   assert.equal(board.skipped.length, 12, '12 failed primary URLs recorded honestly in skipped');
 });
 
-test('renderVisualShowroomBoard streams per-rack backfill under hung CDN at ~2400ms and preserves primary rank order', async () => {
+test('renderVisualShowroomBoard hedges stalled hung CDN at ~850ms, streams immediate 404 backfill, and preserves primary rank order', async () => {
   const validJpg = await syntheticPhoto('jpeg', '#32485C', 160, 220);
   const events = [];
   const startTime = performance.now();
@@ -566,7 +566,7 @@ test('renderVisualShowroomBoard streams per-rack backfill under hung CDN at ~240
   assert.equal(board.ok, true);
   assert.equal(board.renderedCount, 32, 'must reach full 32/32 even with hung CDN + 404');
   assert.deepEqual(board.slotCounts, { top: 8, outerwear: 8, bottom: 8, shoes: 8 });
-  assert.ok(elapsedMs < 4500, `Wave-1 hung CDN must time out at ~2400ms instead of 8000ms (got ${Math.round(elapsedMs)}ms)`);
+  assert.ok(elapsedMs < 2000, `Wave-1 hung CDN must be hedged at ~850ms instead of 2400ms+ (got ${Math.round(elapsedMs)}ms)`);
 
   // Primary rank order preserved: slow outerwear-1 remains L1 ahead of outerwear-3..outerwear-8 and backfill outerwear-9
   assert.equal(board.tokens.L1.id, 'outerwear-1');
@@ -575,13 +575,13 @@ test('renderVisualShowroomBoard streams per-rack backfill under hung CDN at ~240
   assert.equal(board.tokens.T1.id, 'top-2');
   assert.equal(board.tokens.T8.id, 'top-9');
 
-  // Outerwear backfill (#9) started immediately when outerwear-2 failed, well before top-1 timed out at ~2400ms
+  // Outerwear backfill (#9) started immediately when outerwear-2 failed; top backfill (#9) waits for 850ms hedge
   const outerwearBackfillEvent = events.find((e) => e.url.includes('/ok-outerwear-9.jpg'));
   const topBackfillEvent = events.find((e) => e.url.includes('/ok-top-9.jpg'));
   assert.ok(outerwearBackfillEvent, 'outerwear backfill must run');
   assert.ok(topBackfillEvent, 'top backfill must run');
   assert.ok(outerwearBackfillEvent.at < 500, `outerwear backfill must stream immediately (got ${Math.round(outerwearBackfillEvent.at)}ms)`);
-  assert.ok(topBackfillEvent.at >= 2200, `top backfill waits for top-1 2400ms timeout (got ${Math.round(topBackfillEvent.at)}ms)`);
+  assert.ok(topBackfillEvent.at >= 750 && topBackfillEvent.at < 1500, `top backfill waits for ~850ms hedge window (got ${Math.round(topBackfillEvent.at)}ms)`);
 });
 
 test('resolveItemRawBytes coalesces concurrent in-flight URL fetches per photoCache and passes rawBytesOnly: true to resolvePhoto', async () => {
@@ -692,7 +692,7 @@ test('renderVisualSwapBoard backfills up to 12 candidates under failed and hung 
   assert.equal(swapBoard.candidateTokens.R5.id, 'cand-7-bf');
   assert.equal(swapBoard.candidateTokens.R6.id, 'cand-8-bf');
   assert.equal(swapBoard.skippedCandidates.length, 2);
-  assert.ok(elapsedMs < 4500, `Swap board hung candidate must time out at ~2400ms (got ${Math.round(elapsedMs)}ms)`);
+  assert.ok(elapsedMs < 2000, `Swap board hung candidate must be hedged cleanly at ~850ms (got ${Math.round(elapsedMs)}ms)`);
 });
 
 test('encodeBoundedJpeg avoids clone re-compositing via single raw rasterization and preserves mock pipeline compatibility; decodeNormalizedPhotoBytes decodes in one sharpImpl call', async () => {
