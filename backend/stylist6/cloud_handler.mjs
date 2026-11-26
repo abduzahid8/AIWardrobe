@@ -429,6 +429,9 @@ function warmWeatherBreathabilityScore(item, slot) {
     if (/\b(?:overcoat|peacoat|parka|puffer|down|shearling|quilted|padded|teddy|fleece|body[- ]?warmer|heavy wool|winter coat|thermal|corduroy|velvet)\b/.test(text) || sub === 'overcoat') {
       return -4;
     }
+    if (/\b(?:suede|leather)\b/.test(text)) {
+      return -3;
+    }
     if (/\b(?:linen|cotton|seersucker|unlined|lightweight|chambray|summer|overshirt|shacket|chore|safari)\b/.test(text) || sub === 'overshirt') {
       return 4;
     }

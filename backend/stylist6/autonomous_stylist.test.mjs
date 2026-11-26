@@ -1027,3 +1027,117 @@ test('hot-weather top/outerwear thermal gates, compound sweatshorts filter, warm
   const oxfordCountInTop4 = slotPools.shoes.slice(0, 4).filter((x) => x.subtype === 'oxford').length;
   assert.ok(oxfordCountInTop4 <= 2, `oxfords must not monopolize top 4 shoe slots (got ${oxfordCountInTop4})`);
 });
+
+test('hot-weather 31C deprioritizes suede outerwear behind breathable linen/cotton layers while keeping suede loafers, and NVIDIA-only runs use fast json_object', async () => {
+  const suedeCatalog = [
+    makeCatalogItem('outer-linen-overshirt', 'outerwear', 'overshirt', 'Linen Cotton Breathable Overshirt Cream', { color: 'cream', price: 120 }),
+    makeCatalogItem('outer-suede-overshirt', 'outerwear', 'overshirt', 'GANT Suede Overshirt Cognac', { color: 'brown', price: 240 }),
+    makeCatalogItem('shoe-suede-loafer', 'shoes', 'loafer', 'Espresso Suede Penny Loafer', { color: 'brown', price: 140 }),
+    ...makeRichCatalog(),
+  ];
+  const hotEligible = filterAutonomousHardGates(suedeCatalog, {
+    context: { style: 'smart_casual', occasion: 'Weekend Casual', weather: { temp: 31 } },
+  });
+  const hotIds = new Set(hotEligible.map((x) => x.id));
+  assert.equal(hotIds.has('shoe-suede-loafer'), true, 'suede loafers in shoes must remain allowed at 31C');
+  const hotPools = curateShowroomSelection(hotEligible, {
+    context: { style: 'smart_casual', occasion: 'Weekend Casual', weather: { temp: 31 } },
+    maxPerSlot: 6,
+  }).slotPools;
+  const linenIdx = hotPools.outerwear.findIndex((x) => x.id === 'outer-linen-overshirt');
+  const suedeIdx = hotPools.outerwear.findIndex((x) => x.id === 'outer-suede-overshirt');
+  assert.ok(linenIdx >= 0 && suedeIdx > linenIdx, 'breathable linen/cotton overshirt must outrank suede overshirt at 31C');
+
+  const jpegBytes = await makeTestJpeg(42, 64, 92);
+  const nvResponseFormats = [];
+  let stageCall = 0;
+  const fetchImpl = async (url, init = {}) => {
+    const u = new URL(String(url));
+    if (u.hostname === 'media.frgroup.uz') {
+      return new Response(jpegBytes, { status: 200, headers: { 'Content-Type': 'image/jpeg' } });
+    }
+    const payload = JSON.parse(init.body);
+    nvResponseFormats.push({ model: payload.model, type: payload.response_format?.type });
+    stageCall += 1;
+    if (stageCall === 1) {
+      const data = JSON.parse(payload.messages[0].content[0].text.split('\n').reverse().find((l) => l.trim().startsWith('{')));
+      const t = data.showroomRacks.top.map((x) => x.token);
+      const l = data.showroomRacks.outerwear.map((x) => x.token);
+      const b = data.showroomRacks.bottom.map((x) => x.token);
+      const s = data.showroomRacks.shoes.map((x) => x.token);
+      return new Response(JSON.stringify({
+        choices: [{
+          finish_reason: 'stop',
+          message: {
+            content: JSON.stringify({
+              outfits: [
+                { title: 'Crisp Work Navy', top: t[0], outerwear: l[0], bottom: b[0], shoes: s[0], stylistNote: 'Sharp layered office silhouette.', whyItFlattersYou: '', stylingTips: ['Wear collar crisp.'] },
+                { title: 'Warm Taupe Blazer', top: t[1], outerwear: l[1], bottom: b[1], shoes: s[1], stylistNote: 'Balanced tailored proportions.', whyItFlattersYou: '', stylingTips: ['Clean trouser drape.'] },
+                { title: 'Charcoal Soft Knit', top: t[2], outerwear: l[2], bottom: b[2], shoes: s[2], stylistNote: 'Understated executive ease.', whyItFlattersYou: '', stylingTips: ['Keep cardigan buttoned once.'] },
+              ],
+            }),
+          },
+        }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (stageCall === 2) {
+      return new Response(JSON.stringify({
+        choices: [{
+          finish_reason: 'stop',
+          message: {
+            content: JSON.stringify({
+              reviews: [
+                { lookToken: 'L00', score: 8.6, approved: true, occasionFit: true, distinctFromOthers: true, photoClean: true, observedColors: { top: 'white', outerwear: 'navy', bottom: 'charcoal', shoes: 'navy' }, weakestSlot: 'none', repairBrief: '', critiqueSummary: 'Clean office outfit.' },
+                { lookToken: 'L01', score: 7.4, approved: false, occasionFit: true, distinctFromOthers: true, photoClean: true, observedColors: { top: 'cream', outerwear: 'brown', bottom: 'navy', shoes: 'brown' }, weakestSlot: 'shoes', repairBrief: 'Upgrade shoes to sleeker leather.', critiqueSummary: 'Shoes slightly casual.' },
+                { lookToken: 'L02', score: 8.4, approved: true, occasionFit: true, distinctFromOthers: true, photoClean: true, observedColors: { top: 'blue', outerwear: 'charcoal', bottom: 'beige', shoes: 'black' }, weakestSlot: 'none', repairBrief: '', critiqueSummary: 'Sharp silhouette.' },
+              ],
+              portfolioNote: 'Solid composition.',
+            }),
+          },
+        }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (stageCall === 3) {
+      return new Response(JSON.stringify({
+        choices: [{
+          finish_reason: 'stop',
+          message: {
+            content: JSON.stringify({
+              selectedToken: 'R1',
+              updatedTitle: 'Cognac Loafer Tailoring',
+              updatedStylistNote: 'Refined leather loafers anchor the blazer cleanly.',
+              updatedWhyItFlattersYou: '',
+              updatedStylingTips: ['Show slight trouser ankle break.'],
+              swapRationale: 'Crisper leather finish.',
+            }),
+          },
+        }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return new Response(JSON.stringify({
+      choices: [{
+        finish_reason: 'stop',
+        message: {
+          content: JSON.stringify({
+            reviews: [
+              { lookToken: 'L00', score: 8.7, approved: true, occasionFit: true, distinctFromOthers: true, photoClean: true, observedColors: { top: 'cream', outerwear: 'brown', bottom: 'navy', shoes: 'brown' }, weakestSlot: 'none', repairBrief: '', critiqueSummary: 'Elevated leather loafer finish.' },
+            ],
+            portfolioNote: 'Approved after swap.',
+          }),
+        },
+      }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+
+  const nvOnlyRes = await runAutonomousVisualStylist({
+    request: { style: 'old_money', occasion: 'Work', weather: { temp: 14 } },
+    catalog: makeRichCatalog(),
+    nvidiaApiKey: 'nvapi-test-fast-json-object-0123456789',
+    fetchImpl,
+  });
+  assert.equal(nvOnlyRes.status, 'applied');
+  assert.equal(nvResponseFormats.length, 4);
+  for (const call of nvResponseFormats) {
+    assert.equal(call.type, 'json_object', `NVIDIA call on ${call.model} must use fast json_object`);
+  }
+});

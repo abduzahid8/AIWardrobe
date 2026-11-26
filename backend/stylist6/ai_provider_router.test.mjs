@@ -1098,3 +1098,30 @@ test('speculative hedging enforces 429 single-strike backoff, suppresses storms 
   assert.equal(crossTimeoutRouter.getProviderHealth().providers.nvidia.consecutiveFailures, 1);
   assert.equal(crossTimeoutRouter.semaphore.stats().inFlight, 0);
 });
+
+test('preferFastJsonObject downgrades strict json_schema to json_object only on nvidia without altering OpenRouter, Gemini, or default behavior', () => {
+  const schemaFormat = {
+    type: 'json_schema',
+    json_schema: {
+      name: 'fast_json_test',
+      strict: true,
+      schema: { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'], additionalProperties: false },
+    },
+  };
+  const payload = {
+    messages: [{ role: 'user', content: 'hi' }],
+    response_format: schemaFormat,
+  };
+
+  const defaultNv = normalizeProviderPayload(DEFAULT_NVIDIA_VISION_MODEL, 'nvidia', payload);
+  assert.equal(defaultNv.response_format.type, 'json_schema', 'default Nemotron path keeps strict json_schema');
+
+  const fastNv = normalizeProviderPayload(DEFAULT_NVIDIA_VISION_MODEL, 'nvidia', payload, { preferFastJsonObject: true });
+  assert.equal(fastNv.response_format.type, 'json_object', 'opt-in fast JSON mode avoids NVIDIA XGrammar FSM compilation tax');
+
+  const fastOpenRouter = normalizeProviderPayload(DEFAULT_OPENROUTER_VISION_MODEL, 'openrouter', payload, { preferFastJsonObject: true });
+  assert.equal(fastOpenRouter.response_format.type, 'json_schema', 'OpenRouter Gemini preserves json_schema even with preferFastJsonObject');
+
+  const fastGemini = normalizeProviderPayload(DEFAULT_GEMINI_VISION_MODEL, 'gemini', payload, { preferFastJsonObject: true });
+  assert.equal(fastGemini.response_format.type, 'json_schema', 'direct Gemini preserves json_schema even with preferFastJsonObject');
+});

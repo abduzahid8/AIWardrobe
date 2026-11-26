@@ -63,7 +63,7 @@ const HOT_WEATHER_HEAVY_FABRIC_RE = /\b(?:corduroy|heavy\s+flannel|flannel|tweed
 const HOT_WEATHER_TURTLENECK_RE = /\b(?:turtleneck|rollneck|mock[- ]?neck|polo[- ]?neck|dolcevita)\b/i;
 const HOT_WEATHER_BOOT_RE = /\b(?:chelsea\s+boots?|chukkas?|ankle\s+boots?|winter\s+boots?|snow\s+boots?|hiking\s+boots?|lace[- ]?up\s+boots?|dress\s+boots?|boots?)\b/i;
 const WARM_BREATHABLE_RE = /\b(?:linen|cotton|poplin|chambray|seersucker|lightweight|unlined|mesh|pique|canvas|summer|unstructured|overshirt|loafer|minimalist\s+trainer|sneaker)\b/i;
-const WARM_HEAVY_TEXTURE_RE = /\b(?:wool|merino|cashmere|corduroy|flannel|tweed|velvet|heavyweight|fleece|ribbed\s+vest|quilted|padded|boot|coat|turtleneck|mock\s*neck)\b/i;
+const WARM_HEAVY_TEXTURE_RE = /\b(?:wool|merino|cashmere|corduroy|flannel|tweed|velvet|heavyweight|fleece|suede|leather|ribbed\s+vest|quilted|padded|boot|coat|turtleneck|mock\s*neck)\b/i;
 const MULTIPACK_BUNDLE_RE = /\b(?:\d+\s*[- ]?pack|pack\s+of\s+\d+|multi[- ]?pack|\d+\s*pk)\b/i;
 const SUMMER_EXPOSED_RE = /\b(?:tank[- ]?top|sleeveless|shorts?|sandals?|flip[- ]?flops?|espadrilles?|slides?)\b/i;
 const ATHLETIC_GEAR_RE = /\b(?:joggers?|sweatpants?|track(?:suit|\s*pants?)|gym|training\s+(?:top|tee|shirt|shorts?|pant|trainer)|running\s+shoes?|compression|activewear|hoodies?|sweatshirts?|fleece\s+pullover)\b/i;
@@ -71,6 +71,7 @@ const WORKWEAR_UTILITY_RE = /\b(?:chore\s+(?:jacket|coat)|overdyed\s+twill|utili
 const BLACK_TIE_ONLY_RE = /\b(?:tuxedo|smoking\s+jacket|satin\s+shawl|opera\s+pump|tailcoat|cummerbund)\b/i;
 const LOUNGE_TROUSER_RE = /\b(?:leisure\s+(?:trousers?|pants?)|knit(?:ted)?\s+(?:trousers?|pants?)|drawstring|pull[- ]?on|elastic(?:ated)?\s+waist|ribbed\s+cuff|jersey\s+pant|joggers?|sweatpants?)\b/i;
 const GRAPHIC_LOUNGE_RE = /\b(?:graphic\s+(?:t(?:ee|-?shirt)?|sweater|knit)|slogan|logo\s+(?:sweat|hoodie|tee|t-?shirt|crew|sweater|knit|cardigan)|varsity|collegiate|letterman|crest\s+(?:sweater|knit|crew|polo)|emblem\s+(?:sweater|knit)|ramskull|monogram\s+(?:sweat|tee)|drawstring|pull[- ]?on|elastic(?:ated)?\s+waist|jersey\s+pant|leisure\s+(?:trousers?|pants?)|knit(?:ted)?\s+(?:trousers?|pants?)|ribbed\s+cuff|lounge|faded\s+fleece\s+denim|distressed|ripped)\b/i;
+const COLLEGIATE_CREST_TOP_RE = /\b(?:yale|harvard|princeton|oxford\s+university|cambridge\s+university|university\s+crest|ivy\s+league)\b/i;
 const QUIET_REFINED_STYLE_RE = /\b(?:classic|old[_ -]?money|minimalist|business[_ -]?casual|semi[_ -]?classic)\b/i;
 const SLOT_BUDGET_SHARE = Object.freeze({ top: 0.24, outerwear: 0.34, bottom: 0.24, shoes: 0.30 });
 const SPORT_OCCASION_RE = /\b(?:workout|gym|training|fitness|sport|running|athleisure)\b/i;
@@ -546,6 +547,7 @@ export function curateShowroomSelection(eligibleItems, {
       // Avoid utilitarian workwear / logo lounge / noisy office stripes dominating elevated evening racks
       if (elevatedOccasion) {
         if (WORKWEAR_UTILITY_RE.test(name) || GRAPHIC_LOUNGE_RE.test(name)) s -= 6.0;
+        if ((slot === 'top' || slot === 'outerwear') && COLLEGIATE_CREST_TOP_RE.test(name)) s -= 6.0;
         if (slot === 'bottom' && LOUNGE_TROUSER_RE.test(name)) s -= 4.0;
         if (slot === 'top' && SLEEVELESS_TOP_RE.test(name)) s -= 6.0;
         if (WORK_EXEC_RE.test(occText) && !EVENING_DATE_RE.test(occText) && !FORMAL_OCCASION_RE.test(occText) && slot === 'outerwear' && /\bvelvet\b/i.test(name)) {
@@ -563,8 +565,9 @@ export function curateShowroomSelection(eligibleItems, {
         if (EVENING_DATE_RE.test(occText) && slot === 'shoes' && /\b(?:seafoam|mint|turquoise|pastel|coral|neon|espadrille|boat)\b/i.test(name)) {
           s -= 5.0;
         }
-      } else if (quietStyle && GRAPHIC_LOUNGE_RE.test(name)) {
-        s -= 4.0;
+      } else if (quietStyle) {
+        if (GRAPHIC_LOUNGE_RE.test(name)) s -= 4.0;
+        if ((slot === 'top' || slot === 'outerwear') && COLLEGIATE_CREST_TOP_RE.test(name)) s -= 6.0;
       }
       // Subtle tiebreaker removing alphabetical brand bias ("ARKET", "AllSaints")
       const jitter = (stableHashNum(`${seedBase}|${item.id}`) % 1000) / 1000;
@@ -755,8 +758,9 @@ function buildTokenLedger(tokens, context, priceToBudgetCurrency) {
       brand: sanitizeText(item.brand || '', 32) || undefined,
       pieceName: sanitizeText(item.name || '', 48) || undefined,
       garmentType: sanitizeText(subtypeOf(item), 32) || undefined,
-      ...(Number.isFinite(price) && price > 0 && currency ? { price: Math.round(price * 100) / 100, currency } : {}),
-      ...(inBudget !== null && inBudget > 0 ? { priceInBudget: Math.round(inBudget * 100) / 100, budgetCurrency } : {}),
+      ...(inBudget !== null && inBudget > 0
+        ? { priceInBudget: Math.round(inBudget * 100) / 100 }
+        : (Number.isFinite(price) && price > 0 && currency ? { price: Math.round(price * 100) / 100, currency } : {})),
     });
   }
   return ledger;
@@ -907,7 +911,7 @@ function buildAct1Prompt({ context, personalStyleDna, styleDnaPromptBlock, taste
     '- Vary fabric textures across the four pieces so an outfit has rich contrast rather than three identical heavy corduroy or velvet pieces stacked together; keep all 4 pieces in one harmonious formality register and let a favorite accent color shine as one or two intentional touches balanced by timeless neutrals.',
     '- Give each outfit its own distinct outerwear silhouette, color mood, texture interplay, and footwear character, using each garment at most once across all outfits (except any client-pinned piece noted below).',
     '- Write Stylist\'s Notes and styling tips warmly and affirmatively for the client: keep `stylistNote` to 1 crisp sentence (<=18 words) and `stylingTips` to 1-2 crisp tips (<=10 words each) focused strictly on how the chosen pieces and actually photographed colors/details/closures work together (omit negative lectures, comparisons to unchosen items, internal codes, or rules).',
-    '- Give each outfit a crisp, evocative 2-4 word editorial title accurately naming its real visible colors, textures, and occasion time, with zero repeated words or literal item-pair clichés.',
+    '- Give each outfit a crisp, evocative 2-4 word editorial title (<=30 chars) accurately naming its real visible colors, textures, and occasion time, with zero repeated words or literal item-pair clichés.',
     hasPersonalProfile
       ? '- In `whyItFlattersYou`, write 1 crisp sentence (<=14 words) linking the silhouette or palette to the explicit personal profile provided below.'
       : '- Keep `whyItFlattersYou` to 1 crisp sentence (<=14 words, or empty string) focused briefly on garment silhouette balance using only explicitly provided context.',
@@ -1282,6 +1286,7 @@ function selectSwapCandidates(eligibleItems, {
     if (currentVisual(it)) score += 1.5;
     if (WORKWEAR_UTILITY_RE.test(name)) score -= 5;
     if ((isElevated || quietStyle) && GRAPHIC_LOUNGE_RE.test(name)) score -= 6;
+    if ((isElevated || quietStyle) && (targetSlot === 'top' || targetSlot === 'outerwear') && COLLEGIATE_CREST_TOP_RE.test(name)) score -= 6;
     if (isWarm) {
       if (WARM_BREATHABLE_RE.test(name)) score += 2.2;
       if (WARM_HEAVY_TEXTURE_RE.test(name)) score -= isHot ? 4.5 : 2.0;
@@ -1668,10 +1673,11 @@ export async function runAutonomousVisualStylist({
       temperature: 0.3,
       max_tokens: 680,
       response_format: buildAct1Schema(showroomBoard.tokensBySlot, 3),
+      preferFastJsonObject: true,
       timeoutMs: Math.min(24_000, Math.max(4_000, remainingMs() - 6_000)),
       providerTimeoutMs: Math.min(20_000, Math.max(4_000, remainingMs() - 8_000)),
       ...(act1HasUsefulFallback ? { hedgeDelayMs: 6_500 } : {}),
-      sameTargetHedgeDelayMs: 6_000,
+      sameTargetHedgeDelayMs: 5_800,
       signal,
       parseJson: true,
       maxTransientRetries: 0,
@@ -1801,12 +1807,13 @@ export async function runAutonomousVisualStylist({
       temperature: 0.15,
       max_tokens: 600,
       response_format: buildAct2EditorSchema(lookTokens),
+      preferFastJsonObject: true,
       timeoutMs: act2Budget,
       ...(hasFallbacks ? {
         hedgeDelayMs: editorRoute.model === DEFAULT_KIMI_VISION_MODEL ? 250 : 2_500,
         ...(editorRoute.model === DEFAULT_KIMI_VISION_MODEL ? { primaryTimeoutMs: 7_500 } : {}),
       } : {}),
-      sameTargetHedgeDelayMs: 5_500,
+      sameTargetHedgeDelayMs: 5_200,
       providerTimeoutMs: Math.min(18_000, Math.max(4_000, act2Budget - 2_000)),
       signal,
       parseJson: true,
@@ -1997,7 +2004,7 @@ export async function runAutonomousVisualStylist({
       `Client occasion: ${sanitizeText(context.occasion, 48)} · Style: ${sanitizeText(context.style, 36)}.`,
       `Fashion editor feedback to solve: ${effectiveBrief}`,
       'Choose the ONE photographed candidate that transforms this outfit into an unmistakable 9/10 look the client would love wearing. Skip any cropped/blurry/off-occasion photo, sweater-under-cardigan pairing, or drawstring lounge trouser for elevated occasions.',
-      `Provide a fresh evocative 2-4 word \`updatedTitle\` describing the COMPLETE 4-piece outfit (never just a single swapped garment name${occIsTailoredWork ? ', and never write "workwear" for tailored office looks' : ''}) matching actual visible colors and occasion with zero repeated words, a concise \`updatedStylistNote\` (1 sentence <=18 words), \`updatedWhyItFlattersYou\` (<=12 words or ""), 1-2 crisp \`updatedStylingTips\` (<=10 words each) grounded strictly in visible garment details (never use internal labels like "locked", "kept", or "swapped", and never invent closure buttons on buttonless tops), and a concise \`swapRationale\` (<=10 words).`,
+      `Provide a fresh evocative 2-4 word \`updatedTitle\` (<=30 chars) describing the COMPLETE 4-piece outfit (never just a single swapped garment name${occIsTailoredWork ? ', and never write "workwear" for tailored office looks' : ''}) matching actual visible colors and occasion with zero repeated words, a concise \`updatedStylistNote\` (1 sentence <=18 words), \`updatedWhyItFlattersYou\` (<=12 words or ""), 1-2 crisp \`updatedStylingTips\` (<=10 words each) grounded strictly in visible garment details (never use internal labels like "locked", "kept", or "swapped", and never invent closure buttons on buttonless tops), and a concise \`swapRationale\` (<=10 words).`,
       'Return STRICT JSON ONLY with exact keys: {"selectedToken":"R1","updatedTitle":"...","updatedStylistNote":"...","updatedWhyItFlattersYou":"...","updatedStylingTips":["..."],"swapRationale":"..."}',
       JSON.stringify({ candidates: swapLedger }),
     ].join('\n');
@@ -2024,9 +2031,10 @@ export async function runAutonomousVisualStylist({
       temperature: 0.2,
       max_tokens: 360,
       response_format: buildSwapSchema(swapBoard.candidateTokens),
+      preferFastJsonObject: true,
       timeoutMs: Math.min(20_000, Math.max(3_500, remainingMs() - 3_500)),
       providerTimeoutMs: Math.min(18_000, Math.max(3_500, remainingMs() - 4_000)),
-      sameTargetHedgeDelayMs: runnableSwapJobs.length >= 2 ? 5_500 : 4_200,
+      sameTargetHedgeDelayMs: runnableSwapJobs.length >= 2 ? 5_000 : 4_200,
       signal,
       parseJson: true,
       maxTransientRetries: 0,
@@ -2189,6 +2197,7 @@ export async function runAutonomousVisualStylist({
           temperature: 0.15,
           max_tokens: 260,
           response_format: buildAct2EditorSchema(['L00']),
+          preferFastJsonObject: true,
           timeoutMs: recheckBudget,
           providerTimeoutMs: Math.min(14_000, Math.max(3_000, recheckBudget - 500)),
           sameTargetHedgeDelayMs: 4_800,
@@ -2266,6 +2275,7 @@ export async function runAutonomousVisualStylist({
           temperature: 0.15,
           max_tokens: 460,
           response_format: buildAct2EditorSchema(recheckTokens),
+          preferFastJsonObject: true,
           timeoutMs: recheckBudget,
           providerTimeoutMs: Math.min(15_000, Math.max(3_500, recheckBudget - 500)),
           sameTargetHedgeDelayMs: 4_800,

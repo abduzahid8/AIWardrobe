@@ -196,7 +196,7 @@ export function resolveModelSpec(modelId, providerHint = null) {
  * model & provider while respecting known provider quirks (especially Kimi K3.1
  * Pro's fixed top_p=0.95 and OpenRouter/Gemini's lack of NVIDIA chat_template_kwargs).
  */
-export function normalizeProviderPayload(modelId, provider, payload = {}, { preserveRequestShape = false } = {}) {
+export function normalizeProviderPayload(modelId, provider, payload = {}, { preserveRequestShape = false, preferFastJsonObject = false } = {}) {
   const spec = resolveModelSpec(modelId, provider);
   const out = { ...payload, model: spec.model, stream: false };
 
@@ -222,8 +222,13 @@ export function normalizeProviderPayload(modelId, provider, payload = {}, { pres
     if (filtered.length > 0) out.messages = filtered;
   }
 
-  // Downgrade strict json_schema to json_object on models that reject json_schema.
-  if (!preserveRequestShape && out.response_format?.type === 'json_schema' && !spec.supportsJsonSchema) {
+  // Downgrade strict json_schema to json_object on models that reject json_schema,
+  // or when opt-in fast JSON mode avoids NVIDIA XGrammar/FSM schema compilation overhead.
+  if (
+    !preserveRequestShape
+    && out.response_format?.type === 'json_schema'
+    && (!spec.supportsJsonSchema || (preferFastJsonObject && spec.provider === 'nvidia'))
+  ) {
     out.response_format = { type: 'json_object' };
   }
 
@@ -1068,6 +1073,7 @@ export function createProviderRouter(config = {}) {
     };
     const normalizedPayload = normalizeProviderPayload(spec.model, spec.provider, rawPayload, {
       preserveRequestShape,
+      preferFastJsonObject: Boolean(req.preferFastJsonObject),
     });
     const headers = spec.provider === 'openrouter'
       ? {
