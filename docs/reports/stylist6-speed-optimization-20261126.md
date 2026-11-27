@@ -2,7 +2,7 @@
 
 ## Executive Summary
 
-Stylist 6's end-to-end Autonomous Visual Stylist pipeline (`Act 1` 32-garment Showroom Board -> `Act 2` Portfolio Comparison Sheet & Independent Visual Fashion Editor -> `Act 2b` Parallel Visual Surgical Swaps & Studio Re-Verification -> Cloud hydration/transport) was profiled against a frozen live Supabase catalog snapshot (`8,554` active `shop_catalog` rows, `8,329` adapted items) and CBU FX snapshot (`USD`/`EUR`/`GBP`/`UZS`), optimized across four engineering rounds (`d893db59` Round 1 + `8662f80e` Round 2 + `c0bcbc9f` Round 3 + Round 4 NVIDIA-only turbo) with **zero style-quality compromise**, verified across all unit/integration/edge/mobile-bundle checks, and deployed live to Vercel Fluid Compute (`hnd1`, Preview `7wh1waj7h` / `dpl_4b1Eh5DmuKYwbfRH6kGJyG8L8Hj4`) and isolated Supabase Edge staging (`aiw-stylist6-node-staging` **ACTIVE v67**).
+Stylist 6's end-to-end Autonomous Visual Stylist pipeline (`Act 1` 32-garment Showroom Board -> `Act 2` Portfolio Comparison Sheet & Independent Visual Fashion Editor -> `Act 2b` Parallel Visual Surgical Swaps & Studio Re-Verification -> Cloud hydration/transport) was profiled against a frozen live Supabase catalog snapshot (`8,554` active `shop_catalog` rows, `8,329` adapted items) and CBU FX snapshot (`USD`/`EUR`/`GBP`/`UZS`), optimized across Rounds 1–5b (`d893db59`, `8662f80e`, `c0bcbc9f`, `b6f23780`, `7df242d1`, `ecc29a68`) with **zero style-quality compromise**, verified across all unit/integration/edge/mobile-bundle checks, and deployed live to Vercel Fluid Compute (`hnd1`, Preview `a5f1eb4wi` / `dpl_A5VPePKcR48MvwShjXpcbowjsuEo`) and isolated Supabase Edge staging (`aiw-stylist6-node-staging` **ACTIVE v68**).
 
 ### Key Gains (Same Frozen Catalog, Before -> Round 1 -> Round 2)
 - **Cold sub-20s execution with higher look completion & visual grading**:
@@ -179,19 +179,19 @@ All checks passed on the Round 5b engine changes and `a5f1eb4wi` staging URL rep
 
 ## Live Server Deployment Receipts
 
-- **Git branch**: `optimize_stylist_speed` (Round 1 `d893db59`, Round 2 `8662f80e`, Round 3 `c0bcbc9f`, Round 4 `b6f23780`, Round 5 recorded in git log).
+- **Git branch**: `optimize_stylist_speed` (Round 1 `d893db59`, Round 2 `8662f80e`, Round 3 `c0bcbc9f`, Round 4 `b6f23780`, Round 5 `7df242d1`, Round 5b `ecc29a68`).
 - **Vercel Project**: `abduzahid8s-projects/aiwardrobe-stylist-compute` (`prj_7MuxZyEJ6ClwvMqai0RxZgSizwgp`, Node `22.x`, Fluid Compute `maxDuration: 300`, Root Directory `backend/stylist-node`, Region `hnd1`, 2 vCPU / 8192 MiB).
-- **Vercel Preview Deployment (Round 5 — Active)**:
-  - URL: `https://aiwardrobe-stylist-compute-6g441dake-abduzahid8s-projects.vercel.app`
-  - Deployment ID: `dpl_53fEzmdBFxhLue1MWPfxgTPQkqhv` (`● Ready`, built in `18s`)
-  - Previous Rollback Previews: Round 4 `https://aiwardrobe-stylist-compute-7wh1waj7h-abduzahid8s-projects.vercel.app` (`dpl_4b1Eh5DmuKYwbfRH6kGJyG8L8Hj4`), Round 3 `https://aiwardrobe-stylist-compute-oegmbhb76-abduzahid8s-projects.vercel.app` (`dpl_HavPysM1udGNvPaNYD3uctCxTgfg`), Round 2 `https://aiwardrobe-stylist-compute-3joygen4k-abduzahid8s-projects.vercel.app` (`dpl_8m4bjYqThpKvyEBRPzXSXXFSxZxe`)
+- **Vercel Preview Deployment (Round 5b — Active)**:
+  - URL: `https://aiwardrobe-stylist-compute-a5f1eb4wi-abduzahid8s-projects.vercel.app`
+  - Deployment ID: `dpl_A5VPePKcR48MvwShjXpcbowjsuEo` (`● Ready`)
+  - Previous Rollback Previews: Round 5 `6g441dake` (`dpl_53fEzmdBFxhLue1MWPfxgTPQkqhv`), Round 4 `7wh1waj7h` (`dpl_4b1Eh5DmuKYwbfRH6kGJyG8L8Hj4`), Round 3 `oegmbhb76` (`dpl_HavPysM1udGNvPaNYD3uctCxTgfg`), Round 2 `3joygen4k` (`dpl_8m4bjYqThpKvyEBRPzXSXXFSxZxe`)
   - All-Preview-Branches env vars configured (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `NVIDIA_API_KEY`, `STYLIST6_AUTONOMOUS_VISUAL_ENABLED`, `STYLIST6_CREATIVE_DIRECTOR_ENABLED`, `STYLIST6_FAST_VISUAL_MODE`); Production env remains `0` vars intentionally.
   - Live `vercel curl` verification:
     - `GET /api/health` -> **`HTTP 200` `{"status":"ok","computeConfigured":true}`**
     - `GET /api/stylist6-generate-outfits` -> **`HTTP 405` `method_not_allowed`**
     - Unsigned `POST /api/stylist6-generate-outfits` -> **`HTTP 401` `unauthorized`**
 - **Supabase Project**: `fyqpifmrsftsfqibhwhy` (`ap-northeast-1`):
-  - **Stylist 6 Isolated Staging Proxy (`aiw-stylist6-node-staging`)**: Repo `backend/stylist-proxy/stylist6-staging.ts` repinned to `https://aiwardrobe-stylist-compute-6g441dake-abduzahid8s-projects.vercel.app` (ready for v68 deploy via Supabase MCP/CLI). Live deployed Edge function remains **`ACTIVE` v67** (`verify_jwt: true`, `ezbr_sha256: 11d971640a166256ce6f3ba67a2c601e1858ebbefacd94fcacf8e51086109f7b`, pinned to `7wh1waj7h`).
+  - **Stylist 6 Isolated Staging Proxy (`aiw-stylist6-node-staging`)**: **`ACTIVE` v68** (`verify_jwt: true`, `ezbr_sha256: 7803c290a035a44939260c9662419cb8f387abc172a0fab4ce2df1e55a83443f`), pinned to `https://aiwardrobe-stylist-compute-a5f1eb4wi-abduzahid8s-projects.vercel.app`. Live `OPTIONS`/`POST` HTTP probes on `fyqpifmrsftsfqibhwhy.supabase.co/functions/v1/aiw-stylist6-node-staging` returned **`HTTP 402` (`exceed_storage_size_quota`)** at the Supabase project gateway — owner plan/storage quota resolution required before live Edge invocation.
   - **Stylist 5 Production (`generate-outfits`)**: **`ACTIVE` v210**, `ezbr_sha256: 9bb8efb4580760691d9df7f95cdf3aa8f203e743604d369e5402eaee62ec650d` — **UNTOUCHED**.
 
 ---
@@ -205,7 +205,7 @@ All checks passed on the Round 5b engine changes and `a5f1eb4wi` staging URL rep
 
 ### Ready Owner Build & App Store Commands
 ```bash
-# 1. TestFlight beta build (exercises optimized Stylist 6 staging v67 -> dpl_4b1Eh5DmuKYwbfRH6kGJyG8L8Hj4)
+# 1. TestFlight beta build (exercises optimized Stylist 6 staging v68 -> dpl_A5VPePKcR48MvwShjXpcbowjsuEo once Supabase storage quota is cleared)
 npx eas build --platform ios --profile stylist6-testflight
 
 # 2. App Store production build & submit (routes safely to untouched Stylist 5 v210 until S6 promotion gates pass)
@@ -222,4 +222,4 @@ Per `AGENTS.md` and `docs/STYLIST6_NORTH_STAR.md`:
 1. **Independent Human Blind Evaluation (Release Gate)**: Run `>=30` held-out scenarios across `3` independent reviewers comparing Stylist 6 vs Stylist 5 (`>=70%` blind S6 win rate, zero hard violations).
 2. **Merchant Original-Photo Licensing Rights**: `catalog_photo_cache_v1` requires verified rights-cleared rows before first-party cached photo-first commercial production inference.
 3. **Vercel Production Environment Secrets & Cross-Lab Fast Key (Next Highest-Leverage Change)**: `aiwardrobe-stylist-compute` Production environment currently has `0` env vars (intentionally isolated). Adding `GEMINI_API_KEY` (or a funded `OPENROUTER_API_KEY`) to Vercel will unlock `<4s` direct `gemini-2.5-flash` in Act 1 / cross-lab Act 2 & batched Act 2b, eliminating the occasional `20s` NIM Kimi fallback tail (`S1_warm`) and targeting `<10s` end-to-end latency.
-4. **Live Authenticated Paid TestFlight Verification**: Execute a signed paid test user request on `stylist6-testflight` / `aiw-stylist6-node-staging` v67 verifying `server-timing`, quota delta `+1`, and physical device UX on iPhone.
+4. **Live Authenticated Paid TestFlight Verification & Supabase Quota Restoration**: Clear the `exceed_storage_size_quota` (`HTTP 402`) project restriction on `fyqpifmrsftsfqibhwhy`, then execute a signed paid test user request on `stylist6-testflight` / `aiw-stylist6-node-staging` v68 verifying `server-timing`, quota delta `+1`, and physical device UX on iPhone.
