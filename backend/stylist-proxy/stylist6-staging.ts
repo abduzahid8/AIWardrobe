@@ -14,9 +14,9 @@
  * proxy never debits and never retries (a retry would double-charge).
  *
  * DEPLOY (owner action, isolated function only):
- *   supabase functions deploy aiw-stylist6-node-staging --project-ref fyqpifmrsftsfqibhwhy
+ *   supabase functions deploy aiw-stylist6-node-staging --project-ref sxzdnsondpdofvupohhd
  *   supabase secrets set STYLIST6_NODE_SHARED_SECRET='<staging-only-64-hex>' \
- *     STYLIST_VERCEL_BYPASS_SECRET='<protection-bypass>' --project-ref fyqpifmrsftsfqibhwhy
+ *     STYLIST_VERCEL_BYPASS_SECRET='<protection-bypass>' --project-ref sxzdnsondpdofvupohhd
  */
 import { signStylistTransport, STYLIST_TRANSPORT_MAX_BODY_BYTES } from '../stylist-node/transport/signature.mjs';
 

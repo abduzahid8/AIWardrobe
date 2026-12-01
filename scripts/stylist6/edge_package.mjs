@@ -11,7 +11,7 @@ export async function buildEdgePackage() {
     'backend/stylist-node/transport/signature.mjs',
   ];
   return {
-    project_id: 'fyqpifmrsftsfqibhwhy', name: 'aiw-stylist6-node-staging',
+    project_id: 'sxzdnsondpdofvupohhd', name: 'aiw-stylist6-node-staging',
     entrypoint_path: names[0], verify_jwt: true,
     files: await Promise.all(names.map(async name => ({name, content:await readFile(resolve(root,name),'utf8')}))),
   };

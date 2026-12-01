@@ -20,7 +20,7 @@ function fixture({ timeout = false, preflight = 422, existing = false } = {}) {
       };
     },
   };
-  const env = { SUPABASE_URL: 'https://fyqpifmrsftsfqibhwhy.supabase.co', SUPABASE_ANON_KEY: 'public', AIW_TEST_SERVICE_ROLE_KEY: 'test',
+  const env = { SUPABASE_URL: 'https://sxzdnsondpdofvupohhd.supabase.co', SUPABASE_ANON_KEY: 'public', AIW_TEST_SERVICE_ROLE_KEY: 'test',
     AIW_TEST_ACCESS_TOKEN: 'test-token', AIW_TEST_USER_ID: userId, AIW_S6_REQUEST_ID: 's6-smoke-fixed-request', AIW_S6_STAGING_SMOKE_ACK: 'I_ACCEPT_S6_QUOTA_DEBITS' };
   const fetch = async (_url, options) => {
     const body = JSON.parse(options.body);
