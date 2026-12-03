@@ -22,7 +22,7 @@ const record={
   last_verified_at:new Date(now-86400000).toISOString(),
   rights_expires_at:null,
 };
-const supabaseOrigin='https://fyqpifmrsftsfqibhwhy.supabase.co';
+const supabaseOrigin='https://sxzdnsondpdofvupohhd.supabase.co';
 const opts={supabaseOrigin,now};
 test('source hash is deterministic for current product + URL, not a loose filename',()=>{
   assert.match(sourceHash,/^[0-9a-f]{64}$/);
@@ -34,7 +34,7 @@ test('source hash is deterministic for current product + URL, not a loose filena
 test('only explicit licenced current-source approved first-party image can be resolved',()=>{
   const value=verifiedCatalogPhotoCache(original,record,opts);
   assert.ok(value);
-  assert.match(value.cachedUrl,/^https:\/\/fyqpifmrsftsfqibhwhy\.supabase\.co\/storage\/v1\/object\/public\/shop-catalog\/licensed-stylist6\//);
+  assert.match(value.cachedUrl,/^https:\/\/sxzdnsondpdofvupohhd\.supabase\.co\/storage\/v1\/object\/public\/shop-catalog\/licensed-stylist6\//);
   for(const [field,value] of [
     ['product_id','OTHER_SKU'],['source_image_url','https://vendor.example/other'],
     ['source_hash','0'.repeat(64)],['status','pending'],

@@ -35,7 +35,7 @@ const ANON_KEY = envFile.EXPO_PUBLIC_SUPABASE_ANON_KEY;
 assert.ok(SUPABASE_URL && ANON_KEY, 'Missing EXPO_PUBLIC_SUPABASE_URL/_ANON_KEY in .env (values never printed)');
 const origin = new URL(SUPABASE_URL);
 assert.equal(origin.protocol, 'https:', 'Require HTTPS Supabase');
-assert.equal(origin.hostname, 'fyqpifmrsftsfqibhwhy.supabase.co', 'Refusing unexpected project');
+assert.equal(origin.hostname, 'sxzdnsondpdofvupohhd.supabase.co', 'Refusing unexpected project');
 const stage = new URL('/functions/v1/aiw-stylist6-node-staging', origin).toString();
 
 const client = createClient(origin.origin, ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });

@@ -46,9 +46,9 @@
         "image": "latest"
       },
       "env": {
-        "EXPO_PUBLIC_SUPABASE_URL": "https://fyqpifmrsftsfqibhwhy.supabase.co",
-        "EXPO_PUBLIC_SUPABASE_ANON_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZ5cXBpZm1yc2Z0c2ZxaWJod2h5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjQzMDYyOTgsImV4cCI6MjA3OTg4MjI5OH0.dydnFn3lqub7qMo9uFfn5yUyY4Wr_eQPnsbvHWHwMTk",
-        "EXPO_PUBLIC_REVENUECAT_API_KEY": "appl_LyipVXZKbiaTKDtQFjcITvebooo",
+        "EXPO_PUBLIC_SUPABASE_URL": "https://sxzdnsondpdofvupohhd.supabase.co",
+        "EXPO_PUBLIC_SUPABASE_ANON_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InN4emRuc29uZHBkb2Z2dXBvaGhkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYwOTczMDksImV4cCI6MjExMTY3MzMwOX0.GL5Ybugm7R1pnspKymgu4Wfwp8bJwMnwMw6nDw6iFFs",
+        "EXPO_PUBLIC_REVENUECAT_API_KEY": "appl_sNWkmEFkNjykpgMMTFPqdjeCNSg",
         "EXPO_PUBLIC_API_URL": "https://aiwardrobe-api.onrender.com",
         "NPM_CONFIG_LEGACY_PEER_DEPS": "false"
       }
