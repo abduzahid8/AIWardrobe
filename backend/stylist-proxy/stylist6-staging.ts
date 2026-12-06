@@ -21,15 +21,15 @@
 import { signStylistTransport, STYLIST_TRANSPORT_MAX_BODY_BYTES } from '../stylist-node/transport/signature.mjs';
 
 // Pinned Stylist 6 Fluid Compute staging deployment (branch import_brand_collections_catalog).
-// Active READY Compute Preview aqv8bcke9 (dpl_9tqJdyTW5GFRyEFoE5MPzo8JZhvS; unified Rounds 1-5b + sxzdnsondpdofvupohhd + Cloudflare R2; maxDuration: 300; hnd1; computeConfigured: true).
-// Previous rollback targets: a5f1eb4wi (dpl_A5VPePKcR48MvwShjXpcbowjsuEo), gv1sx1dcv (dpl_NGKnHotVgXPszPM9hK8hdanTJxie), 6g441dake (dpl_53fEzmdBFxhLue1MWPfxgTPQkqhv), 7wh1waj7h (dpl_4b1Eh5DmuKYwbfRH6kGJyG8L8Hj4), oegmbhb76 (dpl_HavPysM1udGNvPaNYD3uctCxTgfg), 3joygen4k (dpl_8m4bjYqThpKvyEBRPzXSXXFSxZxe), 8jgyobyrp (dpl_8EyfVdsBjQaaQccahZCpFkeq445e), 9gwqkmv1c (dpl_Csnzst8PsgKbG9N1JTfyU6ERBYA5; commit 7155977a), 5c925fhk2 (commit 822fd095), gibkm7rl5 (commit 3b2779d2), Render canary (stylist6-render-staging.ts).
+// Active READY Compute Preview jn8zjd24i (dpl_DQrAExF9FT5euCiByisoPkFtUwXZ; commit 048da38c with mixed-mode owned-item budget FX fix; maxDuration: 300; hnd1; computeConfigured: true).
+// Previous rollback targets: 5no1lxo6n (dpl_7ELJhQ6LxJhLTX8dPNvpRBmnbJR6), aqv8bcke9 (dpl_9tqJdyTW5GFRyEFoE5MPzo8JZhvS), a5f1eb4wi (dpl_A5VPePKcR48MvwShjXpcbowjsuEo), gv1sx1dcv (dpl_NGKnHotVgXPszPM9hK8hdanTJxie), 6g441dake (dpl_53fEzmdBFxhLue1MWPfxgTPQkqhv), 7wh1waj7h (dpl_4b1Eh5DmuKYwbfRH6kGJyG8L8Hj4), oegmbhb76 (dpl_HavPysM1udGNvPaNYD3uctCxTgfg), 3joygen4k (dpl_8m4bjYqThpKvyEBRPzXSXXFSxZxe), 8jgyobyrp (dpl_8EyfVdsBjQaaQccahZCpFkeq445e), 9gwqkmv1c (dpl_Csnzst8PsgKbG9N1JTfyU6ERBYA5; commit 7155977a), 5c925fhk2 (commit 822fd095), gibkm7rl5 (commit 3b2779d2), Render canary (stylist6-render-staging.ts).
 // Runs Autonomous Visual Stylist (Act 1 32-SKU Showroom + Act 2 Portfolio Editor +
-// Parallel Visual Swaps) with Round 5b Swap Board fetch-budget isolation, Showroom 4.2s quorum early-finish, 410-retired cross-lab skip, polo-sweater double-knit & photoClean:false gates, parallel-swap hedge safety, and R2 product-only host allowlist.
+// Parallel Visual Swaps) with Round 5b Swap Board fetch-budget isolation, Showroom 4.2s quorum early-finish, 410-retired cross-lab skip, polo-sweater double-knit & photoClean:false gates, parallel-swap hedge safety, R2 product-only host allowlist, colorStory/copy grounding fixes, and mixed wardrobe+shop budget FX safety.
 // Production Stylist 5 remains untouched.
 // Keep the JWT + HMAC transport and quotas unchanged; no production routing.
 // Fail-closed idempotency + RLS migration included.
 // Repoint ONLY to another verified Stylist 6 staging Preview, never to production.
-const DEFAULT_NODE_ORIGIN = 'https://aiwardrobe-stylist-compute-aqv8bcke9-abduzahid8s-projects.vercel.app';
+const DEFAULT_NODE_ORIGIN = 'https://aiwardrobe-stylist-compute-jn8zjd24i-abduzahid8s-projects.vercel.app';
 const NODE_ROUTE = '/api/stylist6-generate-outfits';
 const MAX_COMPUTE_RESPONSE_BYTES = 2 * 1024 * 1024;
 const CORS = {
