@@ -33,12 +33,13 @@ export async function prepareCloudVisualMedia(bytes, {
       maxBytes > CLOUD_VISUAL_MAX_OUTPUT_BYTES) return null;
   let source;
   try {
-    source = sharpImpl(bytes, {
+    const sharpOpts = {
       failOn: 'truncated',
       limitInputPixels: CLOUD_VISUAL_MAX_INPUT_PIXELS,
       animated: false,
       sequentialRead: true,
-    });
+    };
+    source = sharpImpl(bytes, sharpOpts);
     const m = await source.metadata();
     // sharp reports AVIF as HEIF with av1 codec, while HEIC uses hevc.
     // This is intentional: do not auto-accept every HEIF/HEIC asset.
@@ -50,17 +51,17 @@ export async function prepareCloudVisualMedia(bytes, {
         (m.pages != null && m.pages !== 1)) return null;
     // Do not relay source metadata/EXIF or alpha. JPEG normalization
     // strips metadata, flattens transparency and rotates EXIF orientation.
-    for (const [edge, quality] of [[1024, 74], [768, 52]]) {
-      const result = await sharpImpl(bytes, {
-        failOn: 'truncated',
-        limitInputPixels: CLOUD_VISUAL_MAX_INPUT_PIXELS,
-        animated: false,
-        sequentialRead: true,
-      })
+    const passes = [[1024, 74], [768, 52]];
+    for (let i = 0; i < passes.length; i++) {
+      const [edge, quality] = passes[i];
+      const pipeline = typeof source.clone === 'function'
+        ? source.clone()
+        : (i === 0 ? source : sharpImpl(bytes, sharpOpts));
+      const result = await pipeline
         .rotate()
         .resize(edge, edge, { fit: 'inside', withoutEnlargement: true })
         .flatten({ background: '#ffffff' })
-        .jpeg({ quality, progressive: false, mozjpeg: false })
+        .jpeg({ quality, progressive: false, mozjpeg: false, chromaSubsampling: '4:2:0' })
         .toBuffer();
       if (result.length >= 128 && result.length <= maxBytes &&
           result[0] === 0xff && result[1] === 0xd8 &&

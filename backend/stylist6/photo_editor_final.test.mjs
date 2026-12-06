@@ -752,9 +752,16 @@ test('high-res 1800x1000 comparison sheet verifies JPEG dimensions, uses photoCa
   const photoCache = createPhotoByteCache({ maxEntries: 64 });
   let photoFetches = 0;
   let capturedBoardMeta = null;
+  const distinctLooks = looks.slice(0, 3).map((l, i) => ({
+    ...l,
+    items: l.items.map((it, j) => ({
+      ...it,
+      imageUrl: `https://private.example/secret-abc-${i}-${j}.jpg`,
+    })),
+  }));
 
   const first = await selectPhotoEditorialDeck({
-    looks: looks.slice(0, 3),
+    looks: distinctLooks,
     critiques: reviews,
     portfolios: [{ portfolioToken: 'F00', orderedLooks: ['L00', 'L01', 'L02'] }],
     context: { style: 'classic', occasion: 'Work' },
@@ -778,6 +785,21 @@ test('high-res 1800x1000 comparison sheet verifies JPEG dimensions, uses photoCa
   assert.equal(capturedBoardMeta.format, 'jpeg');
   assert.equal(capturedBoardMeta.width, 1800);
   assert.equal(capturedBoardMeta.height, 1000);
+
+  const cachedSecond = await selectPhotoEditorialDeck({
+    looks: distinctLooks,
+    critiques: reviews,
+    portfolios: [{ portfolioToken: 'F00', orderedLooks: ['L00', 'L01', 'L02'] }],
+    context: { style: 'classic', occasion: 'Work' },
+    apiKey: 'nvapi-test-highres-board',
+    timeoutMs: 9200,
+    photoCache,
+    authorizePhoto: () => true,
+    resolvePhoto: async () => { photoFetches++; return { bytes: jpeg }; },
+    fetchImpl: async () => result('F00'),
+  });
+  assert.equal(cachedSecond.status, 'selected');
+  assert.equal(photoFetches, 12);
 
   // 6 concurrent portfolio editor calls succeed with ZERO load_shed (legacy inFlight >= 2 wall removed!)
   const concurrent = await Promise.all(
