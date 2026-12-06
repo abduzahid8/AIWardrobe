@@ -3,7 +3,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { resolveImages, HOST_ALLOWLIST, KNOWN_BLOCKED, IMAGE_ACCESS_VERSION } from './image_access.mjs';
+import {
+  resolveImages,
+  HOST_ALLOWLIST,
+  FIRST_PARTY_INFERENCE_HOSTS,
+  isInferenceAuthorized,
+  KNOWN_BLOCKED,
+  IMAGE_ACCESS_VERSION,
+} from './image_access.mjs';
 
 test('unapproved hosts are blocked with zero network traffic', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'imgacc-'));
@@ -32,6 +39,18 @@ test('known-403 hosts are labeled distinctly in the audit', async () => {
 test('allowlist is explicit and versioned', () => {
   assert.ok(HOST_ALLOWLIST.has('static.zara.net'));
   assert.ok(HOST_ALLOWLIST.has('cdn.shopify.com'));
+  assert.ok(HOST_ALLOWLIST.has('pub-3193c5f006904d36bbc20db7b8cc8a8b.r2.dev'));
+  assert.ok(HOST_ALLOWLIST.has('sxzdnsondpdofvupohhd.supabase.co'));
+  assert.ok(FIRST_PARTY_INFERENCE_HOSTS.has('pub-3193c5f006904d36bbc20db7b8cc8a8b.r2.dev'));
+  assert.ok(FIRST_PARTY_INFERENCE_HOSTS.has('sxzdnsondpdofvupohhd.supabase.co'));
+  assert.equal(
+    isInferenceAuthorized('https://pub-3193c5f006904d36bbc20db7b8cc8a8b.r2.dev/catalog/product-only/sample.jpg'),
+    true
+  );
+  assert.equal(
+    isInferenceAuthorized('https://blocked-merchant.example/item.jpg'),
+    false
+  );
   assert.ok(!HOST_ALLOWLIST.has('www.apc.com'));
   assert.ok(KNOWN_BLOCKED.has('www.apc.com'));
   assert.equal(IMAGE_ACCESS_VERSION, 'image-access-v1');

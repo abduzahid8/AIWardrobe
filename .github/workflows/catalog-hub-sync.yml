@@ -1,0 +1,289 @@
+name: Catalog Hub Sync
+
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+    inputs:
+      pull_brands:
+        description: 'Brands to resolve via 3-Tier Pipeline (Tier A zero-auth -> Tier B local_repo -> Tier C presets), e.g. "Massimo Dutti,Zara,COS,Mango,UNIQLO,H&M,HUGO BOSS,Louis Vuitton,Chanel,Hermès"'
+        required: false
+        default: ''
+        type: string
+      channel:
+        description: 'Channel mode (auto = default --zero-auth; local_repo = verified repo files)'
+        required: false
+        default: 'auto'
+        type: choice
+        options:
+          - auto
+          - shopify_json
+          - jsonld_sitemap
+          - local_repo
+          - affiliate_impact
+          - affiliate_cj
+      brand:
+        description: 'Optional comma-separated brand/hub slug(s) from data/catalog_hub/brands.registry.json'
+        required: false
+        default: ''
+        type: string
+      brand_filter:
+        description: 'Optional comma-separated brand filter for multi-brand feeds/hubs (e.g. "Loro Piana,Ralph Lauren,HUGO BOSS")'
+        required: false
+        default: ''
+        type: string
+      hub_preset:
+        description: 'Optional Tier C affiliate hub preset (zalando, lamoda, asos, nordstrom, farfetch-pre-owned, fashionphile, vestiaire-collective, the-realreal)'
+        required: false
+        default: ''
+        type: string
+      max_per_brand:
+        description: 'Maximum items per brand, collection, or feed'
+        required: false
+        default: '250'
+        type: string
+      upload_r2:
+        description: 'Run product-only vision filter and upload clean images to Cloudflare R2 (requires R2_* secrets)'
+        required: false
+        default: false
+        type: boolean
+      dry_run:
+        description: 'Force dry-run (never write to Supabase even when secrets are configured)'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catalog-hub-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Zero-Budget 3-Tier Catalog Hub Sync
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run zero-registration / local_repo catalog hub sync
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          PULL_BRANDS: ${{ inputs.pull_brands || vars.PULL_BRANDS || '' }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          INPUT_BRAND: ${{ inputs.brand }}
+          BRAND_FILTER: ${{ inputs.brand_filter || vars.BRAND_FILTER || '' }}
+          INPUT_MAX_PER_BRAND: ${{ inputs.max_per_brand }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          MAX_ITEMS="${INPUT_MAX_PER_BRAND:-250}"
+          CHANNEL="${INPUT_CHANNEL:-auto}"
+          if [ "$CHANNEL" = "auto" ]; then
+            CHANNEL=""
+          fi
+
+          MODE_FLAG="--dry-run"
+          if [ "${INPUT_DRY_RUN:-false}" != "true" ] && [ -n "${SUPABASE_URL:-}" ] && [ -n "${SUPABASE_SERVICE_KEY:-}" ]; then
+            MODE_FLAG="--apply"
+          else
+            echo "Running in --dry-run mode (dry_run=${INPUT_DRY_RUN:-false}, supabase_configured=$([ -n "${SUPABASE_URL:-}" ] && [ -n "${SUPABASE_SERVICE_KEY:-}" ] && echo yes || echo no))."
+          fi
+
+          ARGS=(--max-per-brand "$MAX_ITEMS" --out-dir "sync-output/primary" "$MODE_FLAG")
+
+          if [ -n "${PULL_BRANDS:-}" ]; then
+            ARGS+=(--pull-brands "$PULL_BRANDS")
+          elif [ -n "${CHANNEL:-}" ] || [ -n "${INPUT_BRAND:-}" ]; then
+            if [ -n "${CHANNEL:-}" ]; then
+              ARGS+=(--channel "$CHANNEL")
+            fi
+            if [ -n "${INPUT_BRAND:-}" ]; then
+              ARGS+=(--brand "$INPUT_BRAND")
+            fi
+            if [ -n "${BRAND_FILTER:-}" ] && { [ -n "${INPUT_BRAND:-}" ] || [ "$CHANNEL" = "local_repo" ]; }; then
+              ARGS+=(--brand-filter "$BRAND_FILTER")
+            fi
+          else
+            # Default scheduled/manual path: zero-registration sync across all live_verified
+            # direct storefronts and open multi-brand luxury/fashion hubs (no signup or API keys needed).
+            ARGS+=(--zero-auth)
+          fi
+
+          node scripts/catalog-hub/sync.mjs "${ARGS[@]}"
+
+      - name: Run optional Tier C hub preset or free affiliate feed syncs
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          AWIN_FEED_URLS: ${{ secrets.AWIN_FEED_URLS }}
+          RAKUTEN_FEED_URLS: ${{ secrets.RAKUTEN_FEED_URLS }}
+          PARTNERIZE_FEED_URLS: ${{ secrets.PARTNERIZE_FEED_URLS }}
+          ADMITAD_FEED_URLS: ${{ secrets.ADMITAD_FEED_URLS }}
+          IMPACT_ACCOUNT_SID: ${{ secrets.IMPACT_ACCOUNT_SID }}
+          IMPACT_AUTH_TOKEN: ${{ secrets.IMPACT_AUTH_TOKEN }}
+          IMPACT_CATALOG_ID: ${{ secrets.IMPACT_CATALOG_ID }}
+          CJ_API_TOKEN: ${{ secrets.CJ_API_TOKEN }}
+          CJ_PUBLISHER_ID: ${{ secrets.CJ_PUBLISHER_ID }}
+          HUB_PRESET: ${{ inputs.hub_preset || vars.HUB_PRESET || '' }}
+          BRAND_FILTER: ${{ inputs.brand_filter || vars.BRAND_FILTER || '' }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          INPUT_MAX_PER_BRAND: ${{ inputs.max_per_brand }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          CHANNEL="${INPUT_CHANNEL:-auto}"
+          if [ "$CHANNEL" != "auto" ] && [ -n "$CHANNEL" ] && [[ "$CHANNEL" != affiliate* ]]; then
+            echo "Skipping affiliate loops for non-affiliate channel '${CHANNEL}'."
+            exit 0
+          fi
+
+          MAX_ITEMS="${INPUT_MAX_PER_BRAND:-250}"
+          MODE_FLAG="--dry-run"
+          if [ "${INPUT_DRY_RUN:-false}" != "true" ] && [ -n "${SUPABASE_URL:-}" ] && [ -n "${SUPABASE_SERVICE_KEY:-}" ]; then
+            MODE_FLAG="--apply"
+          fi
+
+          FILTER_ARGS=()
+          if [ -n "${BRAND_FILTER:-}" ]; then
+            FILTER_ARGS+=(--brand-filter "$BRAND_FILTER")
+          fi
+
+          if [ -n "${HUB_PRESET:-}" ]; then
+            PRESET_LIST="$(printf '%s' "$HUB_PRESET" | tr ',\n\r' '   ')"
+            for preset in $PRESET_LIST; do
+              [ -z "$preset" ] && continue
+              echo "Running Tier C hub preset '${preset}'..."
+              node scripts/catalog-hub/sync.mjs \
+                --hub-preset "$preset" \
+                --max-per-brand "$MAX_ITEMS" \
+                --out-dir "sync-output/preset-${preset}" \
+                "${FILTER_ARGS[@]}" \
+                "$MODE_FLAG"
+            done
+            exit 0
+          fi
+
+          run_feed_url_list() {
+            local network="$1"
+            local raw_urls="$2"
+            if [ -z "$raw_urls" ]; then
+              echo "Skipping ${network}: secret not set."
+              return 0
+            fi
+            local idx=0
+            local normalized
+            normalized="$(printf '%s' "$raw_urls" | tr ',\n\r' '   ')"
+            for feed_url in $normalized; do
+              [ -z "$feed_url" ] && continue
+              idx=$((idx + 1))
+              echo "Syncing ${network} feed #${idx}..."
+              node scripts/catalog-hub/sync.mjs \
+                --network "$network" \
+                --feed-url "$feed_url" \
+                --source "affiliate_${network}_${idx}" \
+                --max-per-brand "$MAX_ITEMS" \
+                --out-dir "sync-output/${network}-${idx}" \
+                "${FILTER_ARGS[@]}" \
+                "$MODE_FLAG"
+            done
+          }
+
+          run_feed_url_list "awin" "${AWIN_FEED_URLS:-}"
+          run_feed_url_list "rakuten" "${RAKUTEN_FEED_URLS:-}"
+          run_feed_url_list "partnerize" "${PARTNERIZE_FEED_URLS:-}"
+          run_feed_url_list "admitad" "${ADMITAD_FEED_URLS:-}"
+
+          if [ -n "${IMPACT_ACCOUNT_SID:-}" ] && [ -n "${IMPACT_AUTH_TOKEN:-}" ]; then
+            echo "Syncing Impact catalog API..."
+            node scripts/catalog-hub/sync.mjs \
+              --network impact \
+              --source "affiliate_impact" \
+              --max-per-brand "$MAX_ITEMS" \
+              --out-dir "sync-output/impact" \
+              "${FILTER_ARGS[@]}" \
+              "$MODE_FLAG"
+          else
+            echo "Skipping impact: IMPACT_ACCOUNT_SID / IMPACT_AUTH_TOKEN not set."
+          fi
+
+          if [ -n "${CJ_API_TOKEN:-}" ] && [ -n "${CJ_PUBLISHER_ID:-}" ]; then
+            echo "Syncing CJ Affiliate GraphQL API..."
+            node scripts/catalog-hub/sync.mjs \
+              --network cj \
+              --source "affiliate_cj" \
+              --max-per-brand "$MAX_ITEMS" \
+              --out-dir "sync-output/cj" \
+              "${FILTER_ARGS[@]}" \
+              "$MODE_FLAG"
+          else
+            echo "Skipping cj: CJ_API_TOKEN / CJ_PUBLISHER_ID not set."
+          fi
+
+      - name: Run optional product-only filter & Cloudflare R2 publish
+        if: ${{ inputs.upload_r2 == true }}
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_PUBLIC_URL: ${{ secrets.R2_PUBLIC_URL }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          INPUT_MAX_PER_BRAND: ${{ inputs.max_per_brand }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          if [ -z "${R2_ACCESS_KEY_ID:-}" ] || [ -z "${R2_SECRET_ACCESS_KEY:-}" ] || [ -z "${R2_ENDPOINT:-}" ] || [ -z "${R2_BUCKET:-}" ]; then
+            echo "Skipping Cloudflare R2 publish: R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY / R2_ENDPOINT / R2_BUCKET not configured."
+            exit 0
+          fi
+
+          CATALOG_FILES=()
+          while IFS= read -r f; do
+            [ -n "$f" ] && CATALOG_FILES+=("$f")
+          done < <(find sync-output -maxdepth 2 -type f -name '*.json' ! -name 'sync_report.json' ! -name 'filter_report.json' | sort)
+
+          if [ "${#CATALOG_FILES[@]}" -eq 0 ]; then
+            echo "Skipping Cloudflare R2 publish: no catalog JSON files produced in sync-output/."
+            exit 0
+          fi
+
+          CATALOG_CSV="$(IFS=,; echo "${CATALOG_FILES[*]}")"
+          MAX_ITEMS="${INPUT_MAX_PER_BRAND:-100}"
+          R2_ARGS=(--catalog-json "$CATALOG_CSV" --max-items "$MAX_ITEMS" --out-dir "sync-output/r2-filter")
+
+          if [ "${INPUT_DRY_RUN:-false}" = "true" ]; then
+            R2_ARGS+=(--dry-run)
+          else
+            R2_ARGS+=(--upload-r2)
+            if [ -n "${SUPABASE_URL:-}" ] && [ -n "${SUPABASE_SERVICE_KEY:-}" ]; then
+              R2_ARGS+=(--apply-supabase)
+            fi
+          fi
+
+          node scripts/catalog-hub/filter-and-publish-r2.mjs "${R2_ARGS[@]}"
+
+      - name: Upload sync_report.json & filter_report.json artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: catalog-hub-sync-report
+          path: |
+            sync-output/**/sync_report.json
+            sync-output/**/filter_report.json
+          if-no-files-found: warn
+          retention-days: 14

@@ -1,6 +1,19 @@
 import { Config } from '../config/env';
 
 const SUPABASE_URL = Config.supabase.url;
+const CONFIGURED_R2_PUBLIC_HOST = (() => {
+    const raw =
+        typeof process.env.EXPO_PUBLIC_R2_PUBLIC_URL === 'string'
+            ? process.env.EXPO_PUBLIC_R2_PUBLIC_URL.trim()
+            : '';
+    if (!raw) return '';
+    try {
+        const parsed = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
+        return parsed.hostname.toLowerCase();
+    } catch {
+        return '';
+    }
+})();
 
 interface OptimizeOptions {
     width?: number;
@@ -15,6 +28,25 @@ export function isSupabaseStorageUrl(url: string): boolean {
     if (!url || !url.startsWith('http')) return false;
     if (!SUPABASE_URL || SUPABASE_URL.includes('placeholder')) return false;
     return url.includes(SUPABASE_URL) && url.includes('/storage/v1/object/public/');
+}
+
+/**
+ * Check if a URL is a Cloudflare R2 public CDN URL (`.r2.dev` or optional configured R2 host).
+ */
+export function isCloudflareR2Url(url: string): boolean {
+    if (typeof url !== 'string') return false;
+    const trimmed = url.trim();
+    if (!trimmed.startsWith('https://')) return false;
+    try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol !== 'https:') return false;
+        const host = parsed.hostname.toLowerCase();
+        if (host.endsWith('.r2.dev')) return true;
+        if (CONFIGURED_R2_PUBLIC_HOST && host === CONFIGURED_R2_PUBLIC_HOST) return true;
+        return false;
+    } catch {
+        return false;
+    }
 }
 
 /**
@@ -49,6 +81,11 @@ export function getOptimizedImageUrl(
     // Supabase Storage public-object URL — return as-is (see NOTE above).
     // A `/render/image/` URL already carries its own transform params.
     if (isSupabaseStorageUrl(trimmed) || trimmed.includes('/storage/v1/render/image/')) {
+        return trimmed;
+    }
+
+    // Cloudflare R2 objects are pre-optimized immutable JPEGs — return as-is without query params.
+    if (isCloudflareR2Url(trimmed)) {
         return trimmed;
     }
 

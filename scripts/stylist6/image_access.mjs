@@ -77,6 +77,27 @@ export const HOST_ALLOWLIST = new Set([
 // ordinary first-party catalog display; transmitting any image to an
 // external AI service additionally requires INFERENCE_ALLOWLIST below.
 HOST_ALLOWLIST.add('fyqpifmrsftsfqibhwhy.supabase.co');
+HOST_ALLOWLIST.add('sxzdnsondpdofvupohhd.supabase.co');
+
+// First-party Cloudflare R2 bucket (`aiwardrobe-catalog`): owner-controlled
+// storage for pre-optimized product-only catalog media. Technical host
+// allowlisting guards network access and SSRF only — it does NOT confer
+// third-party merchant licensing or commercial image-inference rights.
+const DEFAULT_R2_PUBLIC_HOST = 'pub-3193c5f006904d36bbc20db7b8cc8a8b.r2.dev';
+const CONFIGURED_R2_PUBLIC_HOST = (() => {
+  const raw = typeof process.env.R2_PUBLIC_HOST === 'string' ? process.env.R2_PUBLIC_HOST.trim().toLowerCase() : '';
+  if (!raw || raw.includes('://') || raw.includes('/') || raw.includes(':') || raw.includes('@')) {
+    return '';
+  }
+  return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(raw)
+    ? raw
+    : '';
+})();
+
+HOST_ALLOWLIST.add(DEFAULT_R2_PUBLIC_HOST);
+if (CONFIGURED_R2_PUBLIC_HOST) {
+  HOST_ALLOWLIST.add(CONFIGURED_R2_PUBLIC_HOST);
+}
 
 // Hosts PROVEN to 403 neutral clients (recorded 2026-11-10). Kept as
 // documentation of what is blocked — presence here changes nothing about
@@ -138,6 +159,11 @@ export const FIRST_PARTY_INFERENCE_HOSTS = new Set([
   // buckets holding user wardrobe photos and owner-staged references. A
   // user-initiated review of their own garments is within that consent.
   'fyqpifmrsftsfqibhwhy.supabase.co',
+  'sxzdnsondpdofvupohhd.supabase.co',
+  // The owner's first-party Cloudflare R2 bucket (`aiwardrobe-catalog`).
+  // Technical host allowlisting does not confer third-party merchant licensing.
+  DEFAULT_R2_PUBLIC_HOST,
+  ...(CONFIGURED_R2_PUBLIC_HOST ? [CONFIGURED_R2_PUBLIC_HOST] : []),
 ]);
 
 export const INFERENCE_ALLOWLIST = new Set([
