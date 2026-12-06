@@ -351,6 +351,7 @@ function computeBudgetHeadroom(lockedItems, context, priceToBudgetCurrency) {
   if (!Number.isFinite(amount) || amount <= 0) return null;
 
   const convert = (item) => {
+    if (item?.isShopItem === false) return 0;
     if (typeof priceToBudgetCurrency === 'function') {
       const val = Number(priceToBudgetCurrency(item, currency));
       return Number.isFinite(val) ? val : null;

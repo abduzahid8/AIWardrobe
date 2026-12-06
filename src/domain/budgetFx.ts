@@ -55,6 +55,7 @@ export function parseCbuBudgetRates(payload: unknown, now = Date.now()): BudgetF
 }
 /** Return Infinity when a value cannot safely be admitted under a spending cap. */
 export function referenceAmount(amount: number, from: string, to: string, snapshot: BudgetFxSnapshot, now = Date.now()): number {
+  if (typeof from !== 'string' || typeof to !== 'string') return Infinity;
   const source = from.trim().toUpperCase() as BudgetCurrency, target = to.trim().toUpperCase() as BudgetCurrency;
   if (!Number.isFinite(amount) || amount < 0 || !BUDGET_CURRENCIES.includes(source) || !BUDGET_CURRENCIES.includes(target)) return Infinity;
   if (source === target) return amount;

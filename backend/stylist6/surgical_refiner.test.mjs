@@ -727,3 +727,99 @@ test('Phase 10 Defect A: rankSlotReplacementCandidates enforces brand/color/silh
   const eccoCount = top6.filter((e) => e.item.brand === 'ECCO').length;
   assert.ok(eccoCount <= 1, `ECCO must not flood R1..R6, got ${eccoCount}`);
 });
+
+test('mixed wardrobe+shop budget swap treats owned items without price/currency as zero instead of crashing FX', async () => {
+  const { referenceAmount } = await import('../../src/domain/budgetFx.ts');
+  const snapshot = {
+    id: 'CBU:2026-12-05:12084.47:13059.69:15644.55',
+    source: 'CBU',
+    asOf: '2026-12-05',
+    fetchedAt: new Date().toISOString(),
+    uzsPerUnit: { USD: 12084.47, EUR: 13059.69, GBP: 15644.55, UZS: 1 },
+  };
+  assert.equal(referenceAmount(undefined, undefined, 'USD', snapshot), Infinity);
+
+  const ownedTop = {
+    id: 'wardrobe-owned-1',
+    macroCategory: 'top',
+    subtype: 'fine-knit',
+    color: 'black',
+    brand: 'COS',
+    name: 'Cotton Crew-Neck Jumper - Black',
+    imageUrl: 'https://static.zara.net/owned-cos.jpg',
+    isShopItem: false,
+  };
+  const blazer = {
+    id: 'outer-1',
+    macroCategory: 'outerwear',
+    subtype: 'blazer',
+    color: 'navy',
+    brand: 'Matinique',
+    name: 'Navy Wool Blazer',
+    price: 250,
+    currency: 'EUR',
+    imageUrl: 'https://static.zara.net/blazer.jpg',
+    isShopItem: true,
+  };
+  const trouser = {
+    id: 'bottom-1',
+    macroCategory: 'bottom',
+    subtype: 'tailored-trouser',
+    color: 'charcoal',
+    brand: 'Reiss',
+    name: 'Charcoal Trousers',
+    price: 220,
+    currency: 'USD',
+    imageUrl: 'https://static.zara.net/trouser.jpg',
+    isShopItem: true,
+  };
+  const badShoe = {
+    id: 'shoe-bad',
+    macroCategory: 'shoes',
+    subtype: 'sneaker',
+    color: 'white',
+    brand: 'Zara',
+    name: 'White Trainers',
+    price: 80,
+    currency: 'USD',
+    imageUrl: 'https://static.zara.net/bad-shoe.jpg',
+    isShopItem: true,
+  };
+  const goodShoe = {
+    id: 'shoe-good',
+    macroCategory: 'shoes',
+    subtype: 'derby',
+    color: 'black',
+    brand: 'ECCO',
+    name: 'Black Leather Derby',
+    price: 200,
+    currency: 'USD',
+    imageUrl: 'https://static.zara.net/good-shoe.jpg',
+    isShopItem: true,
+  };
+
+  const priceToBudgetCurrency = (item, currency) => {
+    if (item?.isShopItem === false) return 0;
+    const conv = referenceAmount(item.price, item.currency, currency, snapshot);
+    return Number.isFinite(conv) ? conv : NaN;
+  };
+
+  const res = await swapSingleSlot({
+    look: { id: 'look-1', items: [ownedTop, blazer, trouser, badShoe] },
+    targetSlot: 'shoes',
+    reason: 'elevate footwear for tailored workwear',
+    catalogPool: [ownedTop, blazer, trouser, badShoe, goodShoe],
+    context: {
+      occasion: 'Work',
+      style: 'smart_casual',
+      sourceMode: 'mixed',
+      budget: { amount: 1500, currency: 'USD' },
+    },
+    priceToBudgetCurrency,
+    hardGateValidator: async (candidateItems) => ({ ok: candidateItems.length === 4 }),
+  });
+
+  assert.equal(res.swapped, true);
+  assert.equal(res.newItem?.id, 'shoe-good');
+  assert.equal(res.look.items[0].id, 'wardrobe-owned-1');
+});

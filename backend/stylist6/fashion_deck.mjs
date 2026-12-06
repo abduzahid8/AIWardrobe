@@ -2281,7 +2281,7 @@ export async function recommendFashionDeck({
                   const key=baseProductId(String(it?.id||''));
                   if(!key||usedBases.has(key)||localBases.has(key))return false;
                   if(!backupItemAllowed(it,slot))return false;
-                  if(request?.budget&&typeof priceToBudgetCurrency==='function'){
+                  if(it?.isShopItem!==false&&request?.budget&&typeof priceToBudgetCurrency==='function'){
                     const conv=priceToBudgetCurrency(it,request.budget.currency,request);
                     if(!Number.isFinite(conv)||conv<=0||conv>request.budget.amount*0.42)return false;
                   }

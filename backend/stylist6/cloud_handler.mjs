@@ -1906,11 +1906,12 @@ async function handleSwapSlotAction({ payload, userId, env, io, fetchImpl, timeo
   ]);
   const priceToBudgetCurrency = fxSnapshot
     ? (item, currency = budget?.currency) => {
-        if (typeof currency !== 'string' || !currency.trim()) return NaN;
+        if (item?.isShopItem === false) return 0;
+        if (typeof currency !== 'string' || !currency.trim() || typeof item?.currency !== 'string' || !item.currency.trim()) return NaN;
         const converted = referenceAmount(item.price, item.currency, currency, fxSnapshot);
         return Number.isFinite(converted) ? converted : NaN;
       }
-    : (item, currency = budget?.currency) => (currency && item.currency === currency ? item.price : NaN);
+    : (item, currency = budget?.currency) => (item?.isShopItem === false ? 0 : (currency && item?.currency === currency ? item.price : NaN));
   if (shopRows.length && typeof io.fetchVisualProfiles === 'function') {
     await io.fetchVisualProfiles(shopRows.map((row) => row.id))
       .then((profiles) => hydrateProfiles(shopRows, profiles))
@@ -2458,11 +2459,12 @@ export async function handleStylist6CloudGenerate({ method, headers, bodyText, e
         : { active: false, reason: fxUnavailableReason || 'same_currency_only', budgetCurrency: budget.currency };
     const priceToBudgetCurrency = fxSnapshot
       ? (item, currency = budget?.currency) => {
-          if (typeof currency !== 'string' || !currency.trim()) return NaN;
+          if (item?.isShopItem === false) return 0;
+          if (typeof currency !== 'string' || !currency.trim() || typeof item?.currency !== 'string' || !item.currency.trim()) return NaN;
           const converted = referenceAmount(item.price, item.currency, currency, fxSnapshot);
           return Number.isFinite(converted) ? converted : NaN;
         }
-      : (item, currency = budget?.currency) => (currency && item.currency === currency ? item.price : NaN);
+      : (item, currency = budget?.currency) => (item?.isShopItem === false ? 0 : (currency && item?.currency === currency ? item.price : NaN));
     const rawFeasible = budget
       ? pool.filter((item) => item.isShopItem !== true || Number.isFinite(priceToBudgetCurrency(item, budget.currency)))
       : pool;
