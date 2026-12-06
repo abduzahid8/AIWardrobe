@@ -14,15 +14,15 @@
  * proxy never debits and never retries (a retry would double-charge).
  *
  * DEPLOY (owner action, isolated function only):
- *   supabase functions deploy aiw-stylist6-node-staging --project-ref fyqpifmrsftsfqibhwhy
+ *   supabase functions deploy aiw-stylist6-node-staging --project-ref sxzdnsondpdofvupohhd
  *   supabase secrets set STYLIST6_NODE_SHARED_SECRET='<staging-only-64-hex>' \
- *     STYLIST_VERCEL_BYPASS_SECRET='<protection-bypass>' --project-ref fyqpifmrsftsfqibhwhy
+ *     STYLIST_VERCEL_BYPASS_SECRET='<protection-bypass>' --project-ref sxzdnsondpdofvupohhd
  */
 import { signStylistTransport, STYLIST_TRANSPORT_MAX_BODY_BYTES } from '../stylist-node/transport/signature.mjs';
 
 // Pinned Stylist 6 Fluid Compute staging deployment (branch optimize_stylist_speed).
 // Active READY Compute Preview a5f1eb4wi (dpl_A5VPePKcR48MvwShjXpcbowjsuEo; maxDuration: 300; hnd1; computeConfigured: true).
-// Previous rollback targets: 6g441dake (dpl_53fEzmdBFxhLue1MWPfxgTPQkqhv; Round 5), 7wh1waj7h (dpl_4b1Eh5DmuKYwbfRH6kGJyG8L8Hj4; Round 4 / Supabase v67), oegmbhb76 (dpl_HavPysM1udGNvPaNYD3uctCxTgfg; Round 3 / Supabase v66), 3joygen4k (dpl_8m4bjYqThpKvyEBRPzXSXXFSxZxe; Round 2 / Supabase v65), 8jgyobyrp (dpl_8EyfVdsBjQaaQccahZCpFkeq445e; Round 1), 9gwqkmv1c (dpl_Csnzst8PsgKbG9N1JTfyU6ERBYA5; commit 7155977a), 5c925fhk2 (commit 822fd095), gibkm7rl5 (commit 3b2779d2), Render canary (stylist6-render-staging.ts).
+// Previous rollback targets: gv1sx1dcv (dpl_NGKnHotVgXPszPM9hK8hdanTJxie; initial sxzdnsondpdofvupohhd preview), 6g441dake (dpl_53fEzmdBFxhLue1MWPfxgTPQkqhv; Round 5), 7wh1waj7h (dpl_4b1Eh5DmuKYwbfRH6kGJyG8L8Hj4; Round 4 / Supabase v67), oegmbhb76 (dpl_HavPysM1udGNvPaNYD3uctCxTgfg; Round 3 / Supabase v66), 3joygen4k (dpl_8m4bjYqThpKvyEBRPzXSXXFSxZxe; Round 2 / Supabase v65), 8jgyobyrp (dpl_8EyfVdsBjQaaQccahZCpFkeq445e; Round 1), 9gwqkmv1c (dpl_Csnzst8PsgKbG9N1JTfyU6ERBYA5; commit 7155977a), 5c925fhk2 (commit 822fd095), gibkm7rl5 (commit 3b2779d2), Render canary (stylist6-render-staging.ts).
 // Runs Autonomous Visual Stylist (Act 1 32-SKU Showroom + Act 2 Portfolio Editor +
 // Parallel Visual Swaps) with Round 5b Swap Board fetch-budget isolation, Showroom 4.2s quorum early-finish, 410-retired cross-lab skip, polo-sweater double-knit & photoClean:false gates, and parallel-swap hedge safety.
 // Production Stylist 5 remains untouched.

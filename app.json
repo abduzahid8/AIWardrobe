@@ -30,7 +30,7 @@
     },
     "scheme": "com.aiwardrobe",
     "ios": {
-      "buildNumber": "66",
+      "buildNumber": "70",
       "supportsTablet": true,
       "bundleIdentifier": "com.aiwardrobe",
       "infoPlist": {

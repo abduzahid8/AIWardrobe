@@ -46,7 +46,7 @@ if (!BASE || !KEY) throw new Error('missing public Supabase reader configuration
 // Offline experiments must never silently query an unrelated project, or
 // widen credentials beyond the existing RLS-governed anon key.
 const origin = new URL(BASE);
-if (origin.protocol !== 'https:' || origin.hostname !== 'fyqpifmrsftsfqibhwhy.supabase.co' ||
+if (origin.protocol !== 'https:' || origin.hostname !== 'sxzdnsondpdofvupohhd.supabase.co' ||
     origin.username || origin.password || origin.port || origin.pathname !== '/') {
   throw new Error('unexpected_stylist6_supabase_project');
 }
