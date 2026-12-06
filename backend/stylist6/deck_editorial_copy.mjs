@@ -803,8 +803,13 @@ const MENTIONED_COLOR_ALT = MENTIONED_COLOR_TERMS.map(t => t.replace(/[.*+?^${}(
 
 const SLOT_GARMENT_NOUN_RES = [
   {
+    slot: 'top',
+    hasPrefix: true,
+    re: new RegExp(`\\b((?:over|under|beneath|underneath)(?:\\s+(?:an?|the))?\\s+)(${MENTIONED_COLOR_ALT})(\\s+oxford\\b(?!\\s+(?:shoes?|footwear)\\b))`, 'gi'),
+  },
+  {
     slot: 'shoes',
-    re: new RegExp(`\\b(${MENTIONED_COLOR_ALT})\\b((?:\\s+(?:suede|calfskin|calf|leather|patent|pebbled|burnished|sleek|polished|minimal|woven|penny|tassel|dress|cap-toe|lace-up)){0,2}\\s+(?:loafers?|oxfords?|derb(?:y|ies)|chelsea\\s+boots?|dress\\s+boots?|ankle\\s+boots?|boots?|monk\\s*straps?|sneakers?|trainers?|shoes?|footwear))\\b`, 'gi'),
+    re: new RegExp(`\\b(${MENTIONED_COLOR_ALT})\\b((?:\\s+(?:suede|calfskin|calf|leather|patent|pebbled|burnished|sleek|polished|minimal|woven|penny|tassel|dress|cap-toe|lace-up|wholecut)){0,2}\\s+(?:loafers?|oxfords|oxford\\s+shoes?|derb(?:y|ies)|chelsea\\s+boots?|dress\\s+boots?|ankle\\s+boots?|boots?|monk\\s*straps?|sneakers?|trainers?|shoes?|footwear))\\b`, 'gi'),
   },
   {
     slot: 'bottom',
@@ -821,9 +826,21 @@ const SLOT_GARMENT_NOUN_RES = [
   },
   {
     slot: 'top',
-    re: new RegExp(`\\b(${MENTIONED_COLOR_ALT})\\b((?:\\s+(?:cotton|poplin|oxford|linen|merino|cashmere|silk|viscose|fine-gauge|fine|knitted|knit|crisp|striped|dress|collared|short-sleeve|long-sleeve)){0,2}\\s+(?:dress\\s+shirts?|oxford\\s+shirts?|poplin\\s+shirts?|shirts?|turtlenecks?|mocknecks?|crewnecks?|sweaters?|knit\\s+polos?|polos?|tees?|t-shirts?))\\b`, 'gi'),
+    re: new RegExp(`\\b(${MENTIONED_COLOR_ALT})\\b((?:\\s+(?:cotton|poplin|oxford|linen|merino|cashmere|silk|viscose|fine-gauge|fine|knitted|knit|crisp|striped|dress|collared|short-sleeve|long-sleeve)){0,2}\\s+(?:dress\\s+shirts?|oxford\\s+shirts?|poplin\\s+shirts?|shirts?|turtlenecks?|mocknecks?|crewnecks?|sweaters?|knit\\s+polos?|polos?|(?:merino|cashmere|fine(?:-gauge)?)\\s+knits?|tees?|t-shirts?))\\b`, 'gi'),
   },
 ];
+
+const TITLE_EXPLICIT_COLOR_TERMS = ['navy', 'charcoal', 'cream', 'ivory', 'ecru', 'beige', 'camel', 'stone', 'olive', 'burgundy', 'oxblood', 'bordeaux', 'espresso', 'chocolate', 'chestnut', 'cognac', 'brown', 'black', 'white', 'grey', 'gray', 'blue', 'green', 'tan', 'rust', 'sand', 'khaki'];
+
+function explicitTitleColorOf(item) {
+  const nameLower = String(item?.name || '').toLowerCase();
+  for (const term of TITLE_EXPLICIT_COLOR_TERMS) {
+    if (new RegExp(`\\b${term}\\b`, 'i').test(nameLower)) {
+      return canonicalNoteColor(term);
+    }
+  }
+  return null;
+}
 
 function extractVerifiedSlotColors(items, observedSlotColors = null) {
   const bySlot = {};
@@ -844,8 +861,20 @@ function extractVerifiedSlotColors(items, observedSlotColors = null) {
       if (fam) for (const s of fam) accepted.add(s);
     };
 
-    if (observedSlotColors && typeof observedSlotColors[slot] === 'string') {
-      addColor(observedSlotColors[slot]);
+    const titleColor = explicitTitleColorOf(item);
+    const catalogColor = canonicalNoteColor(item?.color);
+    const obsCanon = observedSlotColors && typeof observedSlotColors[slot] === 'string'
+      ? canonicalNoteColor(observedSlotColors[slot])
+      : null;
+
+    // When both catalog metadata and explicit title agree on a clear shade
+    // (e.g. "Vintage Blue" shirt with color='blue' or "Burgundy" knit), do not
+    // let a noisy VLM observation ("black"/"navy") override or poison accepted colors.
+    const agreedCatalogTitle = Boolean(titleColor && catalogColor && titleColor === catalogColor);
+    if (agreedCatalogTitle) {
+      addColor(titleColor);
+    } else if (obsCanon && (!titleColor || obsCanon === titleColor)) {
+      addColor(obsCanon);
     }
     const vf = currentVisual(item);
     const vCol = vf?.attributes?.color;
@@ -855,10 +884,8 @@ function extractVerifiedSlotColors(items, observedSlotColors = null) {
     const isPixelOnly = vCol?.evidence === 'image-pixels';
     if (confidentVisual(vCol) && typeof vCol.value === 'string' && !isPixelOnly) addColor(vCol.value);
     if (typeof item.color === 'string') addColor(item.color);
-    const nameLower = String(item.name || '').toLowerCase();
-    for (const term of ['navy', 'charcoal', 'cream', 'ivory', 'ecru', 'beige', 'camel', 'stone', 'olive', 'burgundy', 'oxblood', 'bordeaux', 'espresso', 'chocolate', 'chestnut', 'cognac', 'brown', 'black', 'white', 'grey', 'gray', 'blue', 'green', 'tan', 'rust', 'sand', 'khaki']) {
-      if (new RegExp(`\\b${term}\\b`, 'i').test(nameLower)) addColor(term);
-    }
+    if (titleColor) addColor(titleColor);
+    if (obsCanon && !agreedCatalogTitle) addColor(obsCanon);
     if (primary) {
       bySlot[slot] = { primary, accepted };
     }
@@ -956,17 +983,23 @@ function cleanEditorialText(raw, max = 260) {
 function canonicalNoteColor(raw) {
   if (typeof raw !== 'string') return null;
   const cleaned = raw.trim().toLowerCase().replace(/[\s_]+/g, '-');
-  if (!cleaned || ['unknown', 'neutral', 'missing', 'other'].includes(cleaned)) return null;
+  if (!cleaned || ['unknown', 'neutral', 'missing', 'other', 'none', 'n/a', 'na', 'null', 'undefined', 'multicolor', 'multi'].includes(cleaned)) return null;
   if (COLOR_NAME_ALIASES.has(cleaned)) return COLOR_NAME_ALIASES.get(cleaned);
   return cleaned;
 }
 
 function verifiedItemColor(item, descriptor, observedSlotColor = null) {
-  if (typeof observedSlotColor === 'string' && observedSlotColor.trim()) {
-    const obsCanon = canonicalNoteColor(observedSlotColor);
-    if (obsCanon && !['dark', 'dark-neutral', 'cool-dark', 'cool-mid', 'mid', 'earth', 'light', 'warm'].includes(obsCanon)) {
-      return obsCanon;
-    }
+  const titleColor = explicitTitleColorOf(item);
+  const explicitCatalog = canonicalNoteColor(item?.color);
+  const obsCanon = typeof observedSlotColor === 'string' && observedSlotColor.trim()
+    ? canonicalNoteColor(observedSlotColor)
+    : null;
+  const GENERIC_BUCKETS = new Set(['dark', 'dark-neutral', 'cool-dark', 'cool-mid', 'mid', 'earth', 'light', 'warm']);
+  if (titleColor && explicitCatalog && titleColor === explicitCatalog && !GENERIC_BUCKETS.has(titleColor)) {
+    return titleColor;
+  }
+  if (obsCanon && !GENERIC_BUCKETS.has(obsCanon) && (!titleColor || obsCanon === titleColor)) {
+    return obsCanon;
   }
   const vf = item ? currentVisual(item) : null;
   const vCol = vf?.attributes?.color;
@@ -978,16 +1011,13 @@ function verifiedItemColor(item, descriptor, observedSlotColor = null) {
     const canon = canonicalNoteColor(vCol.value);
     if (canon) return canon;
   }
-  const explicit = canonicalNoteColor(item?.color);
-  if (explicit) return explicit;
+  if (explicitCatalog) return explicitCatalog;
+  if (titleColor) return titleColor;
+  if (obsCanon && !GENERIC_BUCKETS.has(obsCanon)) return obsCanon;
   const desc = canonicalNoteColor(descriptor?.color);
   // Avoid generic descriptor buckets ('dark', 'cool-dark', 'earth') if specific name color exists
-  if (desc && !['dark', 'dark-neutral', 'cool-dark', 'cool-mid', 'mid', 'earth', 'light', 'warm'].includes(desc)) {
+  if (desc && !GENERIC_BUCKETS.has(desc)) {
     return desc;
-  }
-  const nameText = String(item?.name || '').toLowerCase();
-  for (const c of ['navy', 'charcoal', 'cream', 'beige', 'camel', 'olive', 'burgundy', 'stone', 'brown', 'black', 'white', 'grey', 'blue', 'green', 'tan']) {
-    if (new RegExp(`\\b${c}\\b`, 'i').test(nameText)) return c;
   }
   return desc || null;
 }
@@ -1038,12 +1068,16 @@ function isGroundedAgainstLook(sentence, part, verifiedMaterials) {
     if (actualOuter !== 'coat' && /\b(?:overcoats?|trench\s+coats?)\b/.test(lower)) return false;
     if (actualOuter !== 'overshirt' && /\bovershirts?\b/.test(lower)) return false;
   }
-  // Never misname the actual top subtype (e.g., calling a dress shirt a turtleneck or sweater).
+  // Never misname the actual top subtype (e.g., calling a dress shirt a turtleneck/tee, or a polo a tee).
   if (part?.top?.subtype) {
     const actualTop = part.top.subtype;
     const outerIsKnit = ['cardigan', 'pullover'].includes(part?.outerwear?.subtype);
+    if (['dress-shirt', 'shirt', 'polo', 'knit-polo', 'fine-knit', 'sweater'].includes(actualTop) &&
+        /\b(?:t-shirts?|tees?)\b/.test(lower)) {
+      return false;
+    }
     if (['dress-shirt', 'shirt'].includes(actualTop) &&
-        (/\b(?:turtlenecks?|hoodies?|t-shirts?|tees?)\b/.test(lower) ||
+        (/\b(?:turtlenecks?|hoodies?)\b/.test(lower) ||
          (!outerIsKnit && /\b(?:fine[- ]knit|sweaters?)\b/.test(lower)))) {
       return false;
     }

@@ -711,4 +711,63 @@ test('Phase 11 editorial voice: preserves bespoke VLM titles & warm notes, strip
   assert.doesNotMatch(mockneckCards[0].concept.title, /Charcoal Trousers Loafers/i);
   assert.equal(mockneckCards[0].stylingTips.some((t) => /unbuttoned/i.test(t)), false);
   assert.equal(mockneckCards[0].stylingTips.some((t) => /velvet blazer unfastened/i.test(t)), true);
+
+  // 10. Rejects 'none' color token leaks into colorStory, reconciles 'black Oxford' top & 'Navy merino knit',
+  // and filters ungrounded 'tee' swap tips on polo looks.
+  const copyQaCards = editorialDeckCopy(
+    [
+      {
+        items: [
+          { id: 't11', macroCategory: 'top', subtype: 'polo', color: 'ivory', name: 'Shortsleeve Buttonless Polo Ivory' },
+          { id: 'o11', macroCategory: 'outerwear', subtype: 'jacket', color: 'olive', name: 'Olive Reversible Resort Jacket' },
+          { id: 'b11', macroCategory: 'bottom', subtype: 'chino', color: 'beige', name: 'The Ultimate Slim Fit Twill Chinos' },
+          { id: 's11', macroCategory: 'shoes', subtype: 'loafer', color: 'black', name: 'Leather Penny Loafers - Black' },
+        ],
+        autonomousMeta: {
+          title: 'Crisp Weekend Ease',
+          observedSlotColors: { top: 'none', outerwear: 'olive', bottom: 'beige', shoes: 'black' },
+          stylistNote: 'Clean resort jacket over the ivory polo with camel chinos and black loafers.',
+          stylingTips: [
+            'Pair with a olive-green tee under jacket.',
+            'Leave the olive jacket unzipped to keep the line relaxed.',
+          ],
+        },
+      },
+      {
+        items: [
+          { id: 't12', macroCategory: 'top', subtype: 'dress-shirt', color: 'blue', name: '60s Oxford Replica Shirt Vintage Blue' },
+          { id: 'o12', macroCategory: 'outerwear', subtype: 'blazer', color: 'navy', name: 'London regular-fit suit jacket' },
+          { id: 'b12', macroCategory: 'bottom', subtype: 'tailored-trouser', color: 'navy', name: 'Relaxed Light Wool Blend Seersucker Pant' },
+          { id: 's12', macroCategory: 'shoes', subtype: 'derby', color: 'black', name: 'MELBOURNE Leather Derby Shoe - Black' },
+        ],
+        autonomousMeta: {
+          title: 'Navy Wool Blazer Day',
+          observedSlotColors: { top: 'black', outerwear: 'navy', bottom: 'navy', shoes: 'black' },
+          stylistNote: 'Navy blazer over black Oxford with navy wool trousers and black derbies.',
+        },
+      },
+      {
+        items: [
+          { id: 't13', macroCategory: 'top', subtype: 'fine-knit', color: 'burgundy', name: 'Extrafine Merino Knitted Shirt Burgundy' },
+          { id: 'o13', macroCategory: 'outerwear', subtype: 'blazer', color: 'black', name: 'Mageorge Blazer' },
+          { id: 'b13', macroCategory: 'bottom', subtype: 'tailored-trouser', color: 'navy', name: 'Navy Metropolitan Trousers' },
+          { id: 's13', macroCategory: 'shoes', subtype: 'loafer', color: 'navy', name: 'Massimiano Suede Loafers - Navy' },
+        ],
+        autonomousMeta: {
+          title: 'Evening Tailoring Edit',
+          observedSlotColors: { top: 'navy', outerwear: 'black', bottom: 'navy', shoes: 'navy' },
+          stylistNote: 'Navy merino knit under a sharp black blazer with navy trousers and navy suede loafers.',
+        },
+      },
+    ],
+    { style: 'smart_casual', occasion: 'Casual', language: 'en' },
+    [{ id: 'signature', qualified: true }, { id: 'refresh', qualified: true }, { id: 'discovery', qualified: true }],
+  );
+  assert.doesNotMatch(copyQaCards[0].colorStory, /\bNone\b/);
+  assert.match(copyQaCards[0].colorStory, /\bCream\b/i);
+  assert.equal(copyQaCards[0].stylingTips.some((t) => /\btee\b/i.test(t)), false);
+  assert.equal(copyQaCards[0].stylingTips.some((t) => /olive jacket unzipped/i.test(t)), true);
+  assert.match(copyQaCards[1].stylistNote, /\bover blue Oxford\b/i);
+  assert.doesNotMatch(copyQaCards[1].stylistNote, /\bover black Oxford\b/i);
+  assert.match(copyQaCards[2].stylistNote, /\bBurgundy merino knit\b/i);
 });
