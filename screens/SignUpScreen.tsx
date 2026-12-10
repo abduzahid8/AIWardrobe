@@ -141,15 +141,17 @@ const SignUpScreen = () => {
       await register(normalizedEmail, password, trimmedUsername);
     } catch (error: any) {
       const errorMessage = error.message || t('signUp.registrationFailed');
-      logger.error('Signup error', errorMessage);
 
       // Email-confirmation required is a SUCCESS state (account created,
       // user must click the email link) — show check-email UI, not an error.
       if (errorMessage.includes(SUPABASE_AUTH_ERRORS.EMAIL_CONFIRMATION_REQUIRED)) {
+        logger.info('Email confirmation required for signup');
         setSentEmail(normalizedEmail);
         setIsSent(true);
         return;
       }
+
+      logger.error('Signup error', errorMessage);
       if (error instanceof AccountNameError) {
         Alert.alert(
           t(error.code === 'username_exists' ? 'signUp.usernameTaken' : error.code === 'invalid_handle' ? 'signUp.invalidUsername' : 'signUp.connectionFailed'),
