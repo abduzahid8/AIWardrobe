@@ -279,7 +279,7 @@ const SignUpScreen = () => {
                   </ScaledText>
                   <ScaledText style={styles.successMessage}>
                     {t('signUp.confirmationCodeSent', {
-                      defaultValue: 'We sent a 6-digit verification code to',
+                      defaultValue: 'We sent a verification code to',
                     })}{'\n'}
                     <ScaledText style={styles.emailHighlight}>{sentEmail}</ScaledText>
                   </ScaledText>
@@ -289,21 +289,21 @@ const SignUpScreen = () => {
                       style={[styles.input, styles.otpInput]}
                       value={otpCode}
                       onChangeText={(text) => {
-                        setOtpCode(text.replace(/\D/g, '').slice(0, 6));
+                        setOtpCode(text.replace(/\D/g, '').slice(0, 8));
                         if (otpError) setOtpError(null);
                       }}
-                      placeholder="000000"
+                      placeholder="00000000"
                       placeholderTextColor="rgba(10,25,49,0.25)"
                       keyboardType="number-pad"
                       textContentType="oneTimeCode"
                       autoComplete="one-time-code"
-                      maxLength={6}
+                      maxLength={8}
                       returnKeyType="done"
                       onSubmitEditing={handleVerifyOtp}
                       editable={!isVerifying}
                       testID="signupOtpInput"
                       accessibilityLabel={t('signUp.verificationCode', {
-                        defaultValue: '6-digit verification code',
+                        defaultValue: 'Verification code',
                       })}
                     />
                   </View>
