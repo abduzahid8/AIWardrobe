@@ -708,7 +708,7 @@ test('authorized media flows end to end through the critic with strict mocks', a
     }
     throw new Error('unexpected outbound host ' + parsed.hostname);
   };
-  const sbHost = 'https://fyqpifmrsftsfqibhwhy.supabase.co/storage/v1/object/shop-catalog';
+  const sbHost = 'https://sxzdnsondpdofvupohhd.supabase.co/storage/v1/object/shop-catalog';
   const authorizedShop = ['top', 'bottom', 'shoes'].map((slot, index) => ({
     id: `auth-${slot}-${index}`,
     name: `${slot} authorized garment`, category: { top: 'tops', bottom: 'bottoms', shoes: 'shoes' }[slot],
@@ -981,7 +981,7 @@ test('catalog discovery RPC accepts only validated hex seed and stays within 100
 test('cloud discovery attaches bounded live import observations to matching SKU metadata', async (t) => {
   const { createCloudIo } = await import('./cloud_handler.mjs');
   const { adaptCatalog } = await import('./catalog_adapter.mjs');
-  const observed = '2026-10-26T00:00:00Z';
+  const observed = new Date(Date.now() - 15 * 86400_000).toISOString();
   const calls = { discovery: 0, observations: 0 };
   const rpcRows = SHOP.map(({ is_active, ...rest }) => rest);
   t.mock.method(globalThis, 'fetch', async (url, options) => {
@@ -1078,7 +1078,7 @@ test('inference authorization covers every audited download host plus first-part
     assert.equal(isInferenceAuthorized(`https://${host}/img.jpg`), true, host);
     assert.ok(INFERENCE_ALLOWLIST.has(host), host);
   }
-  assert.equal(isInferenceAuthorized('https://fyqpifmrsftsfqibhwhy.supabase.co/storage/v1/object/x.jpg'), true);
+  assert.equal(isInferenceAuthorized('https://sxzdnsondpdofvupohhd.supabase.co/storage/v1/object/x.jpg'), true);
   assert.equal(isInferenceAuthorized('https://unknown-merchant.example/img.jpg'), false);
   assert.equal(isInferenceAuthorized('http://static.zara.net/img.jpg'), false, 'non-https never authorized');
   assert.equal(isInferenceAuthorized('https://static.zara.net:8443/img.jpg'), false, 'ports never authorized');
@@ -2725,7 +2725,7 @@ test('cloud handler strictly enforces photo-rights honesty for visualAtelierComp
     create: { width: 256, height: 256, channels: 3, noise: { type: 'gaussian', mean: 128, sigma: 25 } },
   }).jpeg({ quality: 90 }).toBuffer();
 
-  const authImg = (id) => `https://fyqpifmrsftsfqibhwhy.supabase.co/storage/v1/object/shop-catalog/${id}.jpg`;
+  const authImg = (id) => `https://sxzdnsondpdofvupohhd.supabase.co/storage/v1/object/shop-catalog/${id}.jpg`;
   const catalogRows = [
     { ...shopRow('va-c-top-1', 'top', 450000), name: 'White Poplin Dress Shirt', fashion_slot: 'top', fashion_subtype: 'dress-shirt', color: 'white', image_url: authImg('va-c-top-1') },
     { ...shopRow('va-c-top-2', 'top', 480000), name: 'Sky Blue Cotton Oxford Shirt', fashion_slot: 'top', fashion_subtype: 'shirt', color: 'blue', image_url: authImg('va-c-top-2') },

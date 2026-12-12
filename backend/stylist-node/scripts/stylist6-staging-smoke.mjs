@@ -35,7 +35,7 @@ for (const key of required) {
 }
 const origin = new URL(process.env.SUPABASE_URL);
 assert.equal(origin.protocol, 'https:', 'Require HTTPS Supabase');
-assert.equal(origin.hostname, 'fyqpifmrsftsfqibhwhy.supabase.co', 'Refusing unexpected project');
+assert.equal(origin.hostname, 'sxzdnsondpdofvupohhd.supabase.co', 'Refusing unexpected project');
 const stage = new URL('/functions/v1/aiw-stylist6-node-staging', origin).toString();
 const publicKey = process.env.SUPABASE_ANON_KEY;
 const adminKey = process.env.AIW_TEST_SERVICE_ROLE_KEY;
