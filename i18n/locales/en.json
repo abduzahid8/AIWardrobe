@@ -2065,7 +2065,17 @@
     "profileImageUrlOptional": "Profile Image URL (optional)",
     "creatingAccount": "Creating Account...",
     "signUpWithGoogle": "Sign up with Google",
-    "signUp": "Sign Up"
+    "signUp": "Sign Up",
+    "verifyYourEmail": "Verify your email",
+    "confirmationCodeSent": "We sent a 6-digit verification code to",
+    "verificationCode": "6-digit verification code",
+    "verifyAndContinue": "Verify & Continue",
+    "verifyingCode": "Verifying...",
+    "invalidVerificationCode": "Invalid or expired code. Please check and try again.",
+    "resendCode": "Resend code",
+    "resendCodeCountdown": "Resend code ({{seconds}}s)",
+    "codeResent": "A new verification code was sent.",
+    "resendFailed": "Could not resend code. Please try again in a minute."
   },
   "forgotPassword": {
     "invalidEmail": "Invalid Email",
