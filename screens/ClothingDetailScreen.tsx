@@ -5,7 +5,7 @@ import {FitFeedback} from '../components/purchase/FitFeedback';
  * { itemId, fullItem? } route params.
  */
 
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { View, StyleSheet, TouchableOpacity, ScrollView, Alert, ActivityIndicator } from 'react-native';
 import { ScaledText } from '../components/ui/ScaledText';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -13,12 +13,19 @@ import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
+import * as FileSystem from 'expo-file-system/legacy';
+import { encode as encodeBase64 } from 'base64-arraybuffer';
 import { useTranslation } from 'react-i18next';
 
+import { supabase } from '../lib/supabase';
+import useAuthStore from '../store/auth';
 import useWardrobeStore from '../store/wardrobeStore';
 import { normalizeCategory } from '../src/utils/categoryMapper';
 import { authEvents } from '../store/authEvents';
-import { saveClothingEdits } from '../src/services/clothingEditorService';
+import { saveClothingEdits, saveClothingMediaUpdate } from '../src/services/clothingEditorService';
+import { ExternalAIService } from '../src/services/externalAIService';
+import { wardrobeMediaReference, wardrobeMediaHeaders } from '../src/services/wardrobeMedia';
+import { resolvePendingWardrobeImage } from '../src/services/pendingWardrobeMedia';
 import type { ClothingItem, Season, Occasion } from '../src/types/domain';
 import type { RootStackParamList } from '../navigation/types';
 import { Image } from '../src/components/MediaImage';
@@ -94,6 +101,81 @@ const resolveCategoryId = (item: ClothingItem): string => {
   return ids[category] ?? 'other';
 };
 
+const readDetailImageBase64 = async (uri: string): Promise<string> => {
+  if (!uri) throw new Error('Missing image URI');
+  if (/^data:/i.test(uri)) return uri;
+  if (/^https?:\/\//i.test(uri)) {
+    const ref = wardrobeMediaReference(uri);
+    let downloadUrl = uri;
+    let headers: Record<string, string> | undefined;
+    if (ref) {
+      let session = useAuthStore.getState().session;
+      if (!session?.access_token) {
+        const { data } = await supabase.auth.getSession();
+        session = data.session;
+      }
+      const owner = session?.user?.id;
+      const token = session?.access_token;
+      if (!owner || !token || ref.owner !== owner || !authEvents.canApplyToUser(owner)) {
+        throw new Error('Signed-in account required');
+      }
+      downloadUrl = ref.canonicalUrl;
+      headers = wardrobeMediaHeaders(ref.canonicalUrl, owner, token);
+    }
+    if (FileSystem.cacheDirectory && typeof FileSystem.downloadAsync === 'function') {
+      const cacheRoot = FileSystem.cacheDirectory.endsWith('/') ? FileSystem.cacheDirectory : `${FileSystem.cacheDirectory}/`;
+      const extMatch = downloadUrl.split(/[?#]/)[0].match(/\.(jpg|jpeg|png|webp|heic|heif)$/i);
+      const ext = extMatch ? extMatch[1].toLowerCase() : 'jpg';
+      const tempFile = `${cacheRoot}detail-enhance-src-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+      try {
+        const downloaded = await FileSystem.downloadAsync(downloadUrl, tempFile, headers ? { headers } : undefined);
+        if (downloaded.status && downloaded.status >= 400) {
+          throw new Error(`Image download failed (${downloaded.status})`);
+        }
+        const b64 = await FileSystem.readAsStringAsync(downloaded.uri || tempFile, { encoding: 'base64' });
+        if (!b64) throw new Error('Empty image data');
+        return b64;
+      } finally {
+        if (typeof FileSystem.deleteAsync === 'function') {
+          await FileSystem.deleteAsync(tempFile, { idempotent: true }).catch(() => undefined);
+        }
+      }
+    }
+    const response = await fetch(downloadUrl, headers ? { headers } : undefined);
+    if (!response.ok) throw new Error(`Image fetch failed (${response.status})`);
+    return encodeBase64(await response.arrayBuffer());
+  }
+  const owner = authEvents.getUserId();
+  const resolved = owner ? (resolvePendingWardrobeImage(uri, owner) || uri) : uri;
+  const b64 = await FileSystem.readAsStringAsync(resolved, { encoding: 'base64' });
+  if (!b64) throw new Error('Empty image data');
+  return b64;
+};
+
+const persistDetailEnhancedPreview = async (
+  dataUrl: string,
+  mimeType?: 'image/jpeg' | 'image/png'
+): Promise<{ uri: string; isTempCacheFile: boolean }> => {
+  const match = dataUrl.match(/^data:(image\/[a-z0-9.+-]+);base64,([\s\S]+)$/i);
+  const resolvedMime = (match?.[1] || mimeType || 'image/jpeg').toLowerCase();
+  const ext = resolvedMime === 'image/png' ? 'png' : 'jpg';
+  const base64Body = (match ? match[2] : dataUrl).trim();
+  const canonicalDataUrl = dataUrl.startsWith('data:')
+    ? dataUrl
+    : `data:${resolvedMime};base64,${base64Body}`;
+  if (FileSystem.cacheDirectory && typeof FileSystem.writeAsStringAsync === 'function' && base64Body) {
+    const cacheRoot = FileSystem.cacheDirectory.endsWith('/') ? FileSystem.cacheDirectory : `${FileSystem.cacheDirectory}/`;
+    const fileUri = `${cacheRoot}detail-enhanced-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+    try {
+      await FileSystem.writeAsStringAsync(fileUri, base64Body, { encoding: 'base64' });
+      return { uri: fileUri, isTempCacheFile: true };
+    } catch {
+      // Fall back to data URL directly.
+    }
+  }
+  return { uri: canonicalDataUrl, isTempCacheFile: false };
+};
+
 // ── Component ──────────────────────────────────────────────────────────────
 
 type RouteProps = RouteProp<RootStackParamList, 'ClothingDetail'>;
@@ -138,6 +220,29 @@ const ClothingDetailContent: React.FC<{ item: ClothingItem }> = ({ item }) => {
   const [isEditing,  setIsEditing]  = useState(false);
   const [isSaving,   setIsSaving]   = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+
+  // ── Enhance photo state ───────────────────────────────────────────────
+  const [enhancedImageUri, setEnhancedImageUri] = useState<string | null>(null);
+  const [useEnhanced, setUseEnhanced] = useState(false);
+  const [isEnhancing, setIsEnhancing] = useState(false);
+  const [isSavingEnhanced, setIsSavingEnhanced] = useState(false);
+  const [enhanceError, setEnhanceError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  const enhanceInFlight = useRef(false);
+  const saveEnhancedInFlight = useRef(false);
+  const tempEnhancedFilesRef = useRef<string[]>([]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (!saveEnhancedInFlight.current && typeof FileSystem.deleteAsync === 'function') {
+        for (const tempUri of tempEnhancedFilesRef.current) {
+          void FileSystem.deleteAsync(tempUri, { idempotent: true }).catch(() => undefined);
+        }
+      }
+    };
+  }, []);
 
   const [selectedType,     setSelectedType]     = useState(() => item ? resolveCategoryId(item) : 'other');
   const [selectedColor,    setSelectedColor]     = useState(() => item ? resolveColorId(item) : 'grey');
@@ -230,9 +335,85 @@ const ClothingDetailContent: React.FC<{ item: ClothingItem }> = ({ item }) => {
     setIsEditing(e => !e);
   }, [isEditing, item]);
 
+  const handleEnhancePhoto = useCallback(async () => {
+    if (!item.imageUrl || isEnhancing || enhanceInFlight.current || isSavingEnhanced || saveEnhancedInFlight.current) return;
+    enhanceInFlight.current = true;
+    setIsEnhancing(true);
+    setEnhanceError(null);
+    const revision = authEvents.getRevision();
+    const canApply = () => mountedRef.current && revision === authEvents.getRevision();
+    try {
+      const fullBase64 = await readDetailImageBase64(item.imageUrl);
+      if (!canApply()) return;
+      const result = await ExternalAIService.enhancePhoto(fullBase64, {
+        dewrinkle: true,
+        backgroundHex: '#FFFFFF',
+      });
+      if (!canApply()) return;
+      if (!result?.success || !result.enhancedImageDataUrl) {
+        throw new Error(result?.error || 'enhance_unavailable');
+      }
+      const persisted = await persistDetailEnhancedPreview(result.enhancedImageDataUrl, result.mimeType);
+      if (!canApply()) {
+        if (persisted.isTempCacheFile && typeof FileSystem.deleteAsync === 'function') {
+          await FileSystem.deleteAsync(persisted.uri, { idempotent: true }).catch(() => undefined);
+        }
+        return;
+      }
+      if (persisted.isTempCacheFile) {
+        tempEnhancedFilesRef.current.push(persisted.uri);
+      }
+      setEnhancedImageUri(persisted.uri);
+      setUseEnhanced(true);
+      setEnhanceError(null);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    } catch {
+      if (canApply()) setEnhanceError(t('clothingEditor.enhanceFailed'));
+    } finally {
+      enhanceInFlight.current = false;
+      if (canApply()) setIsEnhancing(false);
+    }
+  }, [item.imageUrl, isEnhancing, isSavingEnhanced, t]);
+
+  const handleDiscardEnhanced = useCallback(() => {
+    setEnhancedImageUri(null);
+    setUseEnhanced(false);
+    setEnhanceError(null);
+  }, []);
+
+  const handleSaveEnhancedPhoto = useCallback(async () => {
+    if (!enhancedImageUri || !useEnhanced || isSavingEnhanced || saveEnhancedInFlight.current) return;
+    saveEnhancedInFlight.current = true;
+    setIsSavingEnhanced(true);
+    const revision = authEvents.getRevision();
+    const canApply = () => mountedRef.current && revision === authEvents.getRevision();
+    try {
+      const media = await saveClothingMediaUpdate(item.id, enhancedImageUri);
+      if (!canApply()) return;
+      if (!media || media.id !== item.id || !media.imageUrl) {
+        throw new Error('Item media save was not confirmed');
+      }
+      updateItemInStore(item.id, {
+        imageUrl: media.imageUrl,
+        thumbnailUrl: media.thumbnailUrl,
+      });
+      setEnhancedImageUri(null);
+      setUseEnhanced(false);
+      setEnhanceError(null);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      Alert.alert(t('clothingEditor.saved'), t('clothingEditor.enhancedPhotoSaved'));
+    } catch {
+      if (canApply()) Alert.alert(t('common.error'), t('clothingEditor.failedToSaveItem'));
+    } finally {
+      saveEnhancedInFlight.current = false;
+      if (mountedRef.current) setIsSavingEnhanced(false);
+    }
+  }, [enhancedImageUri, useEnhanced, isSavingEnhanced, item.id, updateItemInStore, t]);
+
   // ── Derived display values ────────────────────────────────────────────
   const displayColor = COLORS.find(c => c.id === selectedColor);
   const isFavorite   = item.isFavorite;
+  const displayImageUri = useEnhanced && enhancedImageUri ? enhancedImageUri : item.imageUrl;
 
   return (
     <SafeAreaView style={styles.container}>
@@ -278,10 +459,10 @@ const ClothingDetailContent: React.FC<{ item: ClothingItem }> = ({ item }) => {
       >
         {!isEditing && <FitFeedback ownerId={item.userId} productId={item.id} brand={item.brand} category={item.category} subcategory={item.subCategory} sizeLabel={(item as ClothingItem & {size?:string}).size} />}
         {/* Image */}
-        <View style={styles.imageContainer}>
-          {item.imageUrl ? (
+        <View style={[styles.imageContainer, useEnhanced && enhancedImageUri ? styles.imageContainerEnhanced : null]}>
+          {displayImageUri ? (
             <Image
-              source={{ uri: item.imageUrl }}
+              source={{ uri: displayImageUri }}
               style={styles.image}
               resizeMode="contain"
             />
@@ -291,6 +472,105 @@ const ClothingDetailContent: React.FC<{ item: ClothingItem }> = ({ item }) => {
             </View>
           )}
         </View>
+
+        {/* Enhance Photo Controls */}
+        {!!item.imageUrl && (
+          <View style={styles.enhanceSection}>
+            {enhancedImageUri ? (
+              <>
+                <View style={styles.segmentedControl} testID="clothingDetailMediaToggle">
+                  <TouchableOpacity
+                    testID="clothingDetailUseOriginal"
+                    style={[styles.segmentButton, !useEnhanced && styles.segmentButtonActive]}
+                    onPress={() => {
+                      setUseEnhanced(false);
+                      Haptics.selectionAsync();
+                    }}
+                    disabled={isSavingEnhanced}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: !useEnhanced }}
+                  >
+                    <ScaledText style={[styles.segmentButtonText, !useEnhanced && styles.segmentButtonTextActive]}>
+                      {t('clothingEditor.useOriginal')}
+                    </ScaledText>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    testID="clothingDetailUseEnhanced"
+                    style={[styles.segmentButton, useEnhanced && styles.segmentButtonActive]}
+                    onPress={() => {
+                      setUseEnhanced(true);
+                      Haptics.selectionAsync();
+                    }}
+                    disabled={isSavingEnhanced}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: useEnhanced }}
+                  >
+                    <ScaledText style={[styles.segmentButtonText, useEnhanced && styles.segmentButtonTextActive]}>
+                      {t('clothingEditor.useEnhanced')}
+                    </ScaledText>
+                  </TouchableOpacity>
+                </View>
+
+                <View style={styles.enhanceActionRow}>
+                  <TouchableOpacity
+                    testID="clothingDetailDiscardEnhanced"
+                    style={styles.discardEnhancedButton}
+                    onPress={handleDiscardEnhanced}
+                    disabled={isSavingEnhanced}
+                    accessibilityRole="button"
+                  >
+                    <ScaledText style={styles.discardEnhancedText}>{t('clothingEditor.discardEnhanced')}</ScaledText>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    testID="clothingDetailSaveEnhanced"
+                    style={[styles.saveEnhancedButton, (!useEnhanced || isSavingEnhanced) && styles.enhanceButtonDisabled]}
+                    onPress={handleSaveEnhancedPhoto}
+                    disabled={!useEnhanced || isSavingEnhanced}
+                    accessibilityRole="button"
+                    accessibilityState={{ disabled: !useEnhanced || isSavingEnhanced, busy: isSavingEnhanced }}
+                    activeOpacity={0.8}
+                  >
+                    {isSavingEnhanced ? (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                      <ScaledText style={styles.saveEnhancedText}>{t('clothingEditor.saveEnhancedPhoto')}</ScaledText>
+                    )}
+                  </TouchableOpacity>
+                </View>
+              </>
+            ) : (
+              <>
+                <TouchableOpacity
+                  testID="clothingDetailEnhanceButton"
+                  style={[styles.enhanceButton, (isEnhancing || isSavingEnhanced) && styles.enhanceButtonDisabled]}
+                  onPress={handleEnhancePhoto}
+                  disabled={isEnhancing || isSavingEnhanced}
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: isEnhancing || isSavingEnhanced, busy: isEnhancing }}
+                  activeOpacity={0.8}
+                >
+                  {isEnhancing ? (
+                    <ActivityIndicator size="small" color="#FFFFFF" style={{ marginRight: 8 }} />
+                  ) : (
+                    <Ionicons name="sparkles" size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
+                  )}
+                  <ScaledText style={styles.enhanceButtonText}>
+                    {isEnhancing ? t('clothingEditor.enhancingPhoto') : t('clothingEditor.enhancePhoto')}
+                  </ScaledText>
+                </TouchableOpacity>
+                <ScaledText style={styles.enhanceDescription}>
+                  {t('clothingEditor.enhanceDescription')}
+                </ScaledText>
+              </>
+            )}
+
+            {enhanceError ? (
+              <ScaledText style={styles.enhanceErrorText} testID="clothingDetailEnhanceError">
+                {enhanceError}
+              </ScaledText>
+            ) : null}
+          </View>
+        )}
 
         {/* Stats row */}
         <View style={styles.statsRow}>
@@ -579,7 +859,12 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     overflow: 'hidden',
     backgroundColor: '#F2F2F7',
-    marginBottom: 20,
+    marginBottom: 14,
+  },
+  imageContainerEnhanced: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E5E5EA',
   },
   image: {
     width: '100%',
@@ -589,6 +874,98 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  enhanceSection: {
+    marginBottom: 20,
+    gap: 10,
+  },
+  segmentedControl: {
+    flexDirection: 'row',
+    backgroundColor: '#F2F2F7',
+    borderRadius: 12,
+    padding: 3,
+  },
+  segmentButton: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  segmentButtonActive: {
+    backgroundColor: '#FFFFFF',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.08,
+    shadowRadius: 2,
+  },
+  segmentButtonText: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: '#636366',
+  },
+  segmentButtonTextActive: {
+    color: '#1C1C1E',
+    fontWeight: '600',
+  },
+  enhanceButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#1C1C1E',
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    borderRadius: 14,
+  },
+  enhanceButtonDisabled: {
+    opacity: 0.55,
+  },
+  enhanceButtonText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  enhanceDescription: {
+    fontSize: 12,
+    color: '#636366',
+    textAlign: 'center',
+    lineHeight: 16,
+  },
+  enhanceActionRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  discardEnhancedButton: {
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    borderRadius: 14,
+    backgroundColor: '#F2F2F7',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  discardEnhancedText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#1C1C1E',
+  },
+  saveEnhancedButton: {
+    flex: 1,
+    backgroundColor: '#1C1C1E',
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  saveEnhancedText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  enhanceErrorText: {
+    fontSize: 13,
+    color: '#FF3B30',
+    textAlign: 'center',
   },
   // Stats
   statsRow: {

@@ -15,12 +15,17 @@ import { useNavigation, useRoute } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import useWardrobeStore from '../store/wardrobeStore';
 import useAuthStore from '../store/auth';
-import { saveClothingEdits } from '../src/services/clothingEditorService';
+import * as FileSystem from 'expo-file-system/legacy';
+import * as ImageManipulator from 'expo-image-manipulator';
+import { encode as encodeBase64 } from 'base64-arraybuffer';
+import { supabase } from '../lib/supabase';
+import { saveClothingEdits, saveClothingMediaUpdate } from '../src/services/clothingEditorService';
 import { normalizeCategory } from '../src/utils/categoryMapper';
 import { authEvents } from '../store/authEvents';
 import type { Season, Occasion, ClothingItem } from '../src/types/domain';
 import { ExternalAIService, type ProcessingResult } from '../src/services/externalAIService';
-import * as FileSystem from 'expo-file-system/legacy';
+import { wardrobeMediaReference, wardrobeMediaHeaders } from '../src/services/wardrobeMedia';
+import { resolvePendingWardrobeImage } from '../src/services/pendingWardrobeMedia';
 import { mapCategoryToType, mapColorToId } from '../src/utils/mappingUtils';
 import { Image } from '../src/components/MediaImage';
 
@@ -68,6 +73,96 @@ const styleToOccasions = (style?: string): Occasion[] => {
     if (s.includes('sport')) return ['sport', 'casual'] as Occasion[];
     if (s.includes('semi_classic') || s.includes('semi-classic') || s.includes('urban')) return ['casual', 'outdoor'] as Occasion[];
     return ['casual'] as Occasion[];
+};
+
+const CLASSIFICATION_PREVIEW_MAX_EDGE = 768;
+
+const resolveRemoteFetchConfig = async (uri: string) => {
+    const ref = wardrobeMediaReference(uri);
+    if (!ref) return { downloadUrl: uri, headers: undefined as Record<string, string> | undefined };
+    let session = useAuthStore.getState().session;
+    if (!session?.access_token) {
+        const { data } = await supabase.auth.getSession();
+        session = data.session;
+    }
+    const owner = session?.user?.id;
+    const token = session?.access_token;
+    if (!owner || !token || ref.owner !== owner || !authEvents.canApplyToUser(owner)) {
+        throw new Error('Signed-in account required');
+    }
+    return {
+        downloadUrl: ref.canonicalUrl,
+        headers: wardrobeMediaHeaders(ref.canonicalUrl, owner, token),
+    };
+};
+
+const downloadToCacheTemp = async (uri: string, prefix: string): Promise<{ localUri: string; cleanup: () => Promise<void> }> => {
+    const { downloadUrl, headers } = await resolveRemoteFetchConfig(uri);
+    const extMatch = downloadUrl.split(/[?#]/)[0].match(/\.(jpg|jpeg|png|webp|heic|heif)$/i);
+    const ext = extMatch ? extMatch[1].toLowerCase() : 'jpg';
+    const tempFile = `${FileSystem.cacheDirectory}${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+    const downloaded = await FileSystem.downloadAsync(downloadUrl, tempFile, headers ? { headers } : undefined);
+    if (downloaded.status && downloaded.status >= 400) {
+        await FileSystem.deleteAsync(tempFile, { idempotent: true }).catch(() => undefined);
+        throw new Error(`Image download failed (${downloaded.status})`);
+    }
+    return {
+        localUri: downloaded.uri || tempFile,
+        cleanup: async () => {
+            if (typeof FileSystem.deleteAsync === 'function') {
+                await FileSystem.deleteAsync(tempFile, { idempotent: true }).catch(() => undefined);
+            }
+        },
+    };
+};
+
+const readFullQualityImageBase64 = async (uri: string): Promise<string> => {
+    if (!uri) throw new Error('Missing image URI');
+    if (/^data:/i.test(uri)) return uri;
+    if (/^https?:\/\//i.test(uri)) {
+        if (FileSystem.cacheDirectory && typeof FileSystem.downloadAsync === 'function') {
+            const { localUri, cleanup } = await downloadToCacheTemp(uri, 'enhance-src');
+            try {
+                const b64 = await FileSystem.readAsStringAsync(localUri, { encoding: 'base64' });
+                if (!b64) throw new Error('Empty image data');
+                return b64;
+            } finally {
+                await cleanup();
+            }
+        }
+        const { downloadUrl, headers } = await resolveRemoteFetchConfig(uri);
+        const response = await fetch(downloadUrl, headers ? { headers } : undefined);
+        if (!response.ok) throw new Error(`Image fetch failed (${response.status})`);
+        return encodeBase64(await response.arrayBuffer());
+    }
+    const owner = authEvents.getUserId();
+    const resolved = owner ? (resolvePendingWardrobeImage(uri, owner) || uri) : uri;
+    const b64 = await FileSystem.readAsStringAsync(resolved, { encoding: 'base64' });
+    if (!b64) throw new Error('Empty image data');
+    return b64;
+};
+
+const persistEnhancedPreview = async (
+    dataUrl: string,
+    mimeType?: 'image/jpeg' | 'image/png'
+): Promise<{ uri: string; isTempCacheFile: boolean }> => {
+    const match = dataUrl.match(/^data:(image\/[a-z0-9.+-]+);base64,([\s\S]+)$/i);
+    const resolvedMime = (match?.[1] || mimeType || 'image/jpeg').toLowerCase();
+    const ext = resolvedMime === 'image/png' ? 'png' : 'jpg';
+    const base64Body = (match ? match[2] : dataUrl).trim();
+    const canonicalDataUrl = dataUrl.startsWith('data:')
+        ? dataUrl
+        : `data:${resolvedMime};base64,${base64Body}`;
+    if (FileSystem.cacheDirectory && typeof FileSystem.writeAsStringAsync === 'function' && base64Body) {
+        const fileUri = `${FileSystem.cacheDirectory}enhanced-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+        try {
+            await FileSystem.writeAsStringAsync(fileUri, base64Body, { encoding: 'base64' });
+            return { uri: fileUri, isTempCacheFile: true };
+        } catch {
+            // Fall back to returning the data URL directly.
+        }
+    }
+    return { uri: canonicalDataUrl, isTempCacheFile: false };
 };
 
 const ClothingDetailEditor: React.FC<ClothingDetailEditorProps> = ({
@@ -128,6 +223,9 @@ const ClothingDetailEditor: React.FC<ClothingDetailEditorProps> = ({
     const isEditingExisting = !!existingItem;
     const [isSaving, setIsSaving] = useState(false);
     const saveInFlight = useRef(false);
+    const enhanceInFlight = useRef(false);
+    const mountedRef = useRef(true);
+    const tempEnhancedFilesRef = useRef<string[]>([]);
     const retainedCreate = useRef<{ owner: string; source: string | undefined; id: string } | null>(null);
 
     const domainSeasonToEditor = (season?: string): string => {
@@ -141,8 +239,31 @@ const ClothingDetailEditor: React.FC<ClothingDetailEditorProps> = ({
 
     const [analysisMetadata, setAnalysisMetadata] = useState<ProcessingResult | null>(null);
 
-    // Get data from route params, props, or existing item
+    // Full-quality original URI — never overwritten by downscaled AI previews
     const itemImageUri = existingItem?.imageUrl || route.params?.imageUri || imageUri;
+    const [originalImageUri, setOriginalImageUri] = useState<string | undefined>(itemImageUri);
+    const [enhancedImageUri, setEnhancedImageUri] = useState<string | null>(null);
+    const [useEnhanced, setUseEnhanced] = useState(false);
+    const [isEnhancing, setIsEnhancing] = useState(false);
+    const [enhanceError, setEnhanceError] = useState<string | null>(null);
+    const activeImageUri = useEnhanced && enhancedImageUri ? enhancedImageUri : originalImageUri;
+
+    useEffect(() => {
+        setOriginalImageUri(itemImageUri);
+    }, [itemImageUri]);
+
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+            if (!saveInFlight.current && typeof FileSystem.deleteAsync === 'function') {
+                for (const tempUri of tempEnhancedFilesRef.current) {
+                    void FileSystem.deleteAsync(tempUri, { idempotent: true }).catch(() => undefined);
+                }
+            }
+        };
+    }, []);
+
     const detectedType = existingItem?.subCategory || route.params?.detectedType || initialData?.type || 'tops';
     const detectedColor = (existingItem?.primaryColor ? mapColorToId(existingItem.primaryColor) : undefined)
         || route.params?.detectedColor || initialData?.color || 'beige';
@@ -153,8 +274,14 @@ const ClothingDetailEditor: React.FC<ClothingDetailEditorProps> = ({
     const detectedPattern = existingItem?.pattern ?? route.params?.detectedItem?.pattern ?? '';
     const detectedSpecificType = route.params?.detectedItem?.specificType || route.params?.detectedItem?.itemType || analysisMetadata?.classification?.category;
 
-    // AI analysis for images opened without pre-detected data (skip for existing items)
+    // Non-blocking background AI classification when opened with just imageUri
     const [isAnalyzing, setIsAnalyzing] = useState(!isEditingExisting && !route.params?.detectedType && !!itemImageUri);
+    const userTouchedFields = useRef<{ type: boolean; color: boolean; season: boolean; weather: boolean }>({
+        type: false,
+        color: false,
+        season: false,
+        weather: false,
+    });
 
     const [selectedType, setSelectedType] = useState(
         isEditingExisting && existingItem
@@ -177,7 +304,8 @@ const ClothingDetailEditor: React.FC<ClothingDetailEditorProps> = ({
                 : ['sun'])
     );
 
-    // Live AI analysis when editor opened with just imageUri (no pre-classified data)
+    // Live AI analysis when editor opened with just imageUri (no pre-classified data).
+    // Resizes a separate lightweight <=768px JPEG preview without altering originalImageUri.
     useEffect(() => {
         if (!isAnalyzing || !itemImageUri) return;
 
@@ -186,9 +314,51 @@ const ClothingDetailEditor: React.FC<ClothingDetailEditorProps> = ({
         const canApply = () => !cancelled && revision === authEvents.getRevision();
         const analyzeEditorImage = async () => {
             try {
-                const b64 = await FileSystem.readAsStringAsync(itemImageUri, { encoding: 'base64' });
+                let previewBase64: string;
+                let sourceForResize = itemImageUri;
+                let cleanupRemoteTemp: (() => Promise<void>) | undefined;
+                let manipulatedTempUri: string | undefined;
+                try {
+                    if (/^https?:\/\//i.test(itemImageUri) && FileSystem.cacheDirectory && typeof FileSystem.downloadAsync === 'function') {
+                        const downloaded = await downloadToCacheTemp(itemImageUri, 'classify-src');
+                        sourceForResize = downloaded.localUri;
+                        cleanupRemoteTemp = downloaded.cleanup;
+                        if (!canApply()) return;
+                    } else if (/^file:/i.test(itemImageUri) && typeof authEvents !== 'undefined' && typeof resolvePendingWardrobeImage === 'function') {
+                        const owner = authEvents.getUserId();
+                        sourceForResize = (owner && resolvePendingWardrobeImage(itemImageUri, owner)) || itemImageUri;
+                    }
+                    const manipulated = await ImageManipulator.manipulateAsync(
+                        sourceForResize,
+                        [{ resize: { width: CLASSIFICATION_PREVIEW_MAX_EDGE } }],
+                        { compress: 0.75, format: ImageManipulator.SaveFormat.JPEG, base64: true }
+                    );
+                    manipulatedTempUri = manipulated?.uri;
+                    if (!canApply()) return;
+                    if (manipulated?.base64) {
+                        previewBase64 = manipulated.base64;
+                    } else if (manipulated?.uri) {
+                        previewBase64 = await FileSystem.readAsStringAsync(manipulated.uri, { encoding: 'base64' });
+                    } else {
+                        previewBase64 = await FileSystem.readAsStringAsync(sourceForResize, { encoding: 'base64' });
+                    }
+                } catch {
+                    if (!canApply()) return;
+                    if (/^data:/i.test(itemImageUri)) {
+                        previewBase64 = itemImageUri;
+                    } else if (/^https?:\/\//i.test(itemImageUri)) {
+                        previewBase64 = await readFullQualityImageBase64(itemImageUri);
+                    } else {
+                        previewBase64 = await FileSystem.readAsStringAsync(itemImageUri, { encoding: 'base64' });
+                    }
+                } finally {
+                    if (manipulatedTempUri && manipulatedTempUri !== sourceForResize && typeof FileSystem.deleteAsync === 'function') {
+                        await FileSystem.deleteAsync(manipulatedTempUri, { idempotent: true }).catch(() => undefined);
+                    }
+                    if (cleanupRemoteTemp) await cleanupRemoteTemp();
+                }
                 if (!canApply()) return;
-                const aiResult = await ExternalAIService.classifyOnly(b64);
+                const aiResult = await ExternalAIService.classifyOnly(previewBase64);
                 if (!canApply()) return;
                 if (!aiResult.success || !aiResult.classification) throw new Error('classification_unavailable');
                 const cat = aiResult.classification.category.toLowerCase();
@@ -196,10 +366,14 @@ const ClothingDetailEditor: React.FC<ClothingDetailEditorProps> = ({
                 const newType = mapCategoryToType(cat, sec);
                 const newColor = mapColorToId(aiResult.classification.attributes?.color || '');
                 setAnalysisMetadata(aiResult);
-                setSelectedType(newType);
-                setSelectedColor(newColor);
-                setSelectedSeason(inferSeasonFromType(newType, aiResult.classification.attributes?.material));
-                setSelectedWeather(inferWeatherFromType(newType, aiResult.classification.attributes?.material));
+                if (!userTouchedFields.current?.type) setSelectedType(newType);
+                if (!userTouchedFields.current?.color) setSelectedColor(newColor);
+                if (!userTouchedFields.current?.season) {
+                    setSelectedSeason(inferSeasonFromType(newType, aiResult.classification.attributes?.material));
+                }
+                if (!userTouchedFields.current?.weather) {
+                    setSelectedWeather(inferWeatherFromType(newType, aiResult.classification.attributes?.material));
+                }
             } catch {
                 if (canApply()) Alert.alert(t('videoAnalysis.analysisFailed'), t('videoAnalysis.somethingWrong'));
             } finally {
@@ -211,27 +385,75 @@ const ClothingDetailEditor: React.FC<ClothingDetailEditorProps> = ({
     }, []);
 
     const handleTypeSelect = (typeId: string) => {
+        userTouchedFields.current.type = true;
         setSelectedType(typeId);
         Haptics.selectionAsync();
     };
 
     const handleColorSelect = (colorId: string) => {
+        userTouchedFields.current.color = true;
         setSelectedColor(colorId);
         Haptics.selectionAsync();
     };
 
     const handleSeasonSelect = (seasonId: string) => {
+        userTouchedFields.current.season = true;
         setSelectedSeason(seasonId);
         Haptics.selectionAsync();
     };
 
     const toggleWeather = (weatherId: string) => {
+        userTouchedFields.current.weather = true;
         setSelectedWeather(prev =>
             prev.includes(weatherId)
                 ? prev.filter(w => w !== weatherId)
                 : [...prev, weatherId]
         );
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    };
+
+    const handleEnhancePhoto = async () => {
+        const sourceUri = originalImageUri;
+        if (!sourceUri || isEnhancing || enhanceInFlight.current) return;
+        enhanceInFlight.current = true;
+        setIsEnhancing(true);
+        setEnhanceError(null);
+        const revision = authEvents.getRevision();
+        const canApply = () => mountedRef.current && revision === authEvents.getRevision();
+
+        try {
+            const fullBase64 = await readFullQualityImageBase64(sourceUri);
+            if (!canApply()) return;
+            const result = await ExternalAIService.enhancePhoto(fullBase64, {
+                dewrinkle: true,
+                backgroundHex: '#FFFFFF',
+            });
+            if (!canApply()) return;
+            if (!result?.success || !result.enhancedImageDataUrl) {
+                throw new Error(result?.error || 'enhance_unavailable');
+            }
+            const persisted = await persistEnhancedPreview(result.enhancedImageDataUrl, result.mimeType);
+            if (!canApply()) {
+                if (persisted.isTempCacheFile && typeof FileSystem.deleteAsync === 'function') {
+                    await FileSystem.deleteAsync(persisted.uri, { idempotent: true }).catch(() => undefined);
+                }
+                return;
+            }
+            if (persisted.isTempCacheFile) {
+                tempEnhancedFilesRef.current.push(persisted.uri);
+            }
+            setEnhancedImageUri(persisted.uri);
+            setUseEnhanced(true);
+            setEnhanceError(null);
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        } catch {
+            if (canApply()) {
+                setEnhanceError(t('clothingEditor.enhanceFailed'));
+            }
+        } finally {
+            enhanceInFlight.current = false;
+            if (canApply()) setIsEnhancing(false);
+        }
     };
 
     const saveChanges = async () => {
@@ -251,6 +473,14 @@ const ClothingDetailEditor: React.FC<ClothingDetailEditorProps> = ({
         }
 
         const selectedColorData = COLORS.find(c => c.id === selectedColor) || COLORS[2];
+        const hasEnhancedPhoto =
+            typeof useEnhanced !== 'undefined' &&
+            useEnhanced &&
+            typeof enhancedImageUri === 'string' &&
+            enhancedImageUri.length > 0;
+        const resolvedSaveImageUri = hasEnhancedPhoto
+            ? enhancedImageUri
+            : (typeof originalImageUri === 'string' ? originalImageUri : itemImageUri);
 
         // Editing existing item
         if (isEditingExisting && existingItem) {
@@ -268,7 +498,21 @@ const ClothingDetailEditor: React.FC<ClothingDetailEditorProps> = ({
                 };
                 await saveClothingEdits(existingItem.id, updates);
                 if (revision !== authEvents.getRevision()) return;
-                updateItemInStore(existingItem.id, updates);
+                if (hasEnhancedPhoto && enhancedImageUri !== existingItem.imageUrl) {
+                    updateItemInStore(existingItem.id, updates);
+                    const media = await saveClothingMediaUpdate(existingItem.id, enhancedImageUri);
+                    if (revision !== authEvents.getRevision()) return;
+                    if (!media || media.id !== existingItem.id || !media.imageUrl) {
+                        throw new Error('Item media save was not confirmed');
+                    }
+                    updateItemInStore(existingItem.id, {
+                        ...updates,
+                        imageUrl: media.imageUrl,
+                        thumbnailUrl: media.thumbnailUrl,
+                    });
+                } else {
+                    updateItemInStore(existingItem.id, updates);
+                }
                 Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
                 Alert.alert(
                     t('clothingEditor.saved'),
@@ -294,7 +538,7 @@ const ClothingDetailEditor: React.FC<ClothingDetailEditorProps> = ({
         try {
             const itemInput = {
                 userId: user.id,
-                imageUrl: itemImageUri || '',
+                imageUrl: resolvedSaveImageUri || '',
                 category: selectedType as any,
                 subCategory: detectedSpecificType && mapCategoryToType(detectedSpecificType) === selectedType
                     ? detectedSpecificType : selectedType,
@@ -357,7 +601,8 @@ const ClothingDetailEditor: React.FC<ClothingDetailEditorProps> = ({
 
     const handleSave = async () => {
         // A ref closes the same-tick window before React renders disabled=true.
-        if (isAnalyzing || saveInFlight.current) return;
+        // Background classification never blocks saving.
+        if (saveInFlight.current) return;
         saveInFlight.current = true;
         setIsSaving(true);
         const revision = authEvents.getRevision();
@@ -368,7 +613,7 @@ const ClothingDetailEditor: React.FC<ClothingDetailEditorProps> = ({
             if (revision === authEvents.getRevision()) Alert.alert(t('clothingEditor.error'), t('clothingEditor.failedToSaveItem'));
         } finally {
             saveInFlight.current = false;
-            setIsSaving(false);
+            if (mountedRef.current) setIsSaving(false);
         }
     };
 
@@ -448,11 +693,11 @@ const ClothingDetailEditor: React.FC<ClothingDetailEditorProps> = ({
                     contentContainerStyle={styles.content}
                     showsVerticalScrollIndicator={false}
                 >
-                    {/* AI Analysis Banner — hidden when editing existing item */}
+                    {/* Non-blocking AI status badge — hidden when editing existing item */}
                     {!isEditingExisting && isAnalyzing && (
-                        <View style={styles.aiBanner}>
+                        <View style={styles.aiBanner} testID="clothingEditorAnalyzingBadge">
                             <ActivityIndicator size="small" color="#007AFF" style={{ marginRight: 8 }} />
-                            <ScaledText style={styles.aiBannerText}>{t('clothingEditor.aiAnalyzing')}</ScaledText>
+                            <ScaledText style={styles.aiBannerText}>{t('clothingEditor.detectingDetails')}</ScaledText>
                         </View>
                     )}
                     {!isEditingExisting && !isAnalyzing && typeof aiConfidence === 'number' && aiConfidence > 0 && aiConfidence <= 1 && (
@@ -476,15 +721,82 @@ const ClothingDetailEditor: React.FC<ClothingDetailEditorProps> = ({
                     ) : null}
 
                     {/* Clothing Image */}
-                    <View style={styles.imageContainer}>
-                        {itemImageUri ? (
-                            <Image source={{ uri: itemImageUri }} style={styles.clothingImage} resizeMode="contain" />
+                    <View style={[styles.imageContainer, useEnhanced && enhancedImageUri ? styles.imageContainerEnhanced : null]}>
+                        {activeImageUri ? (
+                            <Image source={{ uri: activeImageUri }} style={styles.clothingImage} resizeMode="contain" />
                         ) : (
                             <View style={styles.placeholderImage}>
                                 <Ionicons name="shirt-outline" size={64} color="#C7C7CC" />
                             </View>
                         )}
                     </View>
+
+                    {/* Photo Enhancement Controls */}
+                    {!!originalImageUri && (
+                        <View style={styles.enhanceCard}>
+                            {enhancedImageUri ? (
+                                <View style={styles.segmentedControl} testID="clothingEditorMediaToggle">
+                                    <TouchableOpacity
+                                        testID="clothingEditorUseOriginal"
+                                        style={[styles.segmentButton, !useEnhanced && styles.segmentButtonActive]}
+                                        onPress={() => {
+                                            setUseEnhanced(false);
+                                            Haptics.selectionAsync();
+                                        }}
+                                        accessibilityRole="button"
+                                        accessibilityState={{ selected: !useEnhanced }}
+                                    >
+                                        <ScaledText style={[styles.segmentButtonText, !useEnhanced && styles.segmentButtonTextActive]}>
+                                            {t('clothingEditor.useOriginal')}
+                                        </ScaledText>
+                                    </TouchableOpacity>
+                                    <TouchableOpacity
+                                        testID="clothingEditorUseEnhanced"
+                                        style={[styles.segmentButton, useEnhanced && styles.segmentButtonActive]}
+                                        onPress={() => {
+                                            setUseEnhanced(true);
+                                            Haptics.selectionAsync();
+                                        }}
+                                        accessibilityRole="button"
+                                        accessibilityState={{ selected: useEnhanced }}
+                                    >
+                                        <ScaledText style={[styles.segmentButtonText, useEnhanced && styles.segmentButtonTextActive]}>
+                                            {t('clothingEditor.useEnhanced')}
+                                        </ScaledText>
+                                    </TouchableOpacity>
+                                </View>
+                            ) : null}
+
+                            <TouchableOpacity
+                                testID="clothingEditorEnhanceButton"
+                                style={[styles.enhanceButton, (isEnhancing || isSaving) && styles.enhanceButtonBusy]}
+                                onPress={handleEnhancePhoto}
+                                disabled={isEnhancing || isSaving}
+                                accessibilityRole="button"
+                                accessibilityState={{ disabled: isEnhancing || isSaving, busy: isEnhancing }}
+                                activeOpacity={0.8}
+                            >
+                                {isEnhancing ? (
+                                    <ActivityIndicator size="small" color="#FFFFFF" style={{ marginRight: 8 }} />
+                                ) : (
+                                    <Ionicons name="sparkles" size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
+                                )}
+                                <ScaledText style={styles.enhanceButtonText}>
+                                    {isEnhancing ? t('clothingEditor.enhancingPhoto') : t('clothingEditor.enhancePhoto')}
+                                </ScaledText>
+                            </TouchableOpacity>
+
+                            <ScaledText style={styles.enhanceDescription}>
+                                {t('clothingEditor.enhanceDescription')}
+                            </ScaledText>
+
+                            {enhanceError ? (
+                                <ScaledText style={styles.enhanceErrorText} testID="clothingEditorEnhanceError">
+                                    {enhanceError}
+                                </ScaledText>
+                            ) : null}
+                        </View>
+                    )}
 
                     {/* Type Section */}
                     <View style={styles.section}>
@@ -622,15 +934,15 @@ const ClothingDetailEditor: React.FC<ClothingDetailEditorProps> = ({
                     <View style={{ height: 100 }} />
                 </ScrollView>
 
-                {/* Save Button */}
+                {/* Save Button — never blocked by background AI classification */}
                 <View style={styles.saveButtonContainer}>
                     <TouchableOpacity
                         testID="clothingEditorSave"
                         accessibilityRole="button"
                         style={styles.saveButton}
                         onPress={handleSave}
-                        disabled={isSaving || isAnalyzing}
-                        accessibilityState={{ disabled: isSaving || isAnalyzing, busy: isSaving || isAnalyzing }}
+                        disabled={isSaving}
+                        accessibilityState={{ disabled: isSaving, busy: isSaving }}
                         activeOpacity={0.8}
                     >
                         <ScaledText style={styles.saveButtonText}>
@@ -690,13 +1002,82 @@ const styles = StyleSheet.create({
     },
     imageContainer: {
         alignItems: 'center',
-        marginBottom: 32,
+        marginBottom: 14,
         height: 280,
+        borderRadius: 16,
+        overflow: 'hidden',
+        backgroundColor: '#F2F2F7',
+    },
+    imageContainerEnhanced: {
+        backgroundColor: '#FFFFFF',
+        borderWidth: 1,
+        borderColor: '#E5E5EA',
     },
     clothingImage: {
         width: '100%',
         height: '100%',
         borderRadius: 16,
+    },
+    enhanceCard: {
+        marginBottom: 24,
+        gap: 10,
+    },
+    segmentedControl: {
+        flexDirection: 'row',
+        backgroundColor: '#F2F2F7',
+        borderRadius: 12,
+        padding: 3,
+    },
+    segmentButton: {
+        flex: 1,
+        paddingVertical: 8,
+        borderRadius: 10,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    segmentButtonActive: {
+        backgroundColor: '#FFFFFF',
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 1 },
+        shadowOpacity: 0.08,
+        shadowRadius: 2,
+    },
+    segmentButtonText: {
+        fontSize: 13,
+        fontWeight: '500',
+        color: '#636366',
+    },
+    segmentButtonTextActive: {
+        color: '#1C1C1E',
+        fontWeight: '600',
+    },
+    enhanceButton: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: '#1C1C1E',
+        paddingVertical: 12,
+        paddingHorizontal: 16,
+        borderRadius: 14,
+    },
+    enhanceButtonBusy: {
+        opacity: 0.75,
+    },
+    enhanceButtonText: {
+        color: '#FFFFFF',
+        fontSize: 15,
+        fontWeight: '600',
+    },
+    enhanceDescription: {
+        fontSize: 12,
+        color: '#636366',
+        textAlign: 'center',
+        lineHeight: 16,
+    },
+    enhanceErrorText: {
+        fontSize: 13,
+        color: '#FF3B30',
+        textAlign: 'center',
     },
     placeholderImage: {
         width: '100%',

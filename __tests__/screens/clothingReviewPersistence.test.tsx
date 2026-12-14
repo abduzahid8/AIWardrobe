@@ -13,17 +13,48 @@ const mockAdd = jest.fn();
 let mockEditing = true;
 let mockDirect = false;
 const mockClassify = jest.fn();
+const mockEnhance = jest.fn();
 const mockReadImage = jest.fn();
+const mockManipulateAsync = jest.fn();
 const mockItem = { id: 'owned', category: 'top', subCategory: 't-shirt', primaryColor: 'Black', seasons: ['summer'], occasions: [], imageUrl: '' };
-jest.mock('../../src/services/clothingEditorService', () => ({ saveClothingEdits: jest.fn() }));
-jest.mock('../../src/services/externalAIService', () => ({ ExternalAIService: { classifyOnly: (...args: unknown[]) => mockClassify(...args) } }));
-jest.mock('expo-file-system/legacy', () => ({ readAsStringAsync: (...args: unknown[]) => mockReadImage(...args) }));
+jest.mock('../../src/services/clothingEditorService', () => ({ saveClothingEdits: jest.fn(), saveClothingMediaUpdate: jest.fn() }));
+jest.mock('../../src/services/externalAIService', () => ({
+  ExternalAIService: {
+    classifyOnly: (...args: unknown[]) => mockClassify(...args),
+    enhancePhoto: (...args: unknown[]) => mockEnhance(...args),
+  },
+}));
+jest.mock('expo-file-system/legacy', () => ({
+  cacheDirectory: 'file:///cache/',
+  readAsStringAsync: (...args: unknown[]) => mockReadImage(...args),
+  writeAsStringAsync: jest.fn(async () => undefined),
+  deleteAsync: jest.fn(async () => undefined),
+}));
+jest.mock('expo-image-manipulator', () => ({
+  SaveFormat: { JPEG: 'jpeg', PNG: 'png' },
+  manipulateAsync: (...args: unknown[]) => mockManipulateAsync(...args),
+}));
 jest.mock('../../store/wardrobeStore', () => ({ __esModule: true, flushWardrobePersistence:()=>mockReviewFlush(), default: { getState: () => ({ updateItem: mockUpdate, addItem: mockAdd }) } }));
 jest.mock('../../store/auth', () => ({ __esModule: true, default: Object.assign((selector: any) => selector({ user: { id: 'owner' }, session: { user: { id: 'owner' } } }), { getState: () => ({ user: { id: 'owner' }, session: { user: { id: 'owner' } } }) }) }));
 jest.mock('@react-navigation/native', () => ({ useNavigation: () => ({ goBack: jest.fn() }), useRoute: () => ({ params: mockDirect ? { imageUri: 'file:///direct.jpg' } : { existingItem: mockEditing ? mockItem : undefined, detectedType: 'tops', ...(mockReview?{scanReviewId:'11111111-1111-4111-8111-111111111111',scanReviewItemId:'44444444-4444-4444-8444-444444444444'}:{}) } }) }));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 jest.mock('../../components/ui/ScaledText', () => ({ ScaledText: require('react-native').Text }));
-beforeEach(() => { jest.clearAllMocks(); mockReview=false;mockReviewAck.mockReset().mockResolvedValue(undefined);mockReviewFlush.mockReset().mockResolvedValue(undefined); mockEditing = true; mockDirect = false; mockClassify.mockReset(); mockReadImage.mockReset(); mockReadImage.mockResolvedValue('photo-base64'); mockAdd.mockReset(); authEvents.emitLogin('owner'); (saveClothingEdits as jest.Mock).mockReset(); });
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockReview = false;
+  mockReviewAck.mockReset().mockResolvedValue(undefined);
+  mockReviewFlush.mockReset().mockResolvedValue(undefined);
+  mockEditing = true;
+  mockDirect = false;
+  mockClassify.mockReset();
+  mockEnhance.mockReset();
+  mockReadImage.mockReset();
+  mockReadImage.mockResolvedValue('photo-base64');
+  mockManipulateAsync.mockReset().mockResolvedValue({ uri: 'file:///cache/preview-768.jpg', width: 576, height: 768, base64: 'preview-768-base64' });
+  mockAdd.mockReset();
+  authEvents.emitLogin('owner');
+  (saveClothingEdits as jest.Mock).mockReset();
+});
 
 test('review editor keeps the original item when an existing-item save fails', async () => {
   (saveClothingEdits as jest.Mock).mockRejectedValueOnce(new Error('offline'));
@@ -94,7 +125,7 @@ test('late new-item confirmation after logout cannot show success for the next a
 });
 
 
-test('direct-photo editor saves retained analysis metadata after rendering the result', async () => {
+test('direct-photo editor saves retained analysis metadata and full-res URI after preview classification', async () => {
   mockEditing = false; mockDirect = true;
   mockClassify.mockResolvedValueOnce({ success: true, description: 'Cotton beige jacket', classification: {
     category: 'jacket', section: 'outerwear', confidence: 0.92, attributes: { color: 'beige', material: 'cotton', style: 'casual' },
@@ -102,13 +133,14 @@ test('direct-photo editor saves retained analysis metadata after rendering the r
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
   try {
     const view = render(<ClothingDetailEditor />);
-    await waitFor(() => expect(view.getByTestId('clothingEditorSave').props.accessibilityState.busy).toBe(false));
+    await waitFor(() => expect(view.getByText('clothingEditor.aiDetected')).toBeTruthy());
     fireEvent.press(view.getByTestId('clothingEditorSave'));
     await waitFor(() => expect(mockAdd).toHaveBeenCalledWith(expect.objectContaining({
-      userId: 'owner', category: 'outerwear', subCategory: 'jacket', primaryColor: 'beige', material: 'cotton',
+      userId: 'owner', imageUrl: 'file:///direct.jpg', category: 'outerwear', subCategory: 'jacket', primaryColor: 'beige', material: 'cotton',
       name: 'Cotton beige jacket', detectionConfidence: 0.92, pattern: '',
     })));
-    expect(mockReadImage).toHaveBeenCalledWith('file:///direct.jpg', { encoding: 'base64' });
+    expect(mockManipulateAsync).toHaveBeenCalledWith('file:///direct.jpg', expect.any(Array), expect.objectContaining({ compress: 0.75, format: 'jpeg', base64: true }));
+    expect(mockClassify).toHaveBeenCalledWith('preview-768-base64');
   } finally { alert.mockRestore(); }
 });
 
@@ -124,20 +156,22 @@ test('direct-photo analysis failure is visible instead of silently becoming a su
 });
 
 
-test('save remains blocked until direct-photo classification finishes', async () => {
+test('save works immediately without waiting for background classification to finish', async () => {
   mockEditing = false; mockDirect = true;
   let finish!: (value: unknown) => void;
   mockClassify.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  mockAdd.mockResolvedValueOnce(undefined);
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
   try {
     const view = render(<ClothingDetailEditor />);
     await waitFor(() => expect(mockClassify).toHaveBeenCalledTimes(1));
-    expect(view.getByTestId('clothingEditorSave').props.accessibilityState).toMatchObject({ disabled: true, busy: true });
-    const press = view.UNSAFE_getAllByType(TouchableOpacity).find(button => button.props.testID === 'clothingEditorSave')!.props.onPress;
-    await act(async () => { await press(); });
-    expect(mockAdd).not.toHaveBeenCalled();
+    expect(view.getByTestId('clothingEditorAnalyzingBadge')).toBeTruthy();
+    expect(view.getByTestId('clothingEditorSave').props.accessibilityState).toMatchObject({ disabled: false, busy: false });
+    expect(view.getByTestId('clothingEditorEnhanceButton').props.accessibilityState).toMatchObject({ disabled: false });
+    fireEvent.press(view.getByTestId('clothingEditorSave'));
+    await waitFor(() => expect(mockAdd).toHaveBeenCalledWith(expect.objectContaining({ imageUrl: 'file:///direct.jpg' })));
+    expect(alert).toHaveBeenCalledWith('clothingEditor.saved', 'clothingEditor.itemAddedToWardrobe', expect.any(Array));
     await act(async () => { finish({ success: false, classification: null }); });
-    await waitFor(() => expect(view.getByTestId('clothingEditorSave').props.accessibilityState.busy).toBe(false));
   } finally { alert.mockRestore(); }
 });
 

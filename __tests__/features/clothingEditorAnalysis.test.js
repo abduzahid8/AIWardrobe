@@ -15,15 +15,35 @@ function expression(name) {
   return ts.transpile(`const value = ${value};`, { target: ts.ScriptTarget.ES2020 });
 }
 const providerResult = { success: true, description: 'Beige cotton jacket', classification: { category: 'jacket', section: 'outerwear', confidence: 0.92, attributes: { color: 'beige', material: 'cotton', style: 'casual' } } };
-function harness(mode = 'success') {
+function harness(mode = 'success', overrides = {}) {
   let active = true;
+  const userTouchedFields = overrides.userTouchedFields || {
+    current: { type: false, color: false, season: false, weather: false },
+  };
   const context = { itemImageUri: 'file:///jacket.jpg',
-    FileSystem: { readAsStringAsync: jest.fn(async () => { if (mode === 'file-account-change') active = false; return 'photo-base64'; }) },
+    CLASSIFICATION_PREVIEW_MAX_EDGE: 768,
+    authEvents: { getUserId: () => 'owner' },
+    resolvePendingWardrobeImage: uri => uri,
+    downloadToCacheTemp: jest.fn(),
+    readFullQualityImageBase64: jest.fn(),
+    ImageManipulator: {
+      SaveFormat: { JPEG: 'jpeg', PNG: 'png' },
+      manipulateAsync: jest.fn(async () => {
+        if (mode === 'file-account-change') active = false;
+        return { uri: 'file:///cache/preview-768.jpg', width: 768, height: 1024, base64: 'preview-base64' };
+      }),
+    },
+    FileSystem: {
+      cacheDirectory: 'file:///cache/',
+      deleteAsync: jest.fn(async () => undefined),
+      readAsStringAsync: jest.fn(async () => { if (mode === 'file-account-change') active = false; return 'photo-base64'; }),
+    },
     ExternalAIService: { classifyOnly: jest.fn(async () => {
       if (mode === 'provider-account-change') active = false;
       if (mode === 'exception') throw new Error('provider unavailable');
       return mode === 'unavailable' ? { success: false, classification: null } : providerResult;
     }) }, canApply: () => active,
+    userTouchedFields,
     setAnalysisMetadata: jest.fn(), setSelectedType: jest.fn(), setSelectedColor: jest.fn(),
     setSelectedSeason: jest.fn(), setSelectedWeather: jest.fn(), setIsAnalyzing: jest.fn(),
     mapCategoryToType, mapColorToId, inferSeasonFromType: () => 'spring', inferWeatherFromType: () => ['sun'],
@@ -32,14 +52,33 @@ function harness(mode = 'success') {
   const handler = Function(...Object.keys(context), `${expression('analyzeEditorImage')} return value;`)(...Object.values(context));
   return { handler, ...context };
 }
-it('direct photo classification retains full result and updates visible garment attributes', async () => {
+it('direct photo classification resizes a <=768px preview without altering original URI and updates untouched garment attributes', async () => {
   const app = harness(); await app.handler();
-  expect(app.FileSystem.readAsStringAsync).toHaveBeenCalledWith('file:///jacket.jpg', { encoding: 'base64' });
+  expect(app.ImageManipulator.manipulateAsync).toHaveBeenCalledWith(
+    'file:///jacket.jpg',
+    [{ resize: { width: 768 } }],
+    { compress: 0.75, format: 'jpeg', base64: true }
+  );
+  expect(app.ExternalAIService.classifyOnly).toHaveBeenCalledWith('preview-base64');
+  expect(app.FileSystem.deleteAsync).toHaveBeenCalledWith('file:///cache/preview-768.jpg', { idempotent: true });
   expect(app.setAnalysisMetadata).toHaveBeenCalledWith(providerResult);
   expect(app.setSelectedType).toHaveBeenCalledWith('outerwear');
   expect(app.setSelectedColor).toHaveBeenCalledWith('beige');
+  expect(app.setSelectedSeason).toHaveBeenCalledWith('spring');
+  expect(app.setSelectedWeather).toHaveBeenCalledWith(['sun']);
   expect(app.setIsAnalyzing).toHaveBeenLastCalledWith(false);
   expect(app.Alert.alert).not.toHaveBeenCalled();
+});
+it('background classification never overwrites fields manually touched by the user', async () => {
+  const app = harness('success', {
+    userTouchedFields: { current: { type: true, color: true, season: false, weather: true } },
+  });
+  await app.handler();
+  expect(app.setAnalysisMetadata).toHaveBeenCalledWith(providerResult);
+  expect(app.setSelectedType).not.toHaveBeenCalled();
+  expect(app.setSelectedColor).not.toHaveBeenCalled();
+  expect(app.setSelectedSeason).toHaveBeenCalledWith('spring');
+  expect(app.setSelectedWeather).not.toHaveBeenCalled();
 });
 it.each(['unavailable', 'exception'])('%s reports a visible error and publishes no classification', async mode => {
   const app = harness(mode); await app.handler();
