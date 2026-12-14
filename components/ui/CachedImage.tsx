@@ -12,7 +12,7 @@ import { colors } from '../../src/theme';
 import { ExpoImage as Image } from '../../src/components/MediaImage';
 
 
-interface CachedImageProps extends Omit<ImageProps, 'source'> {
+interface CachedImageProps extends Omit<ImageProps, 'source' | 'priority'> {
     uri: string;
     /** @deprecated No longer fetched — a broken/missing image now renders a
      * local icon placeholder instead of a remote fallback URL (that remote
@@ -26,6 +26,7 @@ interface CachedImageProps extends Omit<ImageProps, 'source'> {
     fallbackIconSize?: number;
     fallbackIconColor?: string;
     requestHeaders?: Record<string, string>;
+    priority?: 'low' | 'normal' | 'high';
 }
 
 export const CachedImage: React.FC<CachedImageProps> = React.memo(({
@@ -38,6 +39,12 @@ export const CachedImage: React.FC<CachedImageProps> = React.memo(({
     fallbackIconColor = 'rgba(10,25,49,0.2)',
     requestHeaders,
     cachePolicy = 'memory-disk',
+    priority = 'normal',
+    allowDownscaling = true,
+    transition,
+    recyclingKey,
+    onLoad,
+    onError,
     ...props
 }) => {
     const [error, setError] = useState(false);
@@ -47,6 +54,7 @@ export const CachedImage: React.FC<CachedImageProps> = React.memo(({
     // before settling on the placeholder — without this a single blip
     // permanently blanks the card until the row is recycled.
     const [retried, setRetried] = useState(false);
+    const [loaded, setLoaded] = useState(false);
 
     // A list reuses this component instance across items as `uri` changes
     // (e.g. FlatList row recycling); without this the failed-load flag from
@@ -55,6 +63,7 @@ export const CachedImage: React.FC<CachedImageProps> = React.memo(({
     useEffect(() => {
         setError(false);
         setRetried(false);
+        setLoaded(false);
     }, [uri, requestHeaders]);
 
     useEffect(() => {
@@ -66,7 +75,7 @@ export const CachedImage: React.FC<CachedImageProps> = React.memo(({
         const t = setTimeout(() => {
             setError(false);
             setRetried(true);
-        }, 2500);
+        }, 1200);
         return () => clearTimeout(t);
     }, [error, retried, uri]);
 
@@ -78,23 +87,53 @@ export const CachedImage: React.FC<CachedImageProps> = React.memo(({
         );
     }
 
+    const effectiveTransition = transition !== undefined ? transition : (fadeIn ? 100 : 0);
+
     return (
         <View style={[styles.container, style as any]}>
+            {showLoader && !loaded ? (
+                <View pointerEvents="none" style={styles.loadingPlaceholder} />
+            ) : null}
             <Image
                 {...props}
                 source={requestHeaders ? { uri, headers: requestHeaders } : uri}
-                key={retried ? `${uri}#retry` : uri}
+                key={retried ? 'retry' : 'primary'}
                 style={[styles.image, style]}
                 contentFit={contentFit}
                 cachePolicy={cachePolicy}
-                recyclingKey={uri}
-                transition={fadeIn ? 200 : undefined}
-                onError={() => setError(true)}
+                priority={priority}
+                allowDownscaling={allowDownscaling}
+                recyclingKey={recyclingKey ?? uri}
+                transition={effectiveTransition}
+                onLoad={(e) => {
+                    setLoaded(true);
+                    onLoad?.(e);
+                }}
+                onError={(e) => {
+                    setError(true);
+                    onError?.(e);
+                }}
             />
         </View>
     );
-}, (prev, next) => prev.uri === next.uri && prev.style === next.style && prev.contentFit === next.contentFit
-    && prev.requestHeaders === next.requestHeaders && prev.cachePolicy === next.cachePolicy);
+}, (prev, next) => prev.uri === next.uri
+    && prev.style === next.style
+    && prev.contentFit === next.contentFit
+    && prev.contentPosition === next.contentPosition
+    && prev.requestHeaders === next.requestHeaders
+    && prev.cachePolicy === next.cachePolicy
+    && prev.priority === next.priority
+    && prev.allowDownscaling === next.allowDownscaling
+    && prev.fadeIn === next.fadeIn
+    && prev.showLoader === next.showLoader
+    && prev.transition === next.transition
+    && prev.recyclingKey === next.recyclingKey
+    && prev.fallbackIconSize === next.fallbackIconSize
+    && prev.fallbackIconColor === next.fallbackIconColor
+    && prev.accessibilityLabel === next.accessibilityLabel
+    && prev.testID === next.testID
+    && prev.onLoad === next.onLoad
+    && prev.onError === next.onError);
 
 // Optimized image for lists with placeholder
 interface OptimizedImageProps extends CachedImageProps {
@@ -107,6 +146,9 @@ export const OptimizedImage: React.FC<OptimizedImageProps> = React.memo(({
     aspectRatio = 1,
     placeholderColor = colors.surfaceHighlight,
     style,
+    priority = 'normal',
+    allowDownscaling = true,
+    transition = 100,
     ...props
 }) => {
     return (
@@ -121,7 +163,10 @@ export const OptimizedImage: React.FC<OptimizedImageProps> = React.memo(({
                 style={[styles.optimizedImage]}
                 contentFit="cover"
                 cachePolicy="memory-disk"
-                transition={200}
+                priority={priority}
+                allowDownscaling={allowDownscaling}
+                recyclingKey={uri}
+                transition={transition}
             />
         </View>
     );
@@ -135,6 +180,10 @@ interface CachedAvatarProps {
     style?: StyleProp<ImageStyle>;
 }
 
+const isPrivateAvatarUri = (uri: string): boolean =>
+    /\/storage\/v1\/object\/(?:authenticated|sign)\/(?:avatars|wardrobe-images)\//i.test(uri)
+    || uri.includes('/aiwardrobe-pending-media/');
+
 export const CachedAvatar: React.FC<CachedAvatarProps> = React.memo(({
     uri,
     size = 40,
@@ -142,6 +191,11 @@ export const CachedAvatar: React.FC<CachedAvatarProps> = React.memo(({
     style,
 }) => {
     const [error, setError] = useState(false);
+
+    useEffect(() => {
+        setError(false);
+    }, [uri]);
+
     const showFallback = !uri || error;
 
     return (
@@ -157,7 +211,9 @@ export const CachedAvatar: React.FC<CachedAvatarProps> = React.memo(({
                     source={uri}
                     style={[styles.avatarImage, { width: size, height: size, borderRadius: size / 2 }]}
                     contentFit="cover"
-                    cachePolicy="memory-disk"
+                    cachePolicy={isPrivateAvatarUri(uri) ? 'memory' : 'memory-disk'}
+                    allowDownscaling
+                    recyclingKey={uri}
                     onError={() => setError(true)}
                 />
             )}
@@ -168,6 +224,10 @@ export const CachedAvatar: React.FC<CachedAvatarProps> = React.memo(({
 const styles = StyleSheet.create({
     container: {
         overflow: 'hidden',
+    },
+    loadingPlaceholder: {
+        ...StyleSheet.absoluteFill,
+        backgroundColor: 'rgba(10,25,49,0.04)',
     },
     fallback: {
         alignItems: 'center',

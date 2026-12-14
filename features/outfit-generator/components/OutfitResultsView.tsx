@@ -8,7 +8,7 @@ import { BASIC_CLOTHING_ITEMS } from '../../../data/basicClothingItems';
 import OutfitCollageDisplay from './OutfitCollageDisplay';
 import type { GeneratedOutfit, OutfitItem, OutfitVisual } from '../types';
 import { getOutfitItemMacroCategory } from '../utils/outfitPreview';
-import { Image } from '../../../src/components/MediaImage';
+import { ExpoImage as Image } from '../../../src/components/MediaImage';
 
 
 function resolveClothingImage(src: string | number | undefined | null): string | number | null {
@@ -82,7 +82,10 @@ const OutfitResultsView: React.FC<OutfitResultsViewProps> = ({
                 <Image
                   source={{ uri: outfitVisuals[outfit.id]!.image! }}
                   style={styles.outfitImage}
-                  resizeMode="cover"
+                  contentFit="cover"
+                  cachePolicy="memory-disk"
+                  allowDownscaling
+                  recyclingKey={outfitVisuals[outfit.id]!.image!}
                 />
               ) : (
                 <OutfitCollageDisplay items={outfit.items} />
@@ -134,7 +137,10 @@ const OutfitResultsView: React.FC<OutfitResultsViewProps> = ({
                           <Image
                             source={typeof resolved === 'number' ? resolved : { uri: resolved }}
                             style={styles.individualItemImage}
-                            resizeMode="contain"
+                            contentFit="contain"
+                            cachePolicy="memory-disk"
+                            allowDownscaling
+                            recyclingKey={typeof resolved === 'string' ? resolved : String(resolved)}
                           />
                         ) : (
                           <View style={[styles.individualItemImage, { backgroundColor: '#f0f0f0', alignItems: 'center', justifyContent: 'center' }]}>

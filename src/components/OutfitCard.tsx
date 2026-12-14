@@ -21,7 +21,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { LiquidGlass2026Theme } from '../../constants/LiquidGlass2026Theme';
 import type { ScoredOutfit, ShoppingSuggestion } from '../services/suggestionEngine';
 import type { ClothingItem } from '../types/domain';
-import { Image } from './MediaImage';
+import { ExpoImage as Image } from './MediaImage';
 
 
 const { colors, spacing, radius, typography } = LiquidGlass2026Theme;
@@ -67,7 +67,11 @@ const ItemCell = ({ item, suggestion, darker = false }: ItemCellProps) => (
             <Image
                 source={{ uri: item.thumbnailUrl || item.imageUrl }}
                 style={styles.itemImage}
-                resizeMode="contain"
+                contentFit="contain"
+                cachePolicy="memory-disk"
+                allowDownscaling
+                recyclingKey={item.thumbnailUrl || item.imageUrl}
+                transition={100}
             />
         ) : suggestion ? (
             <View style={styles.suggestionPlaceholder}>

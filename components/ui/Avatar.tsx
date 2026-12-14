@@ -14,7 +14,11 @@ import Animated, {
 } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useTheme } from '../../src/hooks/useTheme';
-import { Image } from '../../src/components/MediaImage';
+import { ExpoImage as Image } from '../../src/components/MediaImage';
+
+const isPrivateAuthUri = (uri: string): boolean =>
+    /\/storage\/v1\/object\/(?:authenticated|sign)\/(?:avatars|wardrobe-images)\//i.test(uri)
+    || uri.includes('/aiwardrobe-pending-media/');
 
 
 interface AvatarProps {
@@ -160,7 +164,10 @@ export const Avatar: React.FC<AvatarProps> = ({
                             styles.image,
                             { width: avatarSize, height: avatarSize, borderRadius: avatarSize / 2 },
                         ]}
-                        resizeMode="cover"
+                        contentFit="cover"
+                        cachePolicy={isPrivateAuthUri(imageUri) ? 'memory' : 'memory-disk'}
+                        allowDownscaling
+                        recyclingKey={imageUri}
                     />
                 ) : (
                     <View style={styles.fallbackContainer}>{fallback}</View>

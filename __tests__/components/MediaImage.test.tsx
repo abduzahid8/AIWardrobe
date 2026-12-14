@@ -66,3 +66,17 @@ test('Android forwards private headers using the installed SDK array-source path
   expect(view.getByTestId('android-photo').props.source).toEqual([expect.objectContaining({uri,headers:expect.objectContaining({Authorization:'Bearer first-token'})})]);
  }finally{replaced.restore();}
 });
+
+it.each([Image, ExpoImage])('public images stay mounted across auth refreshes and URI recycling', Component => {
+  const publicA = 'https://cdn.example.com/catalog/shirt-a.jpg';
+  const publicB = 'https://cdn.example.com/catalog/shirt-b.jpg';
+  const view = render(<Component testID="public-photo" source={{ uri: publicA }} />);
+  const initial = view.getByTestId('public-photo');
+  act(() => { useAuthStore.setState({ session: { user: { id: owner }, access_token: 'refreshed-token' } as never }); });
+  expect(view.getByTestId('public-photo')).toBe(initial);
+  act(() => { authEvents.emitLogout(); });
+  expect(view.getByTestId('public-photo')).toBe(initial);
+  view.rerender(<Component testID="public-photo" source={{ uri: publicB }} />);
+  expect(view.getByTestId('public-photo')).toBe(initial);
+  expect(JSON.stringify(view.getByTestId('public-photo').props.source)).toContain(publicB);
+});

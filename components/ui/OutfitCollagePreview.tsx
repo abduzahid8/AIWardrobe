@@ -6,7 +6,7 @@ import { canonicalizeMacroCategory, getMacroCategory } from '../../src/utils/cat
  * are laid out in a styled flat-lay. No grid cells, no cropped tiles,
  * no circular thumbnails.
  */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { View, StyleSheet, StyleProp, ImageStyle } from 'react-native';
 
 import { Ionicons } from '@expo/vector-icons';
@@ -35,6 +35,8 @@ interface OutfitCollagePreviewProps {
     footerInset?: number;
     /** Editorial, tappable piece layout used by the Home look deck. */
     variant?: 'cascade' | 'lookboard';
+    /** Image decode/fetch priority forwarded to every piece in the collage. */
+    priority?: 'low' | 'normal' | 'high';
 }
 
 const CATEGORY_PRIORITY: Record<string, number> = {
@@ -110,11 +112,13 @@ const LOOKBOARD_SLOTS: Record<number, StyleProp<ImageStyle>[]> = {
  */
 const Piece: React.FC<{
     src: CollageImageSrc;
-    style: StyleProp<ImageStyle>;
+    slotStyle: StyleProp<ImageStyle>;
+    isLookboard?: boolean;
     zIndex: number;
     name?: string;
     transition?: number;
-}> = ({ src, style, zIndex, name, transition = 180 }) => {
+    priority?: 'low' | 'normal' | 'high';
+}> = React.memo(({ src, slotStyle, isLookboard = false, zIndex, name, transition = 100, priority = 'normal' }) => {
     const [failed, setFailed] = useState(false);
     // A remount (or a deck remap) hands this instance a new uri — a stale
     // failure flag must not blank out the new image.
@@ -127,7 +131,7 @@ const Piece: React.FC<{
     }, [srcKey]);
     if (!src || failed) {
         return (
-            <View style={[styles.piece, styles.pieceFallback, style, { zIndex }]}>
+            <View style={[styles.piece, styles.pieceFallback, isLookboard && styles.lookboardPiece, slotStyle, { zIndex }]}>
                 <Ionicons name="shirt-outline" size={30} color="rgba(15,23,42,0.22)" />
             </View>
         );
@@ -135,24 +139,27 @@ const Piece: React.FC<{
     return (
         <ExpoImage
             source={src}
-            style={[styles.piece, style, { zIndex }]}
+            style={[styles.piece, isLookboard && styles.lookboardPiece, slotStyle, { zIndex }]}
             contentFit="contain"
             cachePolicy="memory-disk"
+            allowDownscaling={true}
+            priority={priority}
             recyclingKey={srcKey}
             transition={transition}
             onError={() => setFailed(true)}
             accessibilityLabel={name || 'Outfit piece'}
         />
     );
-};
+});
 
-export const OutfitCollagePreview: React.FC<OutfitCollagePreviewProps> = ({
+export const OutfitCollagePreview: React.FC<OutfitCollagePreviewProps> = React.memo(({
     items,
     backgroundColor = '#F9FBFF',
     placeholderIconColor = 'rgba(15,23,42,0.22)',
     placeholderIconSize = 32,
     footerInset = 0,
     variant = 'cascade',
+    priority = 'normal',
 }) => {
     // Keep the slot count stable: NEVER filter out items with a temporarily
     // empty image. Filtering shrank a 4-piece outfit to 2 slots whenever the
@@ -160,7 +167,7 @@ export const OutfitCollagePreview: React.FC<OutfitCollagePreviewProps> = ({
     // 4 slots once data arrived — the "only two items appear" + "appear,
     // disappear, reappear" bug. Empty/failed images render as a shirt-icon
     // placeholder in their own slot via <Piece/>, so the layout never shifts.
-    const ordered = orderByWorn(items.slice(0, 4));
+    const ordered = useMemo(() => orderByWorn(items.slice(0, 4)), [items]);
 
     if (ordered.length === 0) {
         return (
@@ -194,10 +201,12 @@ export const OutfitCollagePreview: React.FC<OutfitCollagePreviewProps> = ({
                         <Piece
                             key={keyFor(item, index)}
                             src={item.image}
-                            style={[styles.lookboardPiece, slots[index]]}
+                            slotStyle={slots[index]}
+                            isLookboard
                             zIndex={index + 1}
                             name={item.name || item.category}
                             transition={0}
+                            priority={priority}
                         />
                     ))}
                 </View>
@@ -211,12 +220,19 @@ export const OutfitCollagePreview: React.FC<OutfitCollagePreviewProps> = ({
         <View style={[styles.root, { backgroundColor }]}>
             <View style={[styles.cascadeArea, { bottom: footerInset }]}>
                 {ordered.map((item, index) => (
-                    <Piece key={keyFor(item, index)} src={item.image} style={slots[index]} zIndex={index + 1} name={item.name || item.category} />
+                    <Piece
+                        key={keyFor(item, index)}
+                        src={item.image}
+                        slotStyle={slots[index]}
+                        zIndex={index + 1}
+                        name={item.name || item.category}
+                        priority={priority}
+                    />
                 ))}
             </View>
         </View>
     );
-};
+});
 
 const styles = StyleSheet.create({
     root: {

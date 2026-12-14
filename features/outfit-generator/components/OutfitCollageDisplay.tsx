@@ -1,10 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { BASIC_CLOTHING_ITEMS } from '../../../data/basicClothingItems';
 import type { OutfitItem } from '../types';
 import { getOutfitPreviewSlots, getOutfitPreviewTitle } from '../utils/outfitPreview';
-import { Image } from '../../../src/components/MediaImage';
+import { ExpoImage as Image } from '../../../src/components/MediaImage';
 
 
 function resolveClothingImage(src: string | number | undefined | null): string | number | null {
@@ -47,6 +47,10 @@ const CollageImage: React.FC<{ src: string | number | undefined | null }> = ({ s
   const [imgError, setImgError] = useState(false);
   const resolved = resolveClothingImage(src);
 
+  useEffect(() => {
+    setImgError(false);
+  }, [resolved]);
+
   // If the image previously failed to load, show placeholder immediately.
   if (imgError || resolved === null) {
     return (
@@ -60,7 +64,10 @@ const CollageImage: React.FC<{ src: string | number | undefined | null }> = ({ s
     <Image
       source={typeof resolved === 'number' ? resolved : { uri: resolved }}
       style={styles.collageSlotImage}
-      resizeMode="contain"
+      contentFit="contain"
+      cachePolicy="memory-disk"
+      allowDownscaling
+      recyclingKey={typeof resolved === 'string' ? resolved : String(resolved)}
       onError={() => {
         // Silently fall back to placeholder — the component already shows a
         // shirt-icon placeholder via setImgError(true). No warn needed since
@@ -88,7 +95,10 @@ const OutfitCollageDisplay: React.FC<OutfitCollageDisplayProps> = ({
       <Image
         source={typeof firstResolved === 'number' ? firstResolved : { uri: firstResolved }}
         style={[styles.outfitImage, { height }]}
-        resizeMode="cover"
+        contentFit="cover"
+        cachePolicy="memory-disk"
+        allowDownscaling
+        recyclingKey={typeof firstResolved === 'string' ? firstResolved : String(firstResolved)}
       />
     );
   }

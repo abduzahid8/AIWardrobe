@@ -1,183 +1,95 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useState, useEffect } from 'react';
+import { ExpoImage } from '../components/MediaImage';
 
-
-const CACHE_INDEX_KEY = '@image_cache_index';
 const MAX_CACHE_ENTRIES = 200;
+const PREFETCH_TIMEOUT_MS = 5000;
+const PREFETCH_CONCURRENCY = 6;
 
-interface CacheEntry {
-    uri: string;
-    timestamp: number;
-    prefetched: boolean;
-}
-
-interface CacheIndex {
-    entries: Record<string, CacheEntry>;
-}
-
+/**
+ * Lightweight in-memory LRU prefetch tracker delegating actual memory/disk
+ * HTTP caching to `expo-image`. Intentionally avoids AsyncStorage persistence
+ * so catalog/photo URLs never bloat local storage.
+ */
 class ImageCacheManager {
-    private index: CacheIndex = { entries: {} };
-    private initialized = false;
-    private saveTimer: ReturnType<typeof setTimeout> | null = null;
-    private savePending = false;
+    private entries = new Map<string, number>();
 
     async initialize(): Promise<void> {
-        if (this.initialized) return;
+        // No-op: expo-image manages its own ephemeral memory/disk cache.
+    }
 
-        try {
-            // Load cache index
-            const indexData = await AsyncStorage.getItem(CACHE_INDEX_KEY);
-            if (indexData) {
-                this.index = JSON.parse(indexData);
+    private touch(uri: string): void {
+        if (this.entries.has(uri)) {
+            this.entries.delete(uri);
+        } else if (this.entries.size >= MAX_CACHE_ENTRIES) {
+            const oldest = this.entries.keys().next().value;
+            if (oldest !== undefined) {
+                this.entries.delete(oldest);
             }
-
-            // Clean old entries
-            await this.cleanOldEntries();
-
-            this.initialized = true;
-        } catch (error) {
-            console.error('Image cache initialization error:', error);
         }
+        this.entries.set(uri, Date.now());
     }
 
-    private async saveIndex(immediate = false): Promise<void> {
-        // Debounced writes — getCachedImage is called per cell during scroll;
-        // awaiting AsyncStorage on every cell blocked the JS thread (freeze).
-        if (!immediate) {
-            this.savePending = true;
-            if (this.saveTimer) return;
-            this.saveTimer = setTimeout(() => {
-                this.saveTimer = null;
-                if (!this.savePending) return;
-                this.savePending = false;
-                AsyncStorage.setItem(CACHE_INDEX_KEY, JSON.stringify(this.index)).catch(() => {});
-            }, 2000);
-            return;
-        }
-        try {
-            await AsyncStorage.setItem(CACHE_INDEX_KEY, JSON.stringify(this.index));
-        } catch {
-            // Best-effort — never block image rendering on index persistence.
-        }
-    }
-
-    private generateCacheKey(uri: string): string {
-        let hash = 0;
-        for (let i = 0; i < uri.length; i++) {
-            const char = uri.charCodeAt(i);
-            hash = ((hash << 5) - hash) + char;
-            hash = hash & hash;
-        }
-        return `img_${Math.abs(hash).toString(16)}`;
+    has(uri: string): boolean {
+        return this.entries.has(uri);
     }
 
     async getCachedImage(uri: string): Promise<string> {
-        await this.initialize();
+        if (!uri || !uri.startsWith('http')) return uri;
 
-        const cacheKey = this.generateCacheKey(uri);
-        const entry = this.index.entries[cacheKey];
-
-        if (entry) {
-            // Update timestamp for LRU — debounced, never awaited on scroll.
-            entry.timestamp = Date.now();
-            void this.saveIndex();
-        } else {
-            // Add to index and prefetch
-            await this.addToCache(uri, cacheKey);
+        if (this.entries.has(uri)) {
+            this.touch(uri);
+            return uri;
         }
 
-        // Return original URI - expo-image handles memory-disk caching
+        this.touch(uri);
+        // Prefetch via expo-image memory-disk cache (fire-and-forget so
+        // scroll/render never blocks on network).
+        void this.prefetchImage(uri);
         return uri;
     }
 
-    private async addToCache(uri: string, cacheKey: string): Promise<void> {
-        try {
-            await this.ensureSpace();
-
-            // Prefetch via expo-image disk cache (RN Image.prefetch bypassed it).
-            // Fire-and-forget with timeout so scroll never awaits network.
-            void this.prefetchImage(uri);
-
-            this.index.entries[cacheKey] = {
-                uri,
-                timestamp: Date.now(),
-                prefetched: true,
-            };
-
-            void this.saveIndex();
-        } catch {
-            // Best-effort.
-        }
-    }
-
     private async prefetchImage(uri: string): Promise<void> {
+        let timer: ReturnType<typeof setTimeout> | undefined;
         try {
             await Promise.race([
-                ExpoImage.prefetch(uri),
-                new Promise((resolve) => setTimeout(resolve, 5000)),
+                ExpoImage.prefetch(uri, 'memory-disk'),
+                new Promise<void>((resolve) => {
+                    timer = setTimeout(resolve, PREFETCH_TIMEOUT_MS);
+                }),
             ]);
         } catch {
-            // Ignore errors — image will load on demand via expo-image.
-        }
-    }
-
-    private async ensureSpace(): Promise<void> {
-        const entries = Object.entries(this.index.entries);
-
-        if (entries.length >= MAX_CACHE_ENTRIES) {
-            // Remove oldest entries
-            const sorted = entries.sort((a, b) => a[1].timestamp - b[1].timestamp);
-            const toRemove = sorted.slice(0, Math.floor(MAX_CACHE_ENTRIES / 4));
-
-            for (const [key] of toRemove) {
-                delete this.index.entries[key];
-            }
-        }
-    }
-
-    private async cleanOldEntries(): Promise<void> {
-        const maxAge = 7 * 24 * 60 * 60 * 1000; // 7 days
-        const now = Date.now();
-
-        const expiredKeys = Object.entries(this.index.entries)
-            .filter(([_, entry]) => now - entry.timestamp > maxAge)
-            .map(([key]) => key);
-
-        for (const key of expiredKeys) {
-            delete this.index.entries[key];
-        }
-
-        if (expiredKeys.length > 0) {
-            await this.saveIndex();
+            this.entries.delete(uri);
+        } finally {
+            if (timer !== undefined) clearTimeout(timer);
         }
     }
 
     async clearCache(): Promise<void> {
-        this.index = { entries: {} };
-        await AsyncStorage.removeItem(CACHE_INDEX_KEY);
+        this.entries.clear();
     }
 
     getCacheStats(): { count: number } {
         return {
-            count: Object.keys(this.index.entries).length,
+            count: this.entries.size,
         };
     }
 
-    // Prefetch multiple images — concurrency-limited so a grid mount
-    // doesn't fire 50 parallel prefetches and freeze the JS thread.
+    // Prefetch multiple images with bounded concurrency so a grid mount
+    // never floods the network or JS thread.
     async prefetch(uris: string[]): Promise<void> {
-        await this.initialize();
+        const queue = [...new Set(uris.filter((u): u is string => Boolean(u && u.startsWith('http'))))];
+        if (queue.length === 0) return;
 
-        const CONCURRENCY = 6;
-        const queue = [...new Set(uris.filter(Boolean))];
-        const workers = Array.from({ length: Math.min(CONCURRENCY, queue.length) }, async () => {
+        const workers = Array.from({ length: Math.min(PREFETCH_CONCURRENCY, queue.length) }, async () => {
             while (queue.length > 0) {
                 const uri = queue.shift();
                 if (!uri) break;
-                try {
-                    await this.getCachedImage(uri);
-                } catch {
-                    // Ignore per-image failures.
+                if (this.entries.has(uri)) {
+                    this.touch(uri);
+                    continue;
                 }
+                this.touch(uri);
+                await this.prefetchImage(uri);
             }
         });
         await Promise.all(workers);
@@ -194,42 +106,37 @@ export const getCachedImageUri = async (uri: string): Promise<string> => {
 };
 
 // React hook for cached images
-import { useState, useEffect } from 'react';
-import { ExpoImage } from '../components/MediaImage';
-
-
 export const useCachedImage = (uri: string): { cachedUri: string; loading: boolean } => {
+    const isRemote = Boolean(uri && uri.startsWith('http'));
     const [cachedUri, setCachedUri] = useState(uri);
-    const [loading, setLoading] = useState(true);
+    const [loading, setLoading] = useState(() => isRemote && !imageCache.has(uri));
 
     useEffect(() => {
         let mounted = true;
 
-        const loadCached = async () => {
-            if (!uri || !uri.startsWith('http')) {
-                setCachedUri(uri);
-                setLoading(false);
-                return;
-            }
+        if (!uri || !uri.startsWith('http')) {
+            setCachedUri(uri);
+            setLoading(false);
+            return;
+        }
 
-            try {
-                const cached = await imageCache.getCachedImage(uri);
-                if (mounted) {
-                    setCachedUri(cached);
-                }
-            } catch (error) {
-                if (mounted) {
-                    setCachedUri(uri);
-                }
-            } finally {
-                if (mounted) {
-                    setLoading(false);
-                }
-            }
-        };
+        if (imageCache.has(uri)) {
+            setCachedUri(uri);
+            setLoading(false);
+            return;
+        }
 
         setLoading(true);
-        loadCached();
+        imageCache.getCachedImage(uri)
+            .then((cached) => {
+                if (mounted) setCachedUri(cached);
+            })
+            .catch(() => {
+                if (mounted) setCachedUri(uri);
+            })
+            .finally(() => {
+                if (mounted) setLoading(false);
+            });
 
         return () => {
             mounted = false;

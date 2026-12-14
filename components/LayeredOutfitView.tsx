@@ -15,7 +15,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { LiquidGlass2026Theme } from '../constants/LiquidGlass2026Theme';
 import type { ClothingItem } from '../src/types/domain';
-import { Image } from '../src/components/MediaImage';
+import { ExpoImage as Image } from '../src/components/MediaImage';
 
 
 const { colors, spacing, radius, typography } = LiquidGlass2026Theme;
@@ -111,11 +111,15 @@ export default function LayeredOutfitView({
                                         style={styles.itemCard}
                                     >
                                         <Image
-                                            source={{ uri: item.imageUrl || item.thumbnailUrl }}
+                                            source={{ uri: item.thumbnailUrl || item.imageUrl }}
                                             style={[
                                                 styles.itemImage,
                                                 compact && styles.itemImageCompact,
                                             ]}
+                                            contentFit="cover"
+                                            cachePolicy="memory-disk"
+                                            allowDownscaling
+                                            recyclingKey={item.thumbnailUrl || item.imageUrl}
                                         />
                                         <ScaledText style={styles.itemName} numberOfLines={2}>
                                             {item.name || item.subCategory || item.category}

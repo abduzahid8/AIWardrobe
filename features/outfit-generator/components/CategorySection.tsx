@@ -3,7 +3,7 @@ import { View, Text, ScrollView, TouchableOpacity, StyleSheet, Dimensions } from
 import { Ionicons } from '@expo/vector-icons';
 import LiquidGlass2026Theme, { SpatialElevation } from '../../../constants/LiquidGlass2026Theme';
 import type { WardrobeDisplayItem } from '../types';
-import { Image } from '../../../src/components/MediaImage';
+import { ExpoImage as Image } from '../../../src/components/MediaImage';
 
 
 const { width } = Dimensions.get('window');
@@ -52,7 +52,10 @@ const CategorySection: React.FC<CategorySectionProps> = ({
                   <Image
                     source={typeof item.image === 'number' ? item.image : { uri: item.image as string }}
                     style={styles.categoryGridItemImage}
-                    resizeMode="contain"
+                    contentFit="contain"
+                    cachePolicy="memory-disk"
+                    allowDownscaling
+                    recyclingKey={typeof item.image === 'string' ? item.image : String(item.image)}
                   />
                 ) : (
                   <Ionicons name="shirt-outline" size={40} color={LiquidGlass2026Theme.colors.text.disabled} />

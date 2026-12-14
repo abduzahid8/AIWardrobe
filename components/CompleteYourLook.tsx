@@ -10,7 +10,7 @@ import {
     CompleteYourLookSuggestion,
     Product
 } from '../src/services/shoppingService';
-import { Image } from '../src/components/MediaImage';
+import { ExpoImage as Image } from '../src/components/MediaImage';
 import { ImageUnavailablePlaceholder, useProductImageRetry } from '../src/components/ProductImageFallback';
 
 
@@ -181,7 +181,10 @@ const ProductCard = ({ product, onPress, onWishlist }: ProductCardProps) => {
                     <Image
                         source={{ uri: activeUri }}
                         style={styles.productImage}
-                        resizeMode="cover"
+                        contentFit="cover"
+                        cachePolicy="memory-disk"
+                        allowDownscaling
+                        recyclingKey={activeUri}
                         onError={onImageError}
                     />
                 )}

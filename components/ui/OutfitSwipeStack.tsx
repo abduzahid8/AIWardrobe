@@ -5,7 +5,7 @@
  * The same fly-off animation is exposed imperatively so the heart / dislike
  * icon buttons can trigger the identical motion as a real swipe.
  */
-import React, { forwardRef, useImperativeHandle, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { forwardRef, useImperativeHandle, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { View, StyleSheet, Dimensions, ActivityIndicator } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
@@ -70,7 +70,7 @@ interface OutfitSwipeStackProps {
   emptyState?: React.ReactNode;
 }
 
-const CardFace = React.memo(({ card, position, total }: { card: SwipeStackCard; position: number; total: number }) => (
+const CardFace = React.memo(({ card, position, total, priority }: { card: SwipeStackCard; position: number; total: number; priority: 'low' | 'normal' | 'high' }) => (
   <View style={styles.cardInner}>
     <View style={styles.cardHeader}>
       <View style={styles.wardrobePill}>
@@ -90,6 +90,7 @@ const CardFace = React.memo(({ card, position, total }: { card: SwipeStackCard; 
       backgroundColor="#F2F4F0"
       footerInset={CAPTION_BAR_HEIGHT}
       variant="lookboard"
+      priority={priority}
     />
     <View style={styles.captionBar}>
       <View>
@@ -141,38 +142,50 @@ export const OutfitSwipeStack = forwardRef<OutfitSwipeStackHandle, OutfitSwipeSt
     // Content signature, not the array identity: the parent memoizes `cards`,
     // but any unrelated re-render with a fresh array must not re-fire network
     // work — and any real content swap must. One string compare decides.
-    const cardsSignature = cards
-      .map((card) => `${card.key}:${card.items.map((item) => String(item.image ?? '')).join(',')}`)
-      .join('|');
+    const cardsSignature = useMemo(
+      () => cards
+        .map((card) => `${card.key}:${card.items.map((item) => String(item.image ?? '')).join(',')}`)
+        .join('|'),
+      [cards],
+    );
+    const inactivePanGesture = useMemo(() => Gesture.Pan().enabled(false), []);
     useEffect(() => {
       // Evict the dedupe set if it grew huge (e.g. across account switches)
       // so it never holds hundreds of stale URIs from a previous user.
       if (prefetchedRef.current.size > MAX_PREFETCHED_URIS) {
         prefetchedRef.current.clear();
       }
+      // Top, mid, and back cards (activeIndex..activeIndex+2) are already
+      // mounted with prioritized <ExpoImage> tiles (high/normal/low). Skip
+      // URIs currently mounted so prefetch never races on-screen decoders,
+      // and warm the next unmounted cards ahead of promotion.
+      const mountedUris = new Set<string>();
+      cards.slice(activeIndex, activeIndex + 3).forEach((card) => {
+        card.items.forEach((item) => {
+          if (typeof item.image === 'string' && item.image) {
+            mountedUris.add(item.image);
+          }
+        });
+      });
       const upcoming: string[] = [];
-      // Prefetch AHEAD of the visible card only. Including `activeIndex`
-      // itself re-requested URIs that <ExpoImage> was already decoding on
-      // screen, which raced the on-screen decode and made the current piece
-      // blink blank mid-load ("shows up, disappears, reappears"). The top
-      // card's tiles are already mounted — warm only mid/back.
-      cards.slice(activeIndex + 1, activeIndex + 1 + PREFETCH_LOOKAHEAD).forEach((card) => {
+      cards.slice(activeIndex + 3, activeIndex + 3 + PREFETCH_LOOKAHEAD).forEach((card) => {
         card.items.forEach((item) => {
           if (typeof item.image !== 'string' || !item.image) return;
           const uri = item.image;
-          if (prefetchedRef.current.has(uri)) return;
+          if (mountedUris.has(uri) || prefetchedRef.current.has(uri)) return;
           prefetchedRef.current.add(uri);
           upcoming.push(uri);
         });
       });
-      if (upcoming.length > 0) {
-        // Same memory-disk store the tiles read from, so a prefetched photo
-        // renders instantly on mount (and survives remounts) instead of
-        // flashing blank and reloading over the network.
+      if (upcoming.length === 0) return;
+      // Yield briefly so the visible top card's priority="high" fetches claim
+      // network/decode bandwidth first before warming off-screen cards.
+      const timer = setTimeout(() => {
         ExpoImage.prefetch(upcoming, 'memory-disk').catch(() => {
           upcoming.forEach((uri) => prefetchedRef.current.delete(uri));
         });
-      }
+      }, 150);
+      return () => clearTimeout(timer);
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [cardsSignature, activeIndex]);
 
@@ -336,12 +349,17 @@ export const OutfitSwipeStack = forwardRef<OutfitSwipeStackHandle, OutfitSwipeSt
           .map(({ card, role, position }) => (
             // The same keyed hierarchy is retained as a card moves from back
             // to middle to top, avoiding repeated native image view mounts.
-            <GestureDetector key={card.key} gesture={role === 'top' ? panGesture : Gesture.Pan().enabled(false)}>
+            <GestureDetector key={card.key} gesture={role === 'top' ? panGesture : inactivePanGesture}>
               <Animated.View
                 testID={role === 'top' ? `swipe-card-${card.key}` : undefined}
                 style={[styles.cardSlot, role === 'back' ? styles.backSlot : role === 'mid' ? midCardStyle : topCardStyle]}
               >
-                <CardFace card={card} position={position} total={cards.length} />
+                <CardFace
+                  card={card}
+                  position={position}
+                  total={cards.length}
+                  priority={role === 'top' ? 'high' : role === 'mid' ? 'normal' : 'low'}
+                />
                 {role === 'top' && checking && <View pointerEvents="none" style={styles.authorizationIndicator}><ActivityIndicator testID="swipe-authorization-pending" accessibilityLabel={t('common.loading')} color="#0A1931" /></View>}
                 {role === 'top' && <>
                   <Animated.View pointerEvents="none" style={[styles.stamp, styles.stampSave, saveStampStyle]}>

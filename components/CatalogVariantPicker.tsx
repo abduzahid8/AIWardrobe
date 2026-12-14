@@ -2,7 +2,7 @@ import React from 'react';
 // Catalog thumbnails route through the owner-aware media boundary like every
 // other rendered image; remote public URLs pass through untouched.
 import { FlatList, TouchableOpacity, StyleSheet } from 'react-native';
-import { Image } from '../src/components/MediaImage';
+import { ExpoImage as Image } from '../src/components/MediaImage';
 import { useTranslation } from 'react-i18next';
 import type { ShopCatalogItem } from '../src/types/shop';
 import { catalogTitleColor } from '../src/utils/catalogIdentity';
@@ -52,7 +52,10 @@ export function CatalogVariantPicker({
               <Image
                 source={{ uri: variant.imageUrl }}
                 style={styles.image}
-                resizeMode="contain"
+                contentFit="contain"
+                cachePolicy="memory-disk"
+                allowDownscaling
+                recyclingKey={variant.imageUrl}
                 accessible={false}
               />
             )}

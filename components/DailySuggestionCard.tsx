@@ -15,7 +15,7 @@ import useWardrobeStore from '../store/wardrobeStore';
 import WearLogButton from './WearLogButton';
 import StreakBadge from './StreakBadge';
 import type { DailySuggestion, ClothingItem } from '../src/types/domain';
-import { Image } from '../src/components/MediaImage';
+import { ExpoImage as Image } from '../src/components/MediaImage';
 
 
 const { colors, spacing, radius, typography } = LiquidGlass2026Theme;
@@ -74,11 +74,14 @@ const DailySuggestionCard: React.FC<DailySuggestionCardProps> = ({ suggestion, o
             <View style={styles.itemsRow}>
                 {outfitItems.map((item) => (
                     <View key={item!.id} style={styles.itemThumb}>
-                        {item!.imageUrl ? (
+                        {item!.thumbnailUrl || item!.imageUrl ? (
                             <Image
-                                source={{ uri: item!.imageUrl }}
+                                source={{ uri: item!.thumbnailUrl || item!.imageUrl }}
                                 style={styles.itemImage}
-                                resizeMode="cover"
+                                contentFit="cover"
+                                cachePolicy="memory-disk"
+                                allowDownscaling
+                                recyclingKey={item!.thumbnailUrl || item!.imageUrl}
                             />
                         ) : (
                             <View style={[styles.itemImage, styles.itemPlaceholder]}>

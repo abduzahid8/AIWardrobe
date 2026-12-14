@@ -15,7 +15,7 @@ import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useTheme } from '../../src/hooks/useTheme';
 import { useTranslation } from 'react-i18next';
-import { Image } from '../../src/components/MediaImage';
+import { ExpoImage as Image } from '../../src/components/MediaImage';
 
 
 const { width } = Dimensions.get('window');
@@ -137,7 +137,10 @@ export const CelebrityClothingCard: React.FC<CelebrityClothingCardProps> = ({
                         <Image
                             source={{ uri: imageUri }}
                             style={styles.image}
-                            resizeMode="contain"
+                            contentFit="contain"
+                            cachePolicy="memory-disk"
+                            allowDownscaling
+                            recyclingKey={imageUri}
                         />
 
                         {/* Save Button */}

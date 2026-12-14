@@ -21,7 +21,7 @@ import OutfitCollageDisplay from './OutfitCollageDisplay';
 import LiquidGlass2026Theme, { SpatialElevation } from '../../../constants/LiquidGlass2026Theme';
 import { BASIC_CLOTHING_ITEMS } from '../../../data/basicClothingItems';
 import type { GeneratedOutfit, OutfitItem, ClosetClothingItem } from '../types';
-import { Image } from '../../../src/components/MediaImage';
+import { ExpoImage as Image } from '../../../src/components/MediaImage';
 
 
 const { colors, spacing, typography } = LiquidGlass2026Theme;
@@ -106,7 +106,10 @@ const ItemCard: React.FC<ItemCardProps> = ({ item, index }) => {
         <Image
           source={typeof resolved === 'number' ? resolved : { uri: resolved }}
           style={styles.itemImage}
-          resizeMode="contain"
+          contentFit="contain"
+          cachePolicy="memory-disk"
+          allowDownscaling
+          recyclingKey={typeof resolved === 'string' ? resolved : String(resolved)}
           onError={() => setImgError(true)}
         />
       ) : (
@@ -214,7 +217,10 @@ const OutfitResultSheet: React.FC<OutfitResultSheetProps> = ({
             <Image
               source={{ uri: generatedImageUrl }}
               style={styles.generatedImage}
-              resizeMode="cover"
+              contentFit="cover"
+              cachePolicy="memory-disk"
+              allowDownscaling
+              recyclingKey={generatedImageUrl}
               accessibilityLabel={imageA11yLabel}
               accessibilityRole="image"
             />
