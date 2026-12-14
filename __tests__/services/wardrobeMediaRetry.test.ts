@@ -49,7 +49,7 @@ it.each(['error response', 'thrown transport error'])('retry preserves one recor
   try {
     const first = await processPendingActions([action], [item], owner);
     expect(first).toEqual({ processedIds: [], updatedItems: [item] });
-    expect(objects.size).toBe(1); expect(rows.size).toBe(0);
+    expect(objects.size).toBe(2); expect(rows.size).toBe(0);
     const second = await processPendingActions([action], [item], owner);
     expect(second).toEqual({ processedIds: [], updatedItems: [item] });
     expect(objects.size).toBe(2); expect(rows.size).toBe(1);

@@ -5,13 +5,15 @@
  */
 
 import React, { useState, useCallback, useRef } from 'react';
-import { View, ScrollView, ScrollViewInstance, TouchableOpacity, StyleSheet, Dimensions, ActivityIndicator, Share, Alert,  } from 'react-native'
+import { View, ScrollView, ScrollViewInstance, TouchableOpacity, StyleSheet, Dimensions, ActivityIndicator, Share, Alert, Platform } from 'react-native'
 import { ScaledText } from '../components/ui/ScaledText';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as ImagePicker from 'expo-image-picker';
+import * as ImageManipulator from 'expo-image-manipulator';
+import * as FileSystem from 'expo-file-system/legacy';
 import * as Haptics from 'expo-haptics';
 import { CachedImage } from '../components/ui/CachedImage';
 import Animated, { FadeIn, FadeInUp, FadeInDown, ZoomIn } from 'react-native-reanimated';
@@ -84,6 +86,7 @@ const OutfitInspoScreen = () => {
     const { user } = useAuthStore();
 
     const [imageUri, setImageUri] = useState<string | null>(null);
+    const [imageDimensions, setImageDimensions] = useState<{ width?: number; height?: number } | null>(null);
     const [imageBase64, setImageBase64] = useState<string | null>(null);
     const [mode, setMode] = useState<AnalysisMode>('outfit');
     const [analyzing, setAnalyzing] = useState(false);
@@ -113,20 +116,19 @@ const OutfitInspoScreen = () => {
 
             const result = fromCamera
                 ? await ImagePicker.launchCameraAsync({
-                    base64: true,
-                    quality: 0.8,
-                    allowsEditing: true,
+                    quality: 1,
+                    allowsEditing: false,
                 })
                 : await ImagePicker.launchImageLibraryAsync({
-                    base64: true,
-                    quality: 0.8,
-                    allowsEditing: true,
+                    quality: 1,
+                    allowsEditing: false,
                     mediaTypes: ImagePicker.MediaTypeOptions.Images,
                 });
 
             if (!result.canceled && result.assets?.[0]) {
                 const asset = result.assets[0];
                 setImageUri(asset.uri);
+                setImageDimensions({ width: asset.width, height: asset.height });
                 setImageBase64(asset.base64 || null);
                 setRecommendations([]);
                 setOutfitDescription('');
@@ -142,16 +144,44 @@ const OutfitInspoScreen = () => {
     // ── AI Analysis ──────────────────────────────────────────────────────────
 
     const analyzeImage = useCallback(async () => {
-        if (!imageBase64) return;
+        if (!imageUri && !imageBase64) return;
 
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
         setAnalyzing(true);
         setError(null);
 
+        let tempResizedUri: string | undefined;
         try {
+            let payloadDataUrl: string;
+            if (imageBase64) {
+                payloadDataUrl = imageBase64.startsWith('data:') ? imageBase64 : `data:image/jpeg;base64,${imageBase64}`;
+            } else if (imageUri?.startsWith('data:')) {
+                payloadDataUrl = imageUri;
+            } else if (imageUri && Platform.OS !== 'web') {
+                const w = imageDimensions?.width ?? 0;
+                const h = imageDimensions?.height ?? 0;
+                const actions = Math.max(w, h) > 768
+                    ? [{ resize: w >= h ? { width: 768 } : { height: 768 } }]
+                    : w === 0 && h === 0
+                        ? [{ resize: { width: 768 } }]
+                        : [];
+                const resized = await ImageManipulator.manipulateAsync(
+                    imageUri,
+                    actions,
+                    { compress: 0.85, format: ImageManipulator.SaveFormat.JPEG, base64: true }
+                );
+                tempResizedUri = resized.uri !== imageUri ? resized.uri : undefined;
+                if (!resized.base64) {
+                    throw new Error(t('outfitInspo.imagePickError'));
+                }
+                payloadDataUrl = `data:image/jpeg;base64,${resized.base64}`;
+            } else {
+                return;
+            }
+
             const { data, error: fnError } = await supabase.functions.invoke('analyze-outfit', {
                 body: {
-                    image: `data:image/jpeg;base64,${imageBase64}`,
+                    image: payloadDataUrl,
                     mode,
                     userId: user?.id,
                 },
@@ -176,9 +206,12 @@ const OutfitInspoScreen = () => {
             console.error('Analysis error:', err);
             setError(err.message || t('outfitInspo.analysisFailed'));
         } finally {
+            if (tempResizedUri) {
+                await FileSystem.deleteAsync(tempResizedUri, { idempotent: true }).catch(() => undefined);
+            }
             setAnalyzing(false);
         }
-    }, [imageBase64, mode, user?.id, t]);
+    }, [imageUri, imageDimensions, imageBase64, mode, user?.id, t]);
 
     // ── Share ────────────────────────────────────────────────────────────────
 

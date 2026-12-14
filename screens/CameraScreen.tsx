@@ -59,7 +59,7 @@ const CameraScreen = () => {
 
         try {
             const photo = await cameraRef.current.takePictureAsync({
-                quality: 0.9,
+                quality: 1,
                 skipProcessing: false,
             });
 
@@ -149,7 +149,7 @@ const CameraScreen = () => {
             const result = await ImagePicker.launchImageLibraryAsync({
                 mediaTypes: ImagePicker.MediaTypeOptions.All,
                 allowsEditing: false,
-                quality: 0.9,
+                quality: 1,
             });
 
             if (!result.canceled && result.assets[0]) {

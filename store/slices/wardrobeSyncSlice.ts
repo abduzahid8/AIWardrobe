@@ -43,6 +43,7 @@ let activeRehydratePromise: Promise<void> | null = null;
 // must never skip its initial fetch because the previous user synced recently.
 let _lastRehydrateUserId: string | null = null;
 let activeSync: { revision: number; promise: Promise<void> } | null = null;
+const lastPersistedSnapshotByStore = new WeakMap<object, { revision: number; name: string; serialized: string }>();
 
 /**
  * Invalidate any in-flight rehydrate and forget which user last synced.
@@ -103,10 +104,27 @@ export const createSyncSlice: StateCreator<WardrobeState, [], [], SyncSlice> = (
                 if (!storage || !persistence?.name) throw new Error('Wardrobe persistence unavailable');
                 const persistSnapshot = async () => {
                     const snapshot = persistence.partialize ? persistence.partialize(get()) : get();
-                    const write = Promise.resolve(storage.setItem(persistence.name!, {
-                        state: snapshot, version: persistence.version ?? 0,
-                    }));
+                    const payload = {
+                        state: snapshot,
+                        version: persistence.version ?? 0,
+                    };
+                    const serialized = JSON.stringify(payload);
+                    const lastPersisted = lastPersistedSnapshotByStore.get(store);
+                    if (
+                        lastPersisted &&
+                        lastPersisted.revision === revision &&
+                        lastPersisted.name === persistence.name! &&
+                        lastPersisted.serialized === serialized
+                    ) {
+                        return;
+                    }
+                    const write = Promise.resolve(storage.setItem(persistence.name!, payload));
                     await Promise.all([write, Promise.resolve().then(() => storage.flush?.())]);
+                    lastPersistedSnapshotByStore.set(store, {
+                        revision,
+                        name: persistence.name!,
+                        serialized,
+                    });
                 };
                 await persistSnapshot();
                 if (!sameAccount()) return;
@@ -142,43 +160,48 @@ export const createSyncSlice: StateCreator<WardrobeState, [], [], SyncSlice> = (
                         if (old && next && old !== next) imageReplacements.set(old, next);
                     }
                 }
-                set((state) => {
-                    const unconfirmedFavorites = new Set(state.pendingActions.filter(action =>
-                        action.type === 'update_item' && !processedIds.includes(action.id)
-                        && typeof action.payload.itemId === 'string').map(action => String(action.payload.itemId)));
-                    return {
-                        // Preserve additions, removals and edits made during the request.
-                        items: state.items.map(item => {
-                            const previous = before.get(item.id), next = synced.get(item.id);
-                            if (!next) return item;
-                            if (previous === item && !unconfirmedFavorites.has(item.id)) return next;
-                            // An intervening favorite/name edit must not retain a
-                            // temporary image, nor overwrite a newly selected photo.
-                            return { ...item,
-                                ...(previous?.imageUrl === item.imageUrl && next.imageUrl ? { imageUrl: next.imageUrl } : {}),
-                                ...(previous?.thumbnailUrl === item.thumbnailUrl && next.thumbnailUrl ? { thumbnailUrl: next.thumbnailUrl } : {}),
-                                ...(previous && previous.isFavorite === item.isFavorite && typeof next.isFavorite === 'boolean'
-                                    && !unconfirmedFavorites.has(item.id) ? { isFavorite: next.isFavorite } : {}),
-                            };
-                        }),
-                        outfits: state.outfits?.map(outfit => replaceSavedOutfitImages(outfit, imageReplacements)) ?? [],
-                        dailySuggestion: state.dailySuggestion ? { ...state.dailySuggestion,
-                            outfit: replaceSavedOutfitImages(state.dailySuggestion.outfit, imageReplacements),
-                        } : state.dailySuggestion,
-                        pendingActions: state.pendingActions.filter(action => !processedIds.includes(action.id)).map(action => {
-                            if (action.type !== 'add_item') return action;
-                            const id = String(action.payload.id), previous = before.get(id), next = synced.get(id);
-                            if (!previous || !next || typeof next.isFavorite !== 'boolean' || unconfirmedFavorites.has(id)
-                                || action.payload.isFavorite !== previous.isFavorite || action.payload.isFavorite === next.isFavorite) return action;
-                            // A later metadata upload must not resurrect the
-                            // superseded favorite value from its old snapshot.
-                            return { ...action, payload: { ...action.payload, isFavorite: next.isFavorite } };
-                        }),
-                        pendingReviewAcknowledgements: [...new Set([...state.pendingReviewAcknowledgements, ...confirmedReviewIds])],
-                        wardrobeCapacityIssue: nextIssue,
-                        ...(processedIds.length ? { lastSyncedAt: new Date().toISOString() } : {}),
-                    };
-                });
+                const itemsChanged = updatedItems.some(item => before.get(item.id) !== item);
+                if (processedIds.length || issueChanged || confirmedReviewIds.length || itemsChanged || imageReplacements.size) {
+                    set((state) => {
+                        const unconfirmedFavorites = new Set(state.pendingActions.filter(action =>
+                            action.type === 'update_item' && !processedIds.includes(action.id)
+                            && typeof action.payload.itemId === 'string').map(action => String(action.payload.itemId)));
+                        return {
+                            // Preserve additions, removals and edits made during the request.
+                            items: state.items.map(item => {
+                                const previous = before.get(item.id), next = synced.get(item.id);
+                                if (!next) return item;
+                                if (previous === item && !unconfirmedFavorites.has(item.id)) return next;
+                                // An intervening favorite/name edit must not retain a
+                                // temporary image, nor overwrite a newly selected photo.
+                                return { ...item,
+                                    ...(previous?.imageUrl === item.imageUrl && next.imageUrl ? { imageUrl: next.imageUrl } : {}),
+                                    ...(previous?.thumbnailUrl === item.thumbnailUrl && next.thumbnailUrl ? { thumbnailUrl: next.thumbnailUrl } : {}),
+                                    ...(previous && previous.isFavorite === item.isFavorite && typeof next.isFavorite === 'boolean'
+                                        && !unconfirmedFavorites.has(item.id) ? { isFavorite: next.isFavorite } : {}),
+                                };
+                            }),
+                            outfits: imageReplacements.size
+                                ? (state.outfits?.map(outfit => replaceSavedOutfitImages(outfit, imageReplacements)) ?? [])
+                                : state.outfits,
+                            dailySuggestion: imageReplacements.size && state.dailySuggestion ? { ...state.dailySuggestion,
+                                outfit: replaceSavedOutfitImages(state.dailySuggestion.outfit, imageReplacements),
+                            } : state.dailySuggestion,
+                            pendingActions: state.pendingActions.filter(action => !processedIds.includes(action.id)).map(action => {
+                                if (action.type !== 'add_item') return action;
+                                const id = String(action.payload.id), previous = before.get(id), next = synced.get(id);
+                                if (!previous || !next || typeof next.isFavorite !== 'boolean' || unconfirmedFavorites.has(id)
+                                    || action.payload.isFavorite !== previous.isFavorite || action.payload.isFavorite === next.isFavorite) return action;
+                                // A later metadata upload must not resurrect the
+                                // superseded favorite value from its old snapshot.
+                                return { ...action, payload: { ...action.payload, isFavorite: next.isFavorite } };
+                            }),
+                            pendingReviewAcknowledgements: [...new Set([...state.pendingReviewAcknowledgements, ...confirmedReviewIds])],
+                            wardrobeCapacityIssue: nextIssue,
+                            ...(processedIds.length ? { lastSyncedAt: new Date().toISOString() } : {}),
+                        };
+                    });
+                }
                 // Persist acknowledgement before any later file cleanup can run.
                 if (acknowledgedActions.length || issueChanged) await persistSnapshot();
                 acknowledgedActions = [];

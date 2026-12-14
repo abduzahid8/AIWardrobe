@@ -1,5 +1,5 @@
 import * as FileSystem from 'expo-file-system/legacy';
-import { encode } from 'base64-arraybuffer';
+import { decode, encode } from 'base64-arraybuffer';
 import { authEvents } from '../../store/authEvents';
 import { readWardrobeImageInput, wardrobeMediaReference, WardrobeMediaError, WARDROBE_MEDIA_MAX_BYTES } from './wardrobeMedia';
 
@@ -7,6 +7,35 @@ const ROOT = 'aiwardrobe-pending-media';
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const validId = new RegExp(`^${UUID}$`, 'i');
 const managedPath = new RegExp(`/${ROOT}/(${UUID})/(${UUID})\\.(jpg|png|webp|heic|heif)$`, 'i');
+const HEADER_PROBE_BYTES = 16;
+const MIME_EXTENSIONS: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/heic': 'heic',
+  'image/heif': 'heif',
+};
+
+function matchesMagicBytes(buffer: ArrayBuffer, mime: string): boolean {
+  const bytes = new Uint8Array(buffer);
+  const ascii = (start: number, end: number) =>
+    bytes.length >= end ? String.fromCharCode(...bytes.slice(start, end)) : '';
+  if (mime === 'image/jpeg') return bytes.length >= 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255;
+  if (mime === 'image/png') return bytes.length >= 8 && [137, 80, 78, 71, 13, 10, 26, 10].every((byte, idx) => bytes[idx] === byte);
+  if (mime === 'image/webp') return bytes.length >= 12 && ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP';
+  if (mime === 'image/heic' || mime === 'image/heif') {
+    return bytes.length >= 12 && ascii(4, 8) === 'ftyp' && ['heic', 'heix', 'hevc', 'hevx', 'mif1', 'msf1', 'heif'].includes(ascii(8, 12));
+  }
+  return false;
+}
+
+function detectMimeFromHeader(buffer: ArrayBuffer): string | null {
+  for (const mime of Object.keys(MIME_EXTENSIONS)) {
+    if (matchesMagicBytes(buffer, mime)) return mime;
+  }
+  return null;
+}
+
 let fileWork: Promise<void> = Promise.resolve();
 function serialize<T>(action: () => Promise<T>): Promise<T> {
   const operation = fileWork.then(action);
@@ -66,13 +95,87 @@ export async function stageNativeWardrobeImage(owner: string, imageId: string, u
     if (!source) throw new WardrobeMediaError('access_denied');
     const directory = ownerDirectory(owner);
     if (/^file:/i.test(source)) {
-      // Native fetch buffers the complete file. Reject excessive inputs before
-      // allocating that buffer (and the subsequent base64 staging copy).
+      // Reject missing, directory, or oversized files before reading or copying bytes.
       const info = await FileSystem.getInfoAsync(source);
       check();
       if (!info.exists || info.isDirectory) throw new WardrobeMediaError('invalid_source');
       if (!Number.isSafeInteger(info.size) || info.size <= 0 || info.size > WARDROBE_MEDIA_MAX_BYTES) {
         throw new WardrobeMediaError('invalid_size');
+      }
+
+      if (typeof FileSystem.copyAsync === 'function') {
+        const suffix = source.split(/[?#]/)[0].split('.').pop()?.toLowerCase();
+        const normalizedSuffix = suffix === 'jpeg' ? 'jpg' : suffix;
+        const explicitExtMime = Object.entries(MIME_EXTENSIONS).find(([, ext]) => ext === normalizedSuffix)?.[0];
+        const declaredType = (mimeType || explicitExtMime || '').toLowerCase().replace('image/jpg', 'image/jpeg');
+        if (declaredType && !MIME_EXTENSIONS[declaredType]) {
+          throw new WardrobeMediaError('unsupported_format');
+        }
+
+        const headerEncoded = (
+          await FileSystem.readAsStringAsync(source, {
+            encoding: FileSystem.EncodingType.Base64,
+            position: 0,
+            length: Math.min(info.size, HEADER_PROBE_BYTES),
+          })
+        ).replace(/\s/g, '');
+        check();
+        if (!headerEncoded) throw new WardrobeMediaError('invalid_source');
+        const headerBytes = decode(headerEncoded);
+        const resolvedType = declaredType || detectMimeFromHeader(headerBytes) || 'image/jpeg';
+        if (!MIME_EXTENSIONS[resolvedType]) throw new WardrobeMediaError('unsupported_format');
+        if (!matchesMagicBytes(headerBytes, resolvedType)) {
+          throw new WardrobeMediaError('invalid_source');
+        }
+
+        const extension = MIME_EXTENSIONS[resolvedType];
+        const destination = `${directory}${imageId}.${extension}`;
+        const temporary = `${directory}.${imageId}.${extension}.pending`;
+        check();
+        await FileSystem.makeDirectoryAsync(directory, { intermediates: true });
+        check();
+        const existing = await FileSystem.getInfoAsync(destination);
+        check();
+        if (existing.exists) {
+          if (existing.isDirectory || existing.size !== info.size) {
+            throw new WardrobeMediaError('invalid_source');
+          }
+          if (source !== destination) {
+            const [saved, candidate] = await Promise.all([
+              FileSystem.readAsStringAsync(destination, { encoding: FileSystem.EncodingType.Base64 }),
+              FileSystem.readAsStringAsync(source, { encoding: FileSystem.EncodingType.Base64 }),
+            ]);
+            check();
+            if (saved.replace(/\s/g, '') !== candidate.replace(/\s/g, '')) {
+              throw new WardrobeMediaError('invalid_source');
+            }
+          }
+          return destination;
+        }
+
+        let moved = false;
+        try {
+          await FileSystem.copyAsync({ from: source, to: temporary });
+          check();
+          const copied = await FileSystem.getInfoAsync(temporary);
+          check();
+          if (!copied.exists || copied.isDirectory || copied.size !== info.size) {
+            throw new WardrobeMediaError('invalid_source');
+          }
+          await FileSystem.moveAsync({ from: temporary, to: destination });
+          moved = true;
+          check();
+          const committed = await FileSystem.getInfoAsync(destination);
+          check();
+          if (!committed.exists || committed.isDirectory || committed.size !== info.size) {
+            throw new WardrobeMediaError('invalid_source');
+          }
+          return destination;
+        } catch (error) {
+          await FileSystem.deleteAsync(temporary, { idempotent: true }).catch(() => undefined);
+          if (moved) await FileSystem.deleteAsync(destination, { idempotent: true }).catch(() => undefined);
+          throw error;
+        }
       }
     }
     const { bytes, extension } = await readWardrobeImageInput(source, mimeType, check);

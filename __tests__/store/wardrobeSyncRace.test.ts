@@ -429,3 +429,26 @@ test('a failed cloud fetch cannot acknowledge a review using only cached garment
  await state.getState().rehydrateFromCloud(true);
  expect(mockFindConfirmedReviews).not.toHaveBeenCalled();expect(mockReviewAck).not.toHaveBeenCalled();
 });
+
+test('avoids redundant AsyncStorage snapshot flushes when state has not changed between retries', async () => {
+  const { state, persistSnapshot } = fixture();
+  (processPendingActions as jest.Mock).mockResolvedValue({
+    processedIds: [],
+    updatedItems: state.getState().items,
+  });
+
+  await state.getState().syncToServer();
+  expect(persistSnapshot).toHaveBeenCalledTimes(1);
+
+  // State did not change — retrying sync should not flush identical snapshot again
+  await state.getState().syncToServer();
+  expect(persistSnapshot).toHaveBeenCalledTimes(1);
+
+  // Once state changes (action acknowledged), persistence flushes the updated snapshot
+  (processPendingActions as jest.Mock).mockResolvedValueOnce({
+    processedIds: ['old-action'],
+    updatedItems: state.getState().items,
+  });
+  await state.getState().syncToServer();
+  expect(persistSnapshot).toHaveBeenCalledTimes(2);
+});

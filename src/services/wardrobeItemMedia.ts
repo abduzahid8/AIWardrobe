@@ -18,9 +18,17 @@ export async function prepareWardrobeItemMedia<T extends Pick<ClothingItem, 'id'
     if (!source) throw new WardrobeMediaError('access_denied');
     return uploadWardrobeImage(owner, item.id, source, undefined, variant);
   }
-  const imageUrl = await prepare(item.imageUrl, 'original');
-  const thumbnailUrl = item.thumbnailUrl
-    ? item.thumbnailUrl === item.imageUrl ? imageUrl : await prepare(item.thumbnailUrl, 'thumbnail')
-    : item.thumbnailUrl;
+  if (!item.thumbnailUrl) {
+    const imageUrl = await prepare(item.imageUrl, 'original');
+    return { ...item, imageUrl };
+  }
+  if (item.thumbnailUrl === item.imageUrl) {
+    const imageUrl = await prepare(item.imageUrl, 'original');
+    return { ...item, imageUrl, thumbnailUrl: imageUrl };
+  }
+  const [imageUrl, thumbnailUrl] = await Promise.all([
+    prepare(item.imageUrl, 'original'),
+    prepare(item.thumbnailUrl, 'thumbnail'),
+  ]);
   return { ...item, imageUrl, thumbnailUrl };
 }

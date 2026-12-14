@@ -6,6 +6,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { authEvents } from '../../store/authEvents';
 const mockFiles = new Map<string,string>();
 let mockRoot: string | null = 'file:///first/Documents/';
+let mockCopyAsync: jest.Mock | undefined;
 jest.mock('../../lib/supabase', () => ({ supabase: {} }));
 jest.mock('../../src/services/wardrobeThumbnail', () => ({ createNativeWardrobeThumbnail: (owner: string, id: string, source: string) => jest.requireActual('../../src/services/pendingWardrobeMedia').stageNativeWardrobeImage(owner, id, source) }));
 jest.mock('../../store/auth', () => ({ __esModule: true, default: { getState: () => ({ user: { id: '11111111-1111-4111-8111-111111111111' } }) } }));
@@ -15,6 +16,7 @@ jest.mock('expo-file-system/legacy', () => ({
   get documentDirectory() { return mockRoot; }, EncodingType: { Base64: 'base64' },
   makeDirectoryAsync: jest.fn(), getInfoAsync: jest.fn(), readAsStringAsync: jest.fn(),
   writeAsStringAsync: jest.fn(), moveAsync: jest.fn(), deleteAsync: jest.fn(),
+  get copyAsync() { return mockCopyAsync; },
 }));
 const owner='11111111-1111-4111-8111-111111111111', other='22222222-2222-4222-8222-222222222222';
 const id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', next='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -225,4 +227,75 @@ test('resolves Expo Go percent-encoded and /private/var managed wardrobe referen
   .replace('%40abduzahid8%2Fwardrobe-app', '@abduzahid8/wardrobe-app');
  expect(resolvePendingWardrobeImage(privateDecoded, owner)).toBe(staged);
  expect(resolvePendingWardrobeImage(privateDecoded, other)).toBeUndefined();
+});
+
+describe('native FileSystem.copyAsync lossless fast path', () => {
+  beforeEach(() => {
+    mockCopyAsync = jest.fn(async ({ from, to }: { from: string; to: string }) => {
+      if (!mockFiles.has(from)) throw new Error('missing source');
+      mockFiles.set(to, mockFiles.get(from)!);
+    });
+  });
+
+  afterEach(() => {
+    mockCopyAsync = undefined;
+  });
+
+  test('copies exact file bytes atomically via .pending -> moveAsync with 16-byte header check and zero fetch buffering', async () => {
+    mockFiles.set('file:///cache/fullres.jpg', '/9j/2Q==');
+    const uri = await stageNativeWardrobeImage(owner, id, 'file:///cache/fullres.jpg');
+    expect(uri).toBe(`${mockRoot}aiwardrobe-pending-media/${owner}/${id}.jpg`);
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(FileSystem.writeAsStringAsync).not.toHaveBeenCalled();
+    expect(FileSystem.readAsStringAsync).toHaveBeenCalledWith('file:///cache/fullres.jpg', {
+      encoding: 'base64',
+      position: 0,
+      length: 4,
+    });
+    expect(mockCopyAsync).toHaveBeenCalledWith({
+      from: 'file:///cache/fullres.jpg',
+      to: expect.stringMatching(/\.pending$/),
+    });
+    expect(FileSystem.moveAsync).toHaveBeenCalledWith({
+      from: expect.stringMatching(/\.pending$/),
+      to: uri,
+    });
+    expect(mockFiles.get(uri)).toBe('/9j/2Q==');
+  });
+
+  test('rejects magic-byte mismatch on header read before copyAsync runs', async () => {
+    // JPEG bytes declared with .png extension
+    mockFiles.set('file:///cache/spoofed.png', '/9j/2Q==');
+    await expect(stageNativeWardrobeImage(owner, id, 'file:///cache/spoofed.png')).rejects.toMatchObject({
+      code: 'invalid_source',
+    });
+    expect(mockCopyAsync).not.toHaveBeenCalled();
+    expect(FileSystem.moveAsync).not.toHaveBeenCalled();
+  });
+
+  test('cleans up temporary .pending file when account changes during copyAsync', async () => {
+    mockFiles.set('file:///cache/private.jpg', '/9j/2Q==');
+    mockCopyAsync!.mockImplementationOnce(async ({ from, to }: { from: string; to: string }) => {
+      mockFiles.set(to, mockFiles.get(from)!);
+      authEvents.emitLogout();
+      authEvents.emitLogin(other);
+    });
+    await expect(stageNativeWardrobeImage(owner, id, 'file:///cache/private.jpg')).rejects.toMatchObject({
+      code: 'account_changed',
+    });
+    expect(FileSystem.moveAsync).not.toHaveBeenCalled();
+    expect([...mockFiles.keys()]).toEqual(['file:///cache/private.jpg']);
+  });
+
+  test('same-content file:// retry is idempotent while different bytes for same ID reject', async () => {
+    mockFiles.set('file:///cache/photo1.jpg', '/9j/2Q==');
+    mockFiles.set('file:///cache/photo2.jpg', '/9j/AA==');
+    const uri = await stageNativeWardrobeImage(owner, id, 'file:///cache/photo1.jpg');
+    expect(await stageNativeWardrobeImage(owner, id, 'file:///cache/photo1.jpg')).toBe(uri);
+    expect(mockCopyAsync).toHaveBeenCalledTimes(1);
+    await expect(stageNativeWardrobeImage(owner, id, 'file:///cache/photo2.jpg')).rejects.toMatchObject({
+      code: 'invalid_source',
+    });
+    expect(mockFiles.get(uri)).toBe('/9j/2Q==');
+  });
 });

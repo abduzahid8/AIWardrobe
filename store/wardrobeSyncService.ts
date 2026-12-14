@@ -270,12 +270,24 @@ export async function processPendingActions(
 
             // Step 4: Batch upsert all local-wins items in a single round-trip.
             if (localWinsActions.length > 0) {
-                const preparedItems: ClothingItem[] = [];
-                for (const action of localWinsActions) {
-                    assertAccount();
-                    preparedItems.push(await prepareWardrobeItemMedia(userId, action.payload as unknown as ClothingItem));
-                    assertAccount();
-                }
+                const MEDIA_PREPARE_CONCURRENCY = 3;
+                const preparedItems: ClothingItem[] = new Array(localWinsActions.length);
+                let nextIndex = 0;
+                const workerCount = Math.min(MEDIA_PREPARE_CONCURRENCY, localWinsActions.length);
+                await Promise.all(
+                    Array.from({ length: workerCount }, async () => {
+                        while (nextIndex < localWinsActions.length) {
+                            const index = nextIndex++;
+                            assertAccount();
+                            const prepared = await prepareWardrobeItemMedia(
+                                userId,
+                                localWinsActions[index].payload as unknown as ClothingItem
+                            );
+                            assertAccount();
+                            preparedItems[index] = prepared;
+                        }
+                    })
+                );
                 const rows = preparedItems.map((item) => {
                     return {
                         id: item.id,

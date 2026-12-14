@@ -132,3 +132,67 @@ it('photo scan uses the real classify-only service request and preserves the ori
   expect(result.current.results?.detectedItems[0]).toMatchObject({itemType:'jacket',frameImage:photo,detectionSources:['nvidia_classify']});
   expect(result.current.results?.detectedItems[0].cutoutImage).toBeUndefined();
 });
+
+it('native analyzeImage sends a compact <=768px JPEG preview to classifyOnly while keeping the untouched full-res file:// URI', async () => {
+  Object.defineProperty(Platform, 'OS', { configurable: true, value: 'ios' });
+  const manipulator = require('expo-image-manipulator');
+  const { commitScanReview } = require('../../src/services/scanReviews');
+  const resize = jest.fn();
+  const releaseFirst = jest.fn();
+  const releaseResized = jest.fn();
+  const releaseContext = jest.fn();
+  const saveAsync = jest.fn().mockResolvedValue({
+    uri: 'file:///cache/ImageManipulator/preview-768.jpg',
+    width: 576,
+    height: 768,
+    base64: 'compactPreviewBase64',
+  });
+  const renderAsync = jest
+    .fn()
+    .mockResolvedValueOnce({ width: 3024, height: 4032, saveAsync, release: releaseFirst })
+    .mockResolvedValueOnce({ width: 576, height: 768, saveAsync, release: releaseResized });
+  const manipulateSpy = jest
+    .spyOn(manipulator.ImageManipulator, 'manipulate')
+    .mockReturnValue({ resize, renderAsync, release: releaseContext });
+
+  try {
+    (ExternalAIService.classifyOnly as jest.Mock).mockResolvedValueOnce({
+      success: true,
+      imageUrl: 'data:image/jpeg;base64,compactPreviewBase64',
+      cutoutUrl: null,
+      steps: ['nvidia_classify'],
+      description: 'Crisp cotton shirt',
+      classification: {
+        category: 'shirt',
+        section: 'tops',
+        confidence: 0.94,
+        attributes: { color: 'white', material: 'cotton', style: 'classic' },
+      },
+    });
+
+    const fullResUri = 'file:///camera/fullres-48mp.heic';
+    const { result } = renderHook(() => useVideoAnalysis());
+    let ok = false;
+    await act(async () => {
+      ok = await result.current.analyzeImage(fullResUri);
+    });
+
+    expect(ok).toBe(true);
+    expect(resize).toHaveBeenCalledWith({ height: 768 });
+    expect(ExternalAIService.classifyOnly).toHaveBeenCalledWith('compactPreviewBase64');
+    expect(FileSystem.readAsStringAsync).not.toHaveBeenCalled();
+    expect(FileSystem.deleteAsync).toHaveBeenCalledWith('file:///cache/ImageManipulator/preview-768.jpg', {
+      idempotent: true,
+    });
+    expect(commitScanReview).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        detectedItems: [expect.objectContaining({ frameImage: 'data:image/jpeg;base64,compactPreviewBase64' })],
+      }),
+      undefined
+    );
+    expect(result.current.results?.detectedItems[0].frameImage).toBe(fullResUri);
+  } finally {
+    manipulateSpy.mockRestore();
+  }
+});

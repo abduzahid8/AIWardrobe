@@ -314,4 +314,54 @@ describe('processPendingActions — batch add_item upsert', () => {
         const upsertArg = mockUpsert.mock.calls[0][0];
         expect(upsertArg).toHaveLength(2);
     });
+
+    it('prepares local-wins media with bounded concurrency (<=3) and preserves row order', async () => {
+        jest.resetModules();
+        let active = 0;
+        let peak = 0;
+        const gates: Array<() => void> = [];
+        jest.doMock('../../src/services/wardrobeItemMedia', () => ({
+            prepareWardrobeItemMedia: jest.fn(async (_owner: string, item: ClothingItem) => {
+                active++;
+                peak = Math.max(peak, active);
+                await new Promise<void>((resolve) => {
+                    gates.push(() => {
+                        active--;
+                        resolve();
+                    });
+                });
+                return { ...item, imageUrl: `https://storage.test/${item.id}/original.jpg` };
+            }),
+        }));
+        const boundedProcess =
+            require('../../store/wardrobeSyncService').processPendingActions as typeof processPendingActions;
+
+        const items = Array.from({ length: 7 }, (_, idx) => makeItem(`item-${idx + 1}`));
+        const actions = items.map(makeAddAction);
+        mockSelect.mockReturnValue({
+            in: jest.fn().mockResolvedValue({ data: [], error: null }),
+        });
+        mockUpsert.mockResolvedValue({ data: null, error: null });
+
+        const pending = boundedProcess(actions, items);
+        while (gates.length < 3) {
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        }
+        expect(active).toBe(3);
+        expect(peak).toBe(3);
+
+        while (gates.length > 0) {
+            const next = gates.shift()!;
+            next();
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        }
+
+        const result = await pending;
+        expect(peak).toBe(3);
+        expect(result.processedIds).toEqual(actions.map((a) => a.id));
+        expect(mockUpsert).toHaveBeenCalledTimes(1);
+        expect(mockUpsert.mock.calls[0][0].map((r: { id: string }) => r.id)).toEqual(
+            items.map((i) => i.id)
+        );
+    });
 });

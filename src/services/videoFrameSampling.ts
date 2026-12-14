@@ -196,6 +196,8 @@ export function readVideoSampleTimes(uri: string, signal?: AbortSignal): Promise
   return withLoadedVideo(uri, signal, async (_player, duration) => videoSampleTimes(duration));
 }
 
+export const VIDEO_CLASSIFICATION_MAX_EDGE = 768;
+
 /** Android's deprecated thumbnail module selects keyframes; ExpoVideo selects closest frames. */
 export function readAccurateVideoFrames(uri: string, signal?: AbortSignal): Promise<VideoFrameSample[]> {
   return withLoadedVideo(uri, signal, async (player, duration) => {

@@ -151,7 +151,6 @@ const mapDigitizedItem = (raw: DigitizedWardrobeItemInput): DetectedItem => {
   };
 };
 
-
 export interface DetectedItem {
   reviewItemId?: string;
   itemType: string;
@@ -258,29 +257,49 @@ export const useVideoAnalysis = (): UseVideoAnalysisReturn => {
     }
     const timePoints = await readVideoSampleTimes(videoUri, signal);
     if (!current()) return [];
-    for (const time of timePoints) {
-      if (!current()) return [];
-      let thumbnailUri: string | undefined;
-      try {
-        setProgress(t('wardrobeVideo.extractingFrame', { index: frames.length + 1, count: timePoints.length }));
-        const { uri } = await VideoThumbnails.getThumbnailAsync(videoUri, { time, quality: 0.9 });
-        thumbnailUri = uri;
-        if (!current()) return [];
-        const base64 = await FileSystem.readAsStringAsync(uri, { encoding: 'base64' });
-        if (!current()) return [];
-        frames.push(base64);
-      } catch (error) {
-        console.warn(`Failed to extract frame at ${time}ms:`, error);
-      } finally {
-        // Results retain bytes, never this temporary file. This also runs when
-        // cancellation wins while thumbnail extraction or reading is pending.
-        if (thumbnailUri) {
-          try { await FileSystem.deleteAsync(thumbnailUri, { idempotent: true }); }
-          catch { logger.warn('Unable to remove temporary scan thumbnail'); }
+    setProgress(t('wardrobeVideo.extractingFrame', { index: 1, count: timePoints.length }));
+    const extracted = await Promise.all(
+      timePoints.map(async (time) => {
+        if (!current()) return null;
+        let thumbnailUri: string | undefined;
+        try {
+          const thumb = await VideoThumbnails.getThumbnailAsync(videoUri, { time, quality: 0.85 });
+          thumbnailUri = thumb?.uri;
+          if (!thumbnailUri || !current()) return null;
+          if (
+            typeof thumb.width === 'number' &&
+            typeof thumb.height === 'number' &&
+            Math.max(thumb.width, thumb.height) > CLASSIFICATION_PREVIEW_MAX_EDGE
+          ) {
+            const compact = await encodeCompactClassificationBase64(
+              thumbnailUri,
+              current,
+              thumb.width,
+              thumb.height,
+            );
+            return current() && compact ? compact : null;
+          }
+          const base64 = await FileSystem.readAsStringAsync(thumbnailUri, { encoding: 'base64' });
+          return current() ? base64 : null;
+        } catch (error) {
+          console.warn(`Failed to extract frame at ${time}ms:`, error);
+          return null;
+        } finally {
+          // Results retain bytes, never this temporary file. This also runs when
+          // cancellation wins while thumbnail extraction or reading is pending.
+          if (thumbnailUri) {
+            try { await FileSystem.deleteAsync(thumbnailUri, { idempotent: true }); }
+            catch { logger.warn('Unable to remove temporary scan thumbnail'); }
+          }
         }
-      }
+      })
+    );
+
+    if (!current()) return [];
+    for (const frame of extracted) {
+      if (frame) frames.push(frame);
     }
-    
+
     return frames;
   };
 
@@ -495,7 +514,7 @@ export const useVideoAnalysis = (): UseVideoAnalysisReturn => {
       if (Platform.OS === 'web') {
         base64 = imageUri; // Already base64 from web file picker
       } else {
-        base64 = await FileSystem.readAsStringAsync(imageUri, { encoding: 'base64' });
+        base64 = await encodeCompactClassificationBase64(imageUri, current);
       }
       
       if (!current()) return false;
@@ -508,8 +527,15 @@ export const useVideoAnalysis = (): UseVideoAnalysisReturn => {
       }
 
       const owner = authEvents.getUserId();
-      const review = Platform.OS === 'web' ? { detectedItems } : await commitScanReview(owner || '', { detectedItems }, options.queueId);
+      const committed = Platform.OS === 'web' ? { detectedItems } : await commitScanReview(owner || '', { detectedItems }, options.queueId);
       if (!current()) return false;
+      const preserveLocalUri = Platform.OS !== 'web' && /^(file|content):\/\//i.test(imageUri);
+      const review: AnalysisResult = preserveLocalUri
+        ? {
+            ...committed,
+            detectedItems: committed.detectedItems.map((item) => ({ ...item, frameImage: imageUri })),
+          }
+        : committed;
       setResults(review);
       return true;
     } catch (error: any) {

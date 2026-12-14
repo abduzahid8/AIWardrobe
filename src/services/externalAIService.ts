@@ -53,6 +53,28 @@ export interface DigitizeFramesBatchResponse {
 
 type ProcessingOperation = 'all' | 'classify' | 'studio_photo';
 
+
+export interface EnhancePhotoOptions {
+  dewrinkle?: boolean;
+  backgroundHex?: '#FFFFFF';
+  outputFormat?: 'jpeg' | 'png';
+  timeoutMs?: number;
+}
+
+export interface EnhancePhotoResult {
+  success: boolean;
+  enhancedImageDataUrl?: string;
+  mimeType?: 'image/jpeg' | 'image/png';
+  width?: number;
+  height?: number;
+  provider?: 'gemini' | 'replicate';
+  dewrinkled?: boolean;
+  backgroundHex?: '#FFFFFF';
+  latencyMs?: number;
+  error?: string;
+  failureKind?: 'network' | 'timeout' | 'provider';
+}
+
 const WARDROBE_FRAME_CHUNK_SIZE = 6;
 
 const createAbortError = (): Error =>
@@ -62,6 +84,24 @@ export const buildImageDataUrl = (imageBase64: string) =>
   imageBase64.startsWith('data:')
     ? imageBase64
     : `data:image/jpeg;base64,${imageBase64}`;
+
+function classifyFailureKind(error: any): 'network' | 'timeout' | 'provider' {
+  return /timeout|abort/i.test(error?.name || '') || /timeout/i.test(error?.message || '')
+    ? 'timeout'
+    : error?.name === 'FunctionsFetchError' || /network/i.test(error?.message || '')
+      ? 'network'
+      : 'provider';
+}
+
+async function throwEdgeFunctionError(operationName: string, error: any): Promise<never> {
+  console.error(`[ExternalAI] Edge Function error for ${operationName}:`, error);
+  // Supabase HTTP errors keep the server explanation in the response body.
+  if (error.context && typeof error.context.json === 'function') {
+    const details = await error.context.json().catch(() => null);
+    if (typeof details?.error === 'string') throw new Error(details.error);
+  }
+  throw error;
+}
 
 /** Bound the complete SDK call, including a stalled response body or auth refresh. */
 async function invokeWithDeadline(
@@ -178,13 +218,7 @@ async function invokeProcessingOperation(
     const { data, error } = await invokeWithDeadline({ image: imageBase64, operation }, operation === 'all' ? 180_000 : 60_000);
 
     if (error) {
-      console.error(`[ExternalAI] Edge Function error for ${operationName}:`, error);
-      // Supabase HTTP errors keep the server explanation in the response body.
-      if (error.context && typeof error.context.json === 'function') {
-        const details = await error.context.json().catch(() => null);
-        if (typeof details?.error === 'string') throw new Error(details.error);
-      }
-      throw error;
+      await throwEdgeFunctionError(operationName, error);
     }
 
     if (__DEV__) readinessLogger.debug(String(`[ExternalAI] ${operationName} response:`), [{
@@ -224,8 +258,7 @@ async function invokeProcessingOperation(
     return {
       success: false,
       errorMessage: error?.message || 'AI processing failed',
-      failureKind: /timeout|abort/i.test(error?.name || '') || /timeout/i.test(error?.message || '') ? 'timeout'
-        : error?.name === 'FunctionsFetchError' || /network/i.test(error?.message || '') ? 'network' : 'provider',
+      failureKind: classifyFailureKind(error),
       imageUrl: buildImageDataUrl(imageBase64),  // original photo is always preserved
       cutoutUrl: null,
       enhancedUrl: null,
@@ -239,6 +272,83 @@ async function invokeProcessingOperation(
 }
 
 export const ExternalAIService = {
+  async enhancePhoto(
+    imageBase64: string,
+    options?: EnhancePhotoOptions
+  ): Promise<EnhancePhotoResult> {
+    const startTime = Date.now();
+    if (!imageBase64 || !imageBase64.trim()) {
+      return {
+        success: false,
+        error: 'Missing image payload',
+        failureKind: 'provider',
+        latencyMs: 0,
+      };
+    }
+
+    const dewrinkle = options?.dewrinkle ?? true;
+    const backgroundHex = options?.backgroundHex ?? '#FFFFFF';
+    const outputFormat = options?.outputFormat ?? 'jpeg';
+    const timeoutMs = options?.timeoutMs ?? 60_000;
+
+    if (__DEV__) readinessLogger.debug(String('[ExternalAI] Starting enhance_photo...'), []);
+
+    try {
+      const { data, error } = await invokeWithDeadline(
+        {
+          image: imageBase64,
+          imageBase64,
+          operation: 'enhance_photo',
+          dewrinkle,
+          backgroundHex,
+          outputFormat,
+        },
+        timeoutMs
+      );
+
+      if (error) {
+        await throwEdgeFunctionError('enhance_photo', error);
+      }
+
+      const enhancedImageDataUrl =
+        typeof data?.enhancedImageDataUrl === 'string' && data.enhancedImageDataUrl
+          ? data.enhancedImageDataUrl
+          : typeof data?.enhancedUrl === 'string' && data.enhancedUrl
+            ? data.enhancedUrl
+            : undefined;
+
+      if (!data?.success || !enhancedImageDataUrl) {
+        throw new Error(data?.error || 'enhance_unavailable');
+      }
+
+      const latencyMs = typeof data.latencyMs === 'number' ? data.latencyMs : Date.now() - startTime;
+      const mimeType: 'image/jpeg' | 'image/png' =
+        data.mimeType === 'image/png' || enhancedImageDataUrl.startsWith('data:image/png')
+          ? 'image/png'
+          : 'image/jpeg';
+
+      return {
+        success: true,
+        enhancedImageDataUrl,
+        mimeType,
+        ...(typeof data.width === 'number' ? { width: data.width } : {}),
+        ...(typeof data.height === 'number' ? { height: data.height } : {}),
+        ...(data.provider === 'gemini' || data.provider === 'replicate' ? { provider: data.provider } : {}),
+        dewrinkled: typeof data.dewrinkled === 'boolean' ? data.dewrinkled : dewrinkle,
+        backgroundHex: '#FFFFFF',
+        latencyMs,
+      };
+    } catch (error: any) {
+      console.error('[ExternalAI] enhance_photo processing failed:', error?.message || error);
+      return {
+        success: false,
+        error: error?.message || 'enhance_unavailable',
+        failureKind: classifyFailureKind(error),
+        latencyMs: Date.now() - startTime,
+      };
+    }
+  },
+
   async processVideoFrames(frames: string[]): Promise<ProcessingResult[]> {
     if (frames.length < 1 || frames.length > 3 || frames.some(frame => !frame.trim())) {
       throw new Error('Invalid video frames');

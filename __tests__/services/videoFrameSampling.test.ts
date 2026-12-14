@@ -114,7 +114,7 @@ it('the exact-frame API uses seconds and encodes each native image while cleanin
   (ImageManipulator.manipulate as jest.Mock).mockReturnValue(context);
   const pending=readAccurateVideoFrames('file:///clip.mp4');events.sourceLoad({videoSource:{uri:'file:///clip.mp4'},duration:30});
   expect(await pending).toEqual([3000,15000,27000].map(timeMs=>({timeMs,base64:'encoded'})));
-  expect(player.generateThumbnailsAsync).toHaveBeenCalledWith([3,15,27],{maxWidth:1600,maxHeight:1600});
+  expect(player.generateThumbnailsAsync).toHaveBeenCalledWith([3,15,27],{maxWidth:768,maxHeight:768});
   expect(FileSystem.deleteAsync).toHaveBeenCalledTimes(3);expect(image.release).toHaveBeenCalledTimes(3);expect(context.release).toHaveBeenCalledTimes(3);
   thumbnails.forEach(thumbnail=>expect(thumbnail.release).toHaveBeenCalledTimes(1));expect(player.release).toHaveBeenCalledTimes(1);
 });

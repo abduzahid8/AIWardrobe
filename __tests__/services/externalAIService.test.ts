@@ -261,3 +261,123 @@ describe('digitizeWardrobeFrames batch contract', () => {
     jest.useRealTimers();
   });
 });
+
+describe('enhancePhoto contract', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  it('invokes ai-process enhance_photo with defaults and returns pure-white studio result', async () => {
+    mockedInvoke.mockResolvedValueOnce({
+      data: {
+        success: true,
+        enhancedImageDataUrl: 'data:image/jpeg;base64,/9j/enhanced==',
+        mimeType: 'image/jpeg',
+        width: 1500,
+        height: 2000,
+        provider: 'gemini',
+        dewrinkled: true,
+        backgroundHex: '#FFFFFF',
+        latencyMs: 3210,
+      },
+      error: null,
+    });
+
+    const result = await ExternalAIService.enhancePhoto('rawBase64Photo');
+    expect(mockedInvoke).toHaveBeenCalledWith('ai-process', {
+      signal: expect.anything(),
+      body: {
+        image: 'rawBase64Photo',
+        imageBase64: 'rawBase64Photo',
+        operation: 'enhance_photo',
+        dewrinkle: true,
+        backgroundHex: '#FFFFFF',
+        outputFormat: 'jpeg',
+      },
+    });
+    expect(result).toEqual({
+      success: true,
+      enhancedImageDataUrl: 'data:image/jpeg;base64,/9j/enhanced==',
+      mimeType: 'image/jpeg',
+      width: 1500,
+      height: 2000,
+      provider: 'gemini',
+      dewrinkled: true,
+      backgroundHex: '#FFFFFF',
+      latencyMs: 3210,
+    });
+  });
+
+  it('forwards custom options and respects custom timeoutMs deadline', async () => {
+    jest.useFakeTimers();
+    mockedInvoke.mockImplementationOnce(() => new Promise(() => {}));
+    const pending = ExternalAIService.enhancePhoto('photo', {
+      dewrinkle: false,
+      backgroundHex: '#FFFFFF',
+      outputFormat: 'png',
+      timeoutMs: 25_000,
+    });
+    await Promise.resolve();
+    expect(mockedInvoke).toHaveBeenCalledWith('ai-process', {
+      signal: expect.anything(),
+      body: {
+        image: 'photo',
+        imageBase64: 'photo',
+        operation: 'enhance_photo',
+        dewrinkle: false,
+        backgroundHex: '#FFFFFF',
+        outputFormat: 'png',
+      },
+    });
+    const signal = mockedInvoke.mock.calls[0][1].signal;
+    await jest.advanceTimersByTimeAsync(25_000);
+    const result = await pending;
+    expect(result).toMatchObject({
+      success: false,
+      failureKind: 'timeout',
+    });
+    expect(signal.aborted).toBe(true);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it.each([
+    ['FunctionsFetchError', 'network offline', 'network'],
+    ['TimeoutError', 'AI request timeout', 'timeout'],
+    ['Error', 'enhance_unavailable', 'provider'],
+  ] as const)('maps %s failure to failureKind=%s', async (name, message, expectedKind) => {
+    mockedInvoke.mockResolvedValueOnce({
+      data: null,
+      error: Object.assign(new Error(message), { name }),
+    });
+    const result = await ExternalAIService.enhancePhoto('photo');
+    expect(result).toMatchObject({
+      success: false,
+      error: message,
+      failureKind: expectedKind,
+    });
+  });
+
+  it('extracts Edge Function HTTP JSON error details and rejects empty payloads without network calls', async () => {
+    const empty = await ExternalAIService.enhancePhoto('   ');
+    expect(empty).toMatchObject({ success: false, failureKind: 'provider' });
+    expect(mockedInvoke).not.toHaveBeenCalled();
+
+    mockedInvoke.mockResolvedValueOnce({
+      data: null,
+      error: Object.assign(new Error('Edge Function returned a non-2xx status code'), {
+        context: { json: async () => ({ error: 'enhance_unavailable' }) },
+      }),
+    });
+    const httpErr = await ExternalAIService.enhancePhoto('photo');
+    expect(httpErr).toMatchObject({
+      success: false,
+      error: 'enhance_unavailable',
+      failureKind: 'provider',
+    });
+  });
+});

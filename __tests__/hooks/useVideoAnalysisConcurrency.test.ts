@@ -95,7 +95,7 @@ it('a thumbnail returned after cancellation is removed without reading or publis
   let request!: Promise<boolean>;
   act(() => { request = result.current.analyzeVideo('file:///cancelled.mp4'); });
   await act(async () => { for(let i=0;i<10;i++) await Promise.resolve(); });
-  expect(VideoThumbnails.getThumbnailAsync).toHaveBeenCalledTimes(1);
+  expect(VideoThumbnails.getThumbnailAsync).toHaveBeenCalledTimes(3);
   act(() => { result.current.reset(); });
   await act(async () => { thumbnail.resolve({ uri:'file:///temporary-thumbnail.jpg' }); expect(await request).toBe(false); });
   expect(FileSystem.deleteAsync).toHaveBeenCalledWith('file:///temporary-thumbnail.jpg', { idempotent:true });

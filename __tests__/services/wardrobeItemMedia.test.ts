@@ -36,3 +36,16 @@ test('failed media upload cannot return a prepared record',async()=>{
   (uploadWardrobeImage as jest.Mock).mockRejectedValueOnce(new Error('offline'));
   await expect(prepareWardrobeItemMedia(owner,item('file:///cache/photo.jpg'))).rejects.toThrow('offline');
 });
+test('distinct original and thumbnail upload in parallel without waiting sequentially',async()=>{
+  let resolveOriginal!:(url:string)=>void;
+  let resolveThumbnail!:(url:string)=>void;
+  const thumbCanonical=canonical.replace('original.jpg','thumbnail.png');
+  (uploadWardrobeImage as jest.Mock)
+    .mockImplementationOnce(()=>new Promise<string>(resolve=>{resolveOriginal=resolve;}))
+    .mockImplementationOnce(()=>new Promise<string>(resolve=>{resolveThumbnail=resolve;}));
+  const pending=prepareWardrobeItemMedia(owner,item('file:///cache/original.jpg','file:///cache/thumb.png'));
+  expect(uploadWardrobeImage).toHaveBeenCalledTimes(2);
+  resolveThumbnail(thumbCanonical);
+  resolveOriginal(canonical);
+  await expect(pending).resolves.toMatchObject({imageUrl:canonical,thumbnailUrl:thumbCanonical});
+});
