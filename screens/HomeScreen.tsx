@@ -18,7 +18,6 @@ import useAuthStore from '../store/auth';
 import { authEvents } from '../store/authEvents';
 import { LinearGradient } from "expo-linear-gradient";
 
-import { useVideoPlayer, VideoView } from 'expo-video';
 import * as Location from 'expo-location';
 import * as Haptics from 'expo-haptics';
 import Animated, {
@@ -37,13 +36,11 @@ import Config from '../src/config/env';
 
 import StreakBadge from '../components/StreakBadge';
 import useWardrobeStore from '../store/wardrobeStore';
-import { useShallow } from 'zustand/shallow';
 import useSubscriptionStore, { FREE_HOME_SWIPES_PER_DAY } from '../store/subscriptionStore';
 import { useSubscriptionGate } from '../src/hooks/useSubscriptionGate';
 import { CachedImage } from '../components/ui/CachedImage';
 
 import { supabase } from '../lib/supabase';
-import { quickSuggest } from '../src/services/suggestionEngine';
 import { useDailyAIOutfit } from '../hooks/useDailyAIOutfit';
 import { buildCatalogFamilyViews, selectCatalogVariant } from '../src/services/catalogFamilyView';
 import {selectEssentialShoppingMix,classifyUpperBodyItem} from '../src/services/homeShoppingSelection';
@@ -63,6 +60,7 @@ import {
   normalizeCatalogNameKey,
 } from '../src/utils/shopCatalogOrder';
 import { ExpoImage } from '../src/components/MediaImage';
+import { getThumbnailUrl } from '../src/utils/imageUrl';
 
 
 type EssentialAddState = 'adding' | 'added';
@@ -392,7 +390,7 @@ const DailyOutfitSection = React.memo(({
         key: d.id,
         items: collageItems.map((ci: any) => ({
           id: ci.id,
-          image: ci.image,
+          image: typeof ci.image === 'string' ? (getThumbnailUrl(ci.image) || ci.image) : ci.image,
           category: ci.macroCategory,
           name: ci.name,
           isShopItem: ci.isShopItem === true,
@@ -719,6 +717,46 @@ const DailyOutfitSection = React.memo(({
   );
 });
 
+// Isolated hero video player — lazy-loads `expo-video` and the video asset
+// only when the hero card is focused & past first paint, keeping cold-start
+// JS evaluation and native AVPlayer initialization off the critical path.
+const HeroLookVideo = React.memo(() => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { useVideoPlayer, VideoView } = require('expo-video') as typeof import('expo-video');
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const source = require('../assets/videos/nux_men_o.mp4');
+  const player = useVideoPlayer(source, (p) => {
+    p.loop = true;
+    p.muted = true;
+    try {
+      p.play();
+    } catch (error) {
+      logger.warn('Unable to play hero video', error);
+    }
+  });
+
+  useEffect(() => {
+    return () => {
+      try {
+        player.pause();
+      } catch (error) {
+        logger.warn('Unable to pause hero video', error);
+      }
+    };
+  }, [player]);
+
+  return (
+    <VideoView
+      style={StyleSheet.absoluteFill}
+      player={player}
+      allowsPictureInPicture={false}
+      contentFit="cover"
+      pointerEvents="none"
+    />
+  );
+});
+HeroLookVideo.displayName = 'HeroLookVideo';
+
 // ============================================
 // MAIN COMPONENT
 // ============================================
@@ -742,33 +780,23 @@ const HomeScreen = () => {
     };
   }, []);
 
-  // Prepare the original hero video as part of Home, before splash reveal.
-  const player = useVideoPlayer(require("../assets/videos/nux_men_o.mp4"), (player) => {
-    player.loop = true;
-    player.muted = true;
-  });
+  // Mount the hero video lazily after first frame while Home is focused,
+  // and unmount on blur to free video decoder memory on hidden tabs.
+  const [heroVideoReady, setHeroVideoReady] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
       let active = true;
       const timer = setTimeout(() => {
         if (!active) return;
-        try {
-          player.play();
-        } catch (error) {
-          logger.warn('Unable to play hero video', error);
-        }
+        setHeroVideoReady(true);
       }, 350);
       return () => {
         active = false;
         clearTimeout(timer);
-        try {
-          player.pause();
-        } catch (error) {
-          logger.warn('Unable to pause hero video', error);
-        }
+        setHeroVideoReady(false);
       };
-    }, [player])
+    }, [])
   );
 
   // State
@@ -782,12 +810,8 @@ const HomeScreen = () => {
   const [loadingWeather, setLoadingWeather] = useState(() => !!Config.weather.apiKey);
   const [greeting, setGreeting] = useState(t('common.goodMorning'));
 
-  // Wardrobe store data for core loop — useShallow handles snapshot caching
-  // correctly in Zustand v5, preventing the React 18 "getSnapshot should be
-  // cached" warning that fires when a selector returns a new object each call.
-  const { items, wearLogs } = useWardrobeStore(
-    useShallow((state) => ({ items: state.items, wearLogs: state.wearLogs }))
-  );
+  // Wardrobe store items for core loop
+  const items = useWardrobeStore((state) => state.items);
 
   // Daily AI outfits — one batch per category, regenerates once per calendar day.
   // Each Home section feeds its own category in so the AI styles its variants
@@ -847,18 +871,6 @@ const HomeScreen = () => {
       active = false;
     };
   }, [isFocused]);
-
-  // Today's Look Suggestion
-  const todaysOutfit = useMemo(() => {
-    if (items.length >= 3) {
-      // Use quickSuggest for a real outfit
-      const engineWeather = weatherForAI
-        ? { temp: weatherForAI.temp, condition: weatherForAI.condition }
-        : undefined;
-      return quickSuggest(items, wearLogs, engineWeather);
-    }
-    return null;
-  }, [items, wearLogs, weatherForAI]);
 
   // Determine greeting based on time
   useEffect(() => {
@@ -1161,6 +1173,7 @@ const HomeScreen = () => {
               style={styles.weatherIcon as any}
               contentFit="contain"
               cachePolicy="memory-disk"
+              allowDownscaling
               accessibilityLabel={`Weather icon: ${weather.description}`}
             />
             <View style={styles.weatherInfo}>
@@ -1195,13 +1208,7 @@ const HomeScreen = () => {
           style={styles.heroCard}
           contentStyle={styles.heroContent}
         >
-          <VideoView
-            style={StyleSheet.absoluteFill}
-            player={player}
-            allowsPictureInPicture={false}
-            contentFit="cover"
-            pointerEvents="none"
-          />
+          {heroVideoReady && isFocused ? <HeroLookVideo /> : null}
           {/* Overlay with info */}
           <LinearGradient
             colors={['transparent', 'rgba(0,0,0,0.8)']}
@@ -1229,7 +1236,7 @@ const HomeScreen = () => {
         </TouchableOpacity>
       </Animated.View>
     );
-  }, [items, wearLogs, todaysOutfit, isReducedMotionEnabled, t, navigation, requireCreateOutfit]);
+  }, [heroVideoReady, isFocused, isReducedMotionEnabled, t, navigation, requireCreateOutfit]);
 
   // ── AI outfit → tiles (2-per-row grid) ──────────────────────────────────
   // Cold / rainy / windy season: 4 tiles (outerwear + top + bottom + shoes)
@@ -1286,7 +1293,7 @@ const HomeScreen = () => {
           </View>
         ) : (
           <View style={styles.gridContainer}>
-            {essentialsItems.map((item) => {
+            {essentialsItems.map((item, idx) => {
               const addState = essentialAddStates[item.id];
               const isAdding = addState === 'adding';
               // Treat wardrobe-owned products as added even after remount.
@@ -1305,7 +1312,13 @@ const HomeScreen = () => {
                   radius={16}
                 >
                   <View style={styles.gridImageWrapper}>
-                    <CachedImage uri={typeof item.imageUrl === 'string' ? item.imageUrl : ''} style={styles.gridImage} contentFit="contain" fadeIn={false} />
+                    <CachedImage
+                      uri={typeof item.imageUrl === 'string' ? (getThumbnailUrl(item.imageUrl) || item.imageUrl) : ''}
+                      style={styles.gridImage}
+                      contentFit="contain"
+                      fadeIn={false}
+                      priority={idx < 4 ? 'high' : 'normal'}
+                    />
                     <View style={styles.gridImageOverlay} pointerEvents="none">
                       {isAdded ? (
                         <View style={styles.itemAddedBadge}>
@@ -1919,6 +1932,7 @@ const styles = StyleSheet.create({
   heroContent: {
     padding: 0,
     flex: 1,
+    backgroundColor: '#132238',
   },
   heroVideo: {
     flex: 1,

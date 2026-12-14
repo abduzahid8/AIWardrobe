@@ -57,7 +57,9 @@ import { calculateStreak } from '../store/slices/helpers';
 import { CalendarReadNotice } from '../features/calendar/components/CalendarReadNotice';
 import { readCalendarLogs } from '../src/services/calendarStorage';
 import { OCCASIONS, type OutfitLog } from '../features/calendar/types';
-import { Image, ExpoImage } from '../src/components/MediaImage';
+import { ExpoImage } from '../src/components/MediaImage';
+import { getThumbnailUrl, getMediumImageUrl, getMiniImageUrl } from '../src/utils/imageUrl';
+import { compactClothingImage } from '../src/utils/closetItem';
 
 
 const { height } = Dimensions.get('window');
@@ -397,9 +399,11 @@ const MenuRow = React.memo(function MenuRow({
 // expo-image memory-disk, FlatList virtualization below.
 const LookCard = React.memo(function LookCard({
   outfit,
+  index,
   onPreview,
 }: {
   outfit: SavedOutfit;
+  index: number;
   onPreview: (outfit: SavedOutfit) => void;
 }) {
   const { D, styles } = useLeafAssets();
@@ -422,10 +426,16 @@ const LookCard = React.memo(function LookCard({
       <View style={styles.lookCard}>
         {outfit.image !== undefined ? (
           <ExpoImage
-            source={typeof outfit.image === 'number' ? outfit.image : { uri: outfit.image as string }}
+            source={
+              typeof outfit.image === 'number'
+                ? outfit.image
+                : { uri: getThumbnailUrl(outfit.image as string) || (outfit.image as string) }
+            }
             style={styles.lookImage}
             contentFit="cover"
             cachePolicy="memory-disk"
+            allowDownscaling
+            priority={index < 3 ? 'high' : 'normal'}
             recyclingKey={typeof outfit.image === 'string' ? outfit.image : undefined}
           />
         ) : (
@@ -714,9 +724,10 @@ const ProfileScreen = () => {
       [...wardrobeItems]
         .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
         .map((item) => {
+          const compact = compactClothingImage(item);
           const image =
-            typeof item.imageUrl === 'string' && item.imageUrl.length > 0
-              ? item.imageUrl
+            typeof compact === 'string' && compact.length > 0
+              ? compact
               : undefined;
           const label = (
             typeof item.name === 'string' && item.name.length > 0
@@ -747,7 +758,9 @@ const ProfileScreen = () => {
     // the live catalog (we keep the like-time snapshot).
     const shopMapped: SavedOutfit[] = savedShopItems.map((item) => {
       const image =
-        typeof item.imageUrl === 'string' && item.imageUrl.length > 0 ? item.imageUrl : undefined;
+        typeof item.imageUrl === 'string' && item.imageUrl.length > 0
+          ? (getThumbnailUrl(item.imageUrl) || item.imageUrl)
+          : undefined;
       const price =
         typeof item.price === 'number' && Number.isFinite(item.price) ? item.price : undefined;
       return {
@@ -1184,8 +1197,8 @@ const ProfileScreen = () => {
     setPreviewLook(outfit);
   }, []);
 
-  const renderLookItem = useCallback(({ item }: { item: SavedOutfit }) => (
-    <LookCard outfit={item} onPreview={handlePreviewLook} />
+  const renderLookItem = useCallback(({ item, index }: { item: SavedOutfit; index: number }) => (
+    <LookCard outfit={item} index={index} onPreview={handlePreviewLook} />
   ), [handlePreviewLook]);
 
   const lookKeyExtractor = useCallback((item: SavedOutfit) => item._id, []);
@@ -1199,6 +1212,10 @@ const ProfileScreen = () => {
   }, []);
 
   const savedProducts = useMemo(() => outfits.filter((item) => item.isShop), [outfits]);
+  const visibleSavedProducts = useMemo(
+    () => savedProducts.slice(0, visibleLookCount),
+    [savedProducts, visibleLookCount],
+  );
 
   const renderLooksContent = () => {
     if (savedProducts.length === 0) {
@@ -1232,7 +1249,7 @@ const ProfileScreen = () => {
 
     return (
       <FlatList
-        data={savedProducts.slice(0, visibleLookCount)}
+        data={visibleSavedProducts}
         renderItem={renderLookItem}
         keyExtractor={lookKeyExtractor}
         getItemLayout={lookGetItemLayout}
@@ -1241,7 +1258,7 @@ const ProfileScreen = () => {
         contentContainerStyle={styles.lookRow}
         initialNumToRender={4}
         maxToRenderPerBatch={4}
-        windowSize={3}
+        windowSize={5}
         updateCellsBatchingPeriod={50}
         removeClippedSubviews={Platform.OS === 'android'}
         onEndReached={handleLookEndReached}
@@ -1304,7 +1321,7 @@ const ProfileScreen = () => {
                   {day.items.slice(0, 4).map((item) => (
                     <CachedImage
                       key={`${day.date}-${item.id}`}
-                      uri={item.image}
+                      uri={getMiniImageUrl(item.image) || item.image}
                       style={styles.tripDayThumb}
                       contentFit="cover"
                       showLoader={false}
@@ -1330,7 +1347,7 @@ const ProfileScreen = () => {
                 {tripPackingList.slice(0, 8).map((item) => (
                   <View key={item.id} style={styles.packingItem}>
                     <CachedImage
-                      uri={item.image}
+                      uri={getMiniImageUrl(item.image) || item.image}
                       style={styles.packingThumb}
                       contentFit="cover"
                       showLoader={false}
@@ -1499,7 +1516,7 @@ const ProfileScreen = () => {
                   style={styles.avatarRing}
                 >
                   {userAvatar ? (
-                    <CachedImage uri={userAvatar} requestHeaders={privateAvatarHeaders} cachePolicy="memory" style={styles.avatarImage} contentFit="cover" fadeIn={false} />
+                    <CachedImage uri={userAvatar} requestHeaders={privateAvatarHeaders} cachePolicy="memory" priority="high" style={styles.avatarImage} contentFit="cover" fadeIn={false} />
                   ) : (
                     <View style={[styles.avatarImage, styles.avatarPlaceholder]}>
                       <Ionicons name="person" size={46} color={D.white} />
@@ -1878,6 +1895,7 @@ const ProfileScreen = () => {
                       uri={(editAvatar || userAvatar) as string}
                       requestHeaders={editAvatar ? undefined : privateAvatarHeaders}
                       cachePolicy="memory"
+                      priority="high"
                       style={styles.sheetAvatar}
                       contentFit="cover"
                       fadeIn={false}
@@ -1997,14 +2015,17 @@ const ProfileScreen = () => {
 
                 {/* Hero: full outfit collage or try-on result */}
                 {previewLook.image !== undefined ? (
-                  <Image
+                  <ExpoImage
                     source={
                       typeof previewLook.image === 'number'
                         ? previewLook.image
-                        : { uri: previewLook.image as string }
+                        : { uri: getMediumImageUrl(previewLook.image as string) || (previewLook.image as string) }
                     }
                     style={styles.previewImage}
-                    resizeMode="cover"
+                    contentFit="cover"
+                    cachePolicy="memory-disk"
+                    allowDownscaling
+                    priority="high"
                   />
                 ) : (
                   <View style={styles.previewCollage}>
@@ -2051,14 +2072,15 @@ const ProfileScreen = () => {
                           >
                             <View style={styles.previewPieceThumb}>
                               {typeof piece.image === 'number' ? (
-                                <Image
+                                <ExpoImage
                                   source={piece.image}
                                   style={styles.previewPieceImage}
-                                  resizeMode="contain"
+                                  contentFit="contain"
+                                  allowDownscaling
                                 />
                               ) : (
                                 <CachedImage
-                                  uri={piece.image as string}
+                                  uri={getMiniImageUrl(piece.image as string) || (piece.image as string)}
                                   style={styles.previewPieceImage}
                                   contentFit="contain"
                                   fadeIn={false}

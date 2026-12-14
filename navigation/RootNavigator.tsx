@@ -258,23 +258,29 @@ const RootNavigator = () => {
         }
       }, 250);
 
-      // Warm non-Home tab caches (Inspo catalog/capsules/hero, Closet + Inspo
-      // images) on idle so the first visit to each tab finds warm caches
-      // instead of freezing on cold queries + image decode. Deferred well
-      // past first frame; staggered inside the service; never throws.
-      const prewarmTimer = setTimeout(() => {
-        import('../src/services/tabPrewarmService').then(({ prewarmTabs }) => {
-          prewarmTabs().catch(() => {});
-        }).catch(() => {});
-      }, 2500);
-
       return () => {
         cancelIdleTasks.forEach(cancel => cancel());
         clearTimeout(backgroundTimer);
-        clearTimeout(prewarmTimer);
       };
     }
   }, [isAppReady, isInitialized, isLanguageInitialized]);
+
+  useEffect(() => {
+    if (!isAppReady || !isInitialized || !isLanguageInitialized || !isAuthenticated || !hasCompletedOnboarding) return;
+    // Warm non-Home tab caches (Inspo catalog/capsules/hero, Closet + Inspo
+    // images) shortly after first frame so the first visit to each tab finds
+    // warm caches instead of cold queries + image decode. Staggered inside
+    // the service; never throws; skipped while logged out or in onboarding.
+    const prewarmTimer = setTimeout(() => {
+      import('../src/services/tabPrewarmService').then(({ prewarmTabs }) => {
+        prewarmTabs().catch(() => {});
+      }).catch(() => {});
+    }, 600);
+
+    return () => {
+      clearTimeout(prewarmTimer);
+    };
+  }, [isAppReady, isInitialized, isLanguageInitialized, isAuthenticated, hasCompletedOnboarding]);
 
   useEffect(() => {
     if (!isAppReady || !isAuthenticated || !hasCompletedOnboarding) return;

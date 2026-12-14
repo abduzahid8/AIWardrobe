@@ -9,7 +9,6 @@ import { OutfitCollagePreview } from '../components/ui/OutfitCollagePreview';
 import { WardrobeCapacityNotice } from '../components/WardrobeCapacityNotice';
 import { TrialCountdownBanner } from '../components/TrialCountdownBanner';
 import GenerateOutfitButton from '../features/outfit-generator/components/GenerateOutfitButton';
-import { useVideoPlayer, VideoView } from 'expo-video';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useIsFocused } from '@react-navigation/native';
@@ -66,6 +65,7 @@ import { ExternalAIService } from '../src/services/externalAIService';
 import { BASIC_CLOTHING_ITEMS } from '../data/basicClothingItems';
 import { ClosetClothingItem } from '../features/outfit-generator/types';
 import { toClosetItem, compactClothingImage } from '../src/utils/closetItem';
+import { getThumbnailUrl, getMiniImageUrl } from '../src/utils/imageUrl';
 import { createLogger } from '../src/utils/logger';
 import { useTranslation } from 'react-i18next';
 import { perfMark, perfMeasure, perfAction, perfScreenReady } from '../src/utils/perf';
@@ -231,22 +231,26 @@ const FilterChip = ({
 // Premium Clothing Grid Item
 const ClothingGridItem = React.memo(({
     item,
+    index,
     onPress,
     onGenerateOutfit,
     isAnchorSelected,
     t
 }: {
     item: ClothingItem;
+    index: number;
     onPress: () => void;
     onGenerateOutfit?: (item: ClothingItem) => void;
     isAnchorSelected?: boolean;
     t: (key: string) => string;
 }) => {
-    const imageUrl = compactClothingImage(item);
-    let finalImageSource: string | null = imageUrl || null;
+    const rawImageUrl = compactClothingImage(item);
+    let finalImageSource: string | null = rawImageUrl
+        ? (rawImageUrl.startsWith('http') ? (getThumbnailUrl(rawImageUrl) || rawImageUrl) : rawImageUrl)
+        : null;
 
-    if (imageUrl && imageUrl.startsWith('basic_clothing_')) {
-        const basicId = imageUrl.replace('basic_clothing_', '');
+    if (rawImageUrl && rawImageUrl.startsWith('basic_clothing_')) {
+        const basicId = rawImageUrl.replace('basic_clothing_', '');
         const basicItem = BASIC_CLOTHING_ITEMS.find(b => b.id === basicId);
         if (basicItem && basicItem.image) {
             finalImageSource = basicItem.image;
@@ -275,6 +279,8 @@ const ClothingGridItem = React.memo(({
                             style={styles.itemImage}
                             contentFit="cover"
                             cachePolicy="memory-disk"
+                            allowDownscaling
+                            priority={index < 6 ? 'high' : 'normal'}
                             recyclingKey={finalImageSource}
                         />
                     ) : (
@@ -302,30 +308,30 @@ const ClothingGridItem = React.memo(({
         prevProps.item.thumbnailUrl === nextProps.item.thumbnailUrl &&
         prevProps.item.category === nextProps.item.category &&
         prevProps.item.color === nextProps.item.color &&
+        prevProps.index === nextProps.index &&
         prevProps.isAnchorSelected === nextProps.isAnchorSelected &&
         prevProps.onGenerateOutfit === nextProps.onGenerateOutfit
     );
 });
 
-// Component to handle video play state and memory cleanup
-const ClosetVideoPlayer = React.memo(() => {
-    const isFocused = useIsFocused();
-    const player = useVideoPlayer(require('../assets/videos/closet.mov'), (player) => {
-        player.loop = true;
-        player.muted = true;
+// Lazy-loaded video player — only evaluates `expo-video` and `closet.mov`
+// when Closet is focused AND empty.
+const ClosetVideoPlayerInner = React.memo(() => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { useVideoPlayer, VideoView } = require('expo-video') as typeof import('expo-video');
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const source = require('../assets/videos/closet.mov');
+    const player = useVideoPlayer(source, (p) => {
+        p.loop = true;
+        p.muted = true;
+        try { p.play(); } catch (e) { }
     });
 
     useEffect(() => {
-        if (isFocused) {
-            try { player.play(); } catch (e) { }
-        } else {
+        return () => {
             try { player.pause(); } catch (e) { }
-        }
-    }, [isFocused, player]);
-
-    if (!isFocused) {
-        return null; // Unmount native view to free video decoder memory on hidden tabs
-    }
+        };
+    }, [player]);
 
     return (
         <VideoView
@@ -335,6 +341,16 @@ const ClosetVideoPlayer = React.memo(() => {
             contentFit="contain"
         />
     );
+});
+ClosetVideoPlayerInner.displayName = 'ClosetVideoPlayerInner';
+
+// Component to handle video play state and memory cleanup
+const ClosetVideoPlayer = React.memo(() => {
+    const isFocused = useIsFocused();
+    if (!isFocused) {
+        return null; // Unmount native view & player to free video decoder memory on hidden tabs
+    }
+    return <ClosetVideoPlayerInner />;
 });
 
 const MyClosetScreen = () => {
@@ -569,15 +585,26 @@ const MyClosetScreen = () => {
         }
     }, [gridItemById, navigation]);
 
-    const renderGridItem = useCallback(({ item }: { item: ClothingItem }) => (
+    const renderGridItem = useCallback(({ item, index }: { item: ClothingItem; index: number }) => (
         <ClothingGridItem
             item={item}
+            index={index}
             onPress={() => handleGridPress(item)}
             onGenerateOutfit={handleGenerateOutfit}
             isAnchorSelected={false}
             t={t}
         />
     ), [handleGridPress, handleGenerateOutfit, t]);
+
+    const gridKeyExtractor = useCallback((item: ClothingItem, index: number) => item._id || item.id || String(index), []);
+    const collectionKeyExtractor = useCallback((item: Outfit) => item.id, []);
+    const renderCollectionItem = useCallback(({ item: outfit }: { item: Outfit }) => (
+        <MemoCollectionCard
+            outfit={outfit}
+            items={collageByOutfitId.get(outfit.id) ?? []}
+            onPress={handleOutfitPress}
+        />
+    ), [collageByOutfitId, handleOutfitPress]);
 
     // 2-col grid: cell width = (screen - 32 padding - 12 gutter) / 2,
     // image is 3:4 portrait → row height is deterministic for virtualization.
@@ -587,6 +614,16 @@ const MyClosetScreen = () => {
         const row = Math.floor(index / 2);
         return { length: cellHeight, offset: cellHeight * row, index };
     }, []);
+
+    // 2-col collection grid: outfitCard has aspectRatio 0.8 + margin 6.
+    const collectionGetItemLayout = useCallback((_data: unknown, index: number) => {
+        const cellWidth = (width - 32) / 2 - 12;
+        const rowHeight = Math.ceil(cellWidth / 0.8 + 12);
+        const row = Math.floor(index / 2);
+        return { length: rowHeight, offset: rowHeight * row, index };
+    }, []);
+
+    const listFooterElement = useMemo(() => <View style={{ height: 100 }} />, []);
 
     // AI Studio Upload & Auto-Generate Logic (Serverless - External AI)
     const pickImage = async (useCamera = false) => {
@@ -1200,7 +1237,7 @@ const MyClosetScreen = () => {
                             </ScrollView>
                             <FlatList
                                 data={visibleSavedOutfits}
-                                keyExtractor={(item) => item.id}
+                                keyExtractor={collectionKeyExtractor}
                                 numColumns={2}
                                 contentContainerStyle={styles.scrollContent}
                                 showsVerticalScrollIndicator={false}
@@ -1208,19 +1245,14 @@ const MyClosetScreen = () => {
                                 // (iOS standard behavior — previously trapped).
                                 keyboardDismissMode="on-drag"
                                 removeClippedSubviews={Platform.OS === 'android'}
-                                maxToRenderPerBatch={10}
+                                maxToRenderPerBatch={6}
                                 updateCellsBatchingPeriod={50}
-                                initialNumToRender={8}
-                            windowSize={5}
-                            renderItem={({ item: outfit }) => (
-                                <MemoCollectionCard
-                                    outfit={outfit}
-                                    items={collageByOutfitId.get(outfit.id) ?? []}
-                                    onPress={handleOutfitPress}
-                                />
-                            )}
-                            ListFooterComponent={<View style={{ height: 100 }} />}
-                        />
+                                initialNumToRender={6}
+                                windowSize={5}
+                                getItemLayout={collectionGetItemLayout}
+                                renderItem={renderCollectionItem}
+                                ListFooterComponent={listFooterElement}
+                            />
                         </>
                     ) : (
                         <View style={styles.emptyStateContainer}>
@@ -1267,7 +1299,7 @@ const MyClosetScreen = () => {
                 ) : (
                     <FlatList
                         data={filteredItems}
-                        keyExtractor={(item, index) => item._id || item.id || String(index)}
+                        keyExtractor={gridKeyExtractor}
                         numColumns={2}
                         contentContainerStyle={styles.scrollContent}
                         showsVerticalScrollIndicator={false}
@@ -1277,13 +1309,13 @@ const MyClosetScreen = () => {
                         // removeClippedSubviews on iOS unmounts cells during
                         // fast scroll → blank flashes. Android-only.
                         removeClippedSubviews={Platform.OS === 'android'}
-                        maxToRenderPerBatch={10}
+                        maxToRenderPerBatch={8}
                         updateCellsBatchingPeriod={50}
                         initialNumToRender={8}
                         windowSize={5}
                         getItemLayout={gridGetItemLayout}
                         renderItem={renderGridItem}
-                        ListFooterComponent={<View style={{ height: 100 }} />}
+                        ListFooterComponent={listFooterElement}
                     />
                 )}
 
@@ -1376,13 +1408,15 @@ const MyClosetScreen = () => {
                                                                     style={styles.previewPieceImage}
                                                                     contentFit="contain"
                                                                     cachePolicy="memory-disk"
+                                                                    allowDownscaling
                                                                 />
                                                             ) : (
                                                                 <Image
-                                                                    source={{ uri: piece.image as string }}
+                                                                    source={{ uri: getMiniImageUrl(piece.image as string) || (piece.image as string) }}
                                                                     style={styles.previewPieceImage}
                                                                     contentFit="contain"
                                                                     cachePolicy="memory-disk"
+                                                                    allowDownscaling
                                                                     recyclingKey={typeof piece.image === 'string' ? piece.image : undefined}
                                                                 />
                                                             )}

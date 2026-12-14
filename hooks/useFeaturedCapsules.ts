@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
-import { getMediumImageUrl } from '../src/utils/imageUrl';
+import { getThumbnailUrl } from '../src/utils/imageUrl';
 
 // ── Module-level cache ───────────────────────────────────────────────────
 // Capsule data rarely changes — persist across tab switches to avoid
@@ -64,7 +64,7 @@ function rowToCapsule(row: Record<string, any>): FeaturedCapsule {
         id:       row.id,
         title:    row.title,
         subtitle: row.subtitle ?? undefined,
-        imageUrl: getMediumImageUrl(repairDeletedCapsuleUrl(row.image_url)),
+        imageUrl: getThumbnailUrl(repairDeletedCapsuleUrl(row.image_url)),
         linkUrl:  row.link_url ?? undefined,
     };
 }
@@ -92,6 +92,11 @@ async function loadFeaturedCapsules(): Promise<FeaturedCapsule[]> {
     } finally {
         capsulesInflight = null;
     }
+}
+
+/** Read the warm capsules cache without triggering any network fetch. */
+export function getCachedFeaturedCapsules(): FeaturedCapsule[] {
+    return capsulesCache?.items ?? [];
 }
 
 /**

@@ -23,17 +23,39 @@ import {
     prefetchShopCatalog,
     getCachedShopCatalog,
 } from '../../hooks/useShopCatalog';
-import { prefetchFeaturedCapsules } from '../../hooks/useFeaturedCapsules';
+import {
+    prefetchFeaturedCapsules,
+    getCachedFeaturedCapsules,
+} from '../../hooks/useFeaturedCapsules';
+import useAuthStore from '../../store/auth';
+import { authEvents } from '../../store/authEvents';
 import useWardrobeStore from '../../store/wardrobeStore';
 import { createLogger } from '../utils/logger';
 import { ExpoImage } from '../components/MediaImage';
 import { loadStylistCatalogInventory } from './stylistCatalogInventory';
+import { wardrobeMediaReference } from './wardrobeMedia';
+import { compactClothingImage } from '../utils/closetItem';
+import { getThumbnailUrl } from '../utils/imageUrl';
 
 
 const logger = createLogger('TabPrewarm');
 
+const MAX_PREWARM_IMAGES = 24;
+const PREFETCH_BATCH_SIZE = 6;
+
 let dataPrewarmed = false;
 let imagesPrewarmed = false;
+
+authEvents.onLogout(() => {
+    dataPrewarmed = false;
+    imagesPrewarmed = false;
+});
+
+/** Reset internal one-shot flags (for unit tests). */
+export function __resetTabPrewarmForTests(): void {
+    dataPrewarmed = false;
+    imagesPrewarmed = false;
+}
 
 const isValidImageUrl = (v: unknown): v is string =>
     typeof v === 'string' && v.length > 0 && v.startsWith('http');
@@ -49,32 +71,70 @@ async function prewarmGuideHero(): Promise<void> {
 
 async function prewarmImages(): Promise<void> {
     try {
+        const authState = useAuthStore.getState();
+        const session = authState.session;
+        const isAuthed = Boolean(
+            authState.isAuthenticated &&
+            session?.user?.id &&
+            session.access_token &&
+            authEvents.canApplyToUser(session.user.id)
+        );
+        const currentUserId = isAuthed ? session!.user.id : null;
+        const authRevision = authEvents.getRevision();
+
         const urls: string[] = [];
         const seen = new Set<string>();
-        const push = (u: unknown) => {
-            if (urls.length >= 24) return;
-            if (isValidImageUrl(u) && !seen.has(u)) {
-                seen.add(u);
-                urls.push(u);
-            }
+        const push = (raw: unknown) => {
+            if (urls.length >= MAX_PREWARM_IMAGES) return;
+            if (!isValidImageUrl(raw)) return;
+            const isPrivateWardrobe = Boolean(wardrobeMediaReference(raw));
+            if (isPrivateWardrobe && !isAuthed) return;
+            const normalized = isPrivateWardrobe ? raw : (getThumbnailUrl(raw) || raw);
+            if (!isValidImageUrl(normalized) || seen.has(normalized)) return;
+            seen.add(normalized);
+            urls.push(normalized);
         };
 
-        // Closet grid — first cells the user sees.
-        for (const item of useWardrobeStore.getState().items.slice(0, 8)) {
-            push((item as any)?.thumbnailUrl ?? (item as any)?.imageUrl);
-        }
-        // Inspo capsules + shop grid head.
-        for (const item of getCachedShopCatalog({ category: 'all', source: 'all' }).slice(0, 8)) {
-            push((item as any)?.imageUrl);
-        }
-        for (const item of getCachedShopCatalog({ category: 'outfits', source: 'all' }).slice(0, 4)) {
-            push((item as any)?.imageUrl);
+        // Closet grid — first cells the user sees (only when authenticated & owner-matched).
+        if (isAuthed && currentUserId) {
+            for (const item of useWardrobeStore.getState().items.slice(0, 8)) {
+                if (item.userId && item.userId !== currentUserId) continue;
+                push(compactClothingImage(item as any));
+            }
         }
 
+        // Home + Inspo discovery shop grid head (matches useShopCatalog({ discovery: true })).
+        for (const item of getCachedShopCatalog({ category: 'all', source: 'all', discovery: true }).slice(0, 8)) {
+            push((item as any)?.imageUrl);
+        }
+        for (const cat of ['tops', 'bottoms', 'shoes'] as const) {
+            for (const item of getCachedShopCatalog({ category: cat, source: 'all', discovery: true }).slice(0, 4)) {
+                push((item as any)?.imageUrl);
+            }
+        }
+        // Featured capsules + guide hero.
+        for (const capsule of getCachedFeaturedCapsules().slice(0, 4)) {
+            push(capsule?.imageUrl);
+        }
+        const guideHero = getCachedGuideContent()?.hero_image_url;
+        if (guideHero) push(guideHero);
+
         if (urls.length === 0) return;
-        // Same memory-disk policy CachedImage reads, so first render hits cache.
-        await ExpoImage.prefetch(urls, 'memory-disk');
-        logger.debug('Prewarmed images', { count: urls.length });
+
+        // Prefetch in bounded concurrency batches (6 at a time) so we never
+        // flood the network. ExpoImage.prefetch routes through MediaImage.tsx
+        // (prefetchMediaImages) for owner-isolated auth headers.
+        let prefetchedCount = 0;
+        for (let i = 0; i < urls.length; i += PREFETCH_BATCH_SIZE) {
+            let batch = urls.slice(i, i + PREFETCH_BATCH_SIZE);
+            if (authEvents.getRevision() !== authRevision) {
+                batch = batch.filter((u) => !wardrobeMediaReference(u));
+            }
+            if (batch.length === 0) continue;
+            await ExpoImage.prefetch(batch, 'memory-disk');
+            prefetchedCount += batch.length;
+        }
+        logger.debug('Prewarmed images', { count: prefetchedCount });
     } catch (err) {
         logger.warn('Image prewarm skipped', err);
     }
@@ -83,8 +143,8 @@ async function prewarmImages(): Promise<void> {
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /**
- * Warm all non-Home tab caches. Call once, deferred until after first
- * frame (RootNavigator schedules it ~2.5s after app-ready). Safe to call
+ * Warm all non-Home tab caches. Call once, deferred shortly after first
+ * frame (RootNavigator schedules it ~600ms after app-ready). Safe to call
  * repeatedly — subsequent calls are no-ops.
  */
 export async function prewarmTabs(): Promise<void> {
@@ -96,21 +156,24 @@ export async function prewarmTabs(): Promise<void> {
 
     try {
         // Step 1: data — parallel small queries, one flight each.
-        // (May already be warm via on-press prewarm — prefetchers no-op.)
+        // (May already be warm via Home or on-press prewarm — prefetchers dedupe/no-op.)
         if (!dataPrewarmed) {
             dataPrewarmed = true;
             await Promise.all([
-                prefetchShopCatalog({ category: 'outfits', source: 'all' }),
+                prefetchShopCatalog({ category: 'all', source: 'all', discovery: true }),
+                prefetchShopCatalog({ category: 'tops', source: 'all', discovery: true }),
+                prefetchShopCatalog({ category: 'bottoms', source: 'all', discovery: true }),
+                prefetchShopCatalog({ category: 'shoes', source: 'all', discovery: true }),
                 prefetchFeaturedCapsules(),
                 prewarmGuideHero(),
             ]);
             logger.debug('Tab data prewarmed');
         }
 
-        // Step 2: images — after data lands, off the critical path.
+        // Step 2: images — shortly after data lands, off the critical path.
         if (!imagesPrewarmed) {
             imagesPrewarmed = true;
-            await delay(1200);
+            await delay(300);
             await prewarmImages();
         }
     } catch (err) {
@@ -129,7 +192,9 @@ export function prewarmTab(routeName: string): void {
     try {
         if (routeName === 'Inspo') {
             dataPrewarmed = true;
-            void prefetchShopCatalog({ category: 'outfits', source: 'all' });
+            void prefetchShopCatalog({ category: 'tops', source: 'all', discovery: true });
+            void prefetchShopCatalog({ category: 'bottoms', source: 'all', discovery: true });
+            void prefetchShopCatalog({ category: 'shoes', source: 'all', discovery: true });
             void prefetchFeaturedCapsules();
             void prewarmGuideHero();
         }

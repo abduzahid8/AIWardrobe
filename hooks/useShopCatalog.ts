@@ -8,6 +8,7 @@ import { spreadSimilarCatalogItems } from '../src/utils/shopCatalogOrder';
 import { createLogger } from '../src/utils/logger';
 import { getThumbnailUrl } from '../src/utils/imageUrl';
 import { hasProductOnlyCatalogProvenance } from '../src/utils/productOnlyCatalog';
+import { ExpoImage } from '../src/components/MediaImage';
 // Static catalogs are require()d lazily — the ~120KB data modules would
 // otherwise parse/evaluate on app startup (this hook is imported by the
 // eager Home tab). First actual seed use pays the cost, off the critical
@@ -58,6 +59,39 @@ const PAGE_SIZE = 100;
 const DEFAULT_SHOP_SOURCE = 'all';
 const FETCH_TIMEOUT_MS = 15_000;
 const FETCH_RETRY_DELAY_MS = 1_500;
+const PAGE_ZERO_PREFETCH_LIMIT = 8;
+const PAGE_ZERO_PREFETCH_CONCURRENCY = 4;
+
+/**
+ * Fire-and-forget warmup of the first ~8 visible thumbnail URLs when page 0
+ * arrives so image downloads overlap with React render/layout. Capped in small
+ * batches so it never floods the network or throws.
+ */
+function prefetchInitialThumbnails(items: ShopCatalogItem[]): void {
+    if (typeof ExpoImage?.prefetch !== 'function') return;
+    const urls: string[] = [];
+    const seen = new Set<string>();
+    for (const item of items) {
+        if (urls.length >= PAGE_ZERO_PREFETCH_LIMIT) break;
+        const raw = typeof item?.imageUrl === 'string' ? item.imageUrl : '';
+        if (!raw || !raw.startsWith('http')) continue;
+        const uri = getThumbnailUrl(raw) || raw;
+        if (seen.has(uri)) continue;
+        seen.add(uri);
+        urls.push(uri);
+    }
+    if (urls.length === 0) return;
+    void (async () => {
+        for (let i = 0; i < urls.length; i += PAGE_ZERO_PREFETCH_CONCURRENCY) {
+            const batch = urls.slice(i, i + PAGE_ZERO_PREFETCH_CONCURRENCY);
+            try {
+                await ExpoImage.prefetch(batch, 'memory-disk');
+            } catch {
+                // Best-effort warmup; ignore individual failures.
+            }
+        }
+    })();
+}
 
 /** Reject if the promise does not settle within `ms`. Aborts `controller` on timeout. */
 function withTimeout<T>(p: PromiseLike<T>, ms: number, controller?: AbortController): Promise<T> {
@@ -147,7 +181,12 @@ function getStaticSeed(cat: string, activeSource: string): ShopCatalogItem[] {
             const id = String((item as any)?.id ?? '');
             if (!id || seen.has(id)) continue;
             seen.add(id);
-            merged.push(item as ShopCatalogItem);
+            const rawImageUrl = (item as any)?.imageUrl;
+            merged.push(
+                typeof rawImageUrl === 'string' && rawImageUrl.startsWith('http')
+                    ? { ...(item as ShopCatalogItem), imageUrl: getThumbnailUrl(rawImageUrl) }
+                    : (item as ShopCatalogItem),
+            );
         }
         staticSeedCache = merged;
     }
@@ -266,6 +305,9 @@ async function loadCatalogPage(
                 const hasMore = discovered ? discovered.hasMore : rawRows.length === PAGE_SIZE;
                 if (!append) {
                     catalogCache.set(key, { items: diversified, hasMore, fetchedAt: Date.now() });
+                    if (page === 0 && diversified.length > 0) {
+                        prefetchInitialThumbnails(diversified);
+                    }
                 } else {
                     const prev = catalogCache.get(key);
                     if (prev) {
@@ -320,12 +362,14 @@ async function loadCatalogPage(
 export async function prefetchShopCatalog({
     category = 'all',
     source = 'all',
-}: { category?: string; source?: string } = {}): Promise<void> {
+    discovery = false,
+    search = '',
+}: { category?: string; source?: string; discovery?: boolean; search?: string } = {}): Promise<void> {
     try {
-        const key = cacheKey(source, category);
+        const key = cacheKey(source, category, search, discovery);
         const cached = catalogCache.get(key);
         if (cached && Date.now() - cached.fetchedAt <= CACHE_TTL_MS) return;
-        await loadCatalogPage(0, category, source, false);
+        await loadCatalogPage(0, category, source, false, search, discovery);
     } catch (err) {
         logger.warn('prefetchShopCatalog skipped', err);
     }
@@ -335,8 +379,17 @@ export async function prefetchShopCatalog({
 export function getCachedShopCatalog({
     category = 'all',
     source = 'all',
-}: { category?: string; source?: string } = {}): ShopCatalogItem[] {
-    return catalogCache.get(cacheKey(source, category))?.items ?? [];
+    discovery,
+    search = '',
+}: { category?: string; source?: string; discovery?: boolean; search?: string } = {}): ShopCatalogItem[] {
+    if (typeof discovery === 'boolean') {
+        return catalogCache.get(cacheKey(source, category, search, discovery))?.items ?? [];
+    }
+    return (
+        catalogCache.get(cacheKey(source, category, search, true))?.items ??
+        catalogCache.get(cacheKey(source, category, search, false))?.items ??
+        []
+    );
 }
 
 export function useShopCatalog({

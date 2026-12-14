@@ -42,6 +42,7 @@ import { useFeaturedCapsules, type FeaturedCapsule } from '../hooks/useFeaturedC
 import { useGuideLooks, type GuideLook, type GuideLookProduct } from '../hooks/useGuideLooks';
 import { useTranslation } from 'react-i18next';
 import { inferShopRowMacro } from '../src/utils/shopCatalogOrder';
+import { getThumbnailUrl, getMediumImageUrl } from '../src/utils/imageUrl';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const { colors, spacing, typography, radius } = LiquidGlass2026Theme;
@@ -98,7 +99,7 @@ const GuideLookProductCard = ({ product }: { product: GuideLookProduct }) => {
     return (
         <View style={styles.lookProductCard}>
             <View style={styles.lookProductImageBox}>
-                <CachedImage uri={product.image_url} style={styles.lookProductImage} contentFit="contain" contentPosition="center" />
+                <CachedImage uri={getThumbnailUrl(product.image_url) || product.image_url} style={styles.lookProductImage} contentFit="contain" contentPosition="center" />
             </View>
             <View style={styles.lookProductInfo}>
                 <ScaledText style={styles.lookProductCategory}>{product.category}</ScaledText>
@@ -176,10 +177,11 @@ const FeaturedCapsuleCard = React.memo(({ item, index, t }: { item: FeaturedCaps
             accessibilityRole="button"
         >
             <CachedImage
-                uri={item.imageUrl}
+                uri={getThumbnailUrl(item.imageUrl) || item.imageUrl}
                 style={styles.capsuleImage}
                 contentFit="cover"
                 fadeIn={false}
+                priority={index < 3 ? 'high' : 'normal'}
             />
             <LinearGradient
                 colors={['transparent', 'rgba(0,0,0,0.65)']}
@@ -281,11 +283,12 @@ const ProductCard = React.memo(({
                 ]}
             >
                 <CachedImage
-                    uri={typeof item.imageUrl === 'string' ? item.imageUrl : ''}
+                    uri={typeof item.imageUrl === 'string' ? (spotlight ? (getMediumImageUrl(item.imageUrl) || item.imageUrl) : (getThumbnailUrl(item.imageUrl) || item.imageUrl)) : ''}
                     style={styles.productImage}
                     contentFit={spotlight ? 'cover' : 'contain'}
                     contentPosition="center"
                     fadeIn={false}
+                    priority={index < 4 ? 'high' : 'normal'}
                 />
 
                 {/* A lookbook plate number, quiet and typographic — the one
@@ -423,7 +426,7 @@ const ShimmerProductCard = () => {
 // an Instagram-style gradient card. The italic plate number is the same
 // device the Shop tab's spotlight cards use, so the two tabs read as one
 // numbered catalogue.
-const GuideGridCard = ({
+const GuideGridCard = React.memo(({
     item,
     plate,
     onPress,
@@ -445,10 +448,11 @@ const GuideGridCard = ({
                 accessibilityLabel={item.isBrandLook ? `${item.subtitle}, ${item.title}. View look details` : `${item.title}. ${t('inspo.shopThisLook')}`}
             >
                 <CachedImage
-                    uri={typeof item.image === 'string' ? item.image : ''}
+                    uri={typeof item.image === 'string' ? (getThumbnailUrl(item.image) || item.image) : ''}
                     style={styles.guideImage}
                     contentFit="cover"
                     fadeIn={false}
+                    priority={plate <= 4 ? 'high' : 'normal'}
                 />
             </TouchableOpacity>
             <View style={styles.guideGridCaption}>
@@ -460,7 +464,8 @@ const GuideGridCard = ({
             </View>
         </View>
     );
-};
+});
+GuideGridCard.displayName = 'GuideGridCard';
 
 // ── Main Component ──────────────────────────────────────
 
@@ -1027,10 +1032,11 @@ const InspoScreen = () => {
                     >
                         <View style={styles.guideCard}>
                             <CachedImage
-                                uri={typeof item.image === 'string' ? item.image : ''}
+                                uri={typeof item.image === 'string' ? (getMediumImageUrl(item.image) || item.image) : ''}
                                 style={styles.guideImage}
                                 contentFit="cover"
                                 fadeIn={false}
+                                priority="high"
                             />
                             <View style={styles.guideHeroArrow} pointerEvents="none">
                                 <Ionicons name="arrow-forward" size={16} color="#FFFFFF" />
@@ -1065,11 +1071,7 @@ const InspoScreen = () => {
         );
     }, [handleGuideCardPress, t]);
 
-    const renderGuideFooter = useCallback(() => (
-        <>
-            <View style={{ height: 120 }} />
-        </>
-    ), []);
+    const guideFooterElement = useMemo(() => <View style={{ height: 120 }} />, []);
 
     return (
         <View style={styles.container}>
@@ -1126,19 +1128,20 @@ const InspoScreen = () => {
                                     <ScaledText style={styles.emptyStateText}>{guideLooksError ? 'Could not load the outfit previews.' : t('inspo.noGuideMatches')}</ScaledText>
                                     {guideLooksError && <TouchableOpacity onPress={refreshGuideLooks} style={styles.retryLooksButton}><ScaledText style={styles.retryLooksText}>Try again</ScaledText></TouchableOpacity>}
                                 </View>
-                                {renderGuideFooter()}
+                                {guideFooterElement}
                             </ScrollView>
                         ) : (
                             <FlatList
                                 data={guideRows}
                                 keyExtractor={guideKeyExtractor}
                                 renderItem={renderGuideRow}
-                                ListFooterComponent={renderGuideFooter()}
+                                ListFooterComponent={guideFooterElement}
                                 contentContainerStyle={styles.scrollContent}
                                 showsVerticalScrollIndicator={false}
                                 initialNumToRender={4}
                                 maxToRenderPerBatch={4}
-                                windowSize={3}
+                                windowSize={5}
+                                updateCellsBatchingPeriod={50}
                                 removeClippedSubviews={Platform.OS === 'android'}
                             />
                         )}
@@ -1212,7 +1215,7 @@ const InspoScreen = () => {
                         <View style={{ width: 44 }} />
                     </View>
                     {selectedLook && <ScrollView contentContainerStyle={styles.lookDetailContent}>
-                        <CachedImage uri={selectedLook.image} style={styles.lookDetailImage} contentFit="contain" />
+                        <CachedImage uri={getMediumImageUrl(selectedLook.image) || selectedLook.image} style={styles.lookDetailImage} contentFit="contain" priority="high" />
                         <ScaledText style={styles.lookDetailTitle}>{selectedLook.subtitle}</ScaledText>
                         <View style={styles.lookDetailSectionRow}>
                             <View>

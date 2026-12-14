@@ -1,6 +1,6 @@
 jest.mock('../../hooks/useNetworkRecovery', () => ({ useNetworkRecovery: jest.fn() }));
 import {act, renderHook, waitFor} from '@testing-library/react-native';
-import {useShopCatalog} from '../../hooks/useShopCatalog';
+import {useShopCatalog, getCachedShopCatalog} from '../../hooks/useShopCatalog';
 import {supabase} from '../../lib/supabase';
 jest.mock('../../lib/supabase', () => ({supabase:{from:jest.fn()}}));
 jest.mock('../../data/shopCatalogItems', () => ({ SHOP_CATALOG_ITEMS: [{id: 'seed-fixture', name: 'Shirt', garmentType: 'upper_body'}], SHOP_OUTFITS: [] }));
@@ -71,5 +71,8 @@ test('opt-in discovery maps later concrete rows and appends variants while retai
  await waitFor(()=>expect(hook.result.current.items.map(item=>item.id)).toEqual(['later-900','later-901']));
  expect(load.mock.calls[0][0]).toMatchObject({slot:'all',page:0,limit:100});
  expect((load.mock.calls[1][0] as import('../../src/services/catalogDiscovery').CatalogDiscoveryQuery)?.seed).toBe((load.mock.calls[0][0] as import('../../src/services/catalogDiscovery').CatalogDiscoveryQuery)?.seed);
- expect(hook.result.current.hasMore).toBe(false);load.mockRestore();
+ expect(hook.result.current.hasMore).toBe(false);
+ expect(getCachedShopCatalog({category:'all',source:'discovery-fixture',discovery:true}).map(i=>i.id)).toEqual(['later-900','later-901']);
+ expect(getCachedShopCatalog({category:'all',source:'discovery-fixture'}).map(i=>i.id)).toEqual(['later-900','later-901']);
+ load.mockRestore();
 });
