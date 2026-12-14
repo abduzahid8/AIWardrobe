@@ -16,6 +16,25 @@ const NVIDIA_API_URL = 'https://integrate.api.nvidia.com/v1/chat/completions'
 const NVIDIA_GROUNDING_DINO_URL = 'https://ai.api.nvidia.com/v1/cv/nvidia/nv-grounding-dino'
 const NVIDIA_STATUS_URL = 'https://ai.api.nvidia.com/v1/status'
 
+const ALLOWED_OPERATIONS = new Set([
+  'classify',
+  'classify_frames',
+  'describe',
+  'all',
+  'studio_photo',
+  'remove_bg',
+  'enhance_photo',
+])
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024
+const MAX_PROVIDER_OUTPUT_BYTES = 20 * 1024 * 1024
+const MAX_ENHANCE_PIXELS = 25_000_000
+const ENHANCE_GEMINI_TIMEOUT_MS = 45_000
+const ENHANCE_REPLICATE_TIMEOUT_MS = 58_000
+const ENHANCE_REPLICATE_POLL_DELAY_MS = 750
+const ENHANCE_REPLICATE_MAX_POLLS = 6
+const REPLICATE_DOWNLOAD_TIMEOUT_MS = 15_000
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+
 type RgbColor = {
   r: number
   g: number
@@ -306,6 +325,729 @@ type DetectedMultiGarmentItem = {
   description: string
   confidence: number
   bbox: MultiGarmentBBox
+}
+
+function jsonResponse(payload: unknown, status = 200): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+  })
+}
+
+function extractBase64FromImageInput(
+  image: string,
+): { rawBase64: string; declaredMime: string | null } | null {
+  const trimmed = image.trim()
+  if (!trimmed) return null
+
+  let rawPayload = trimmed
+  let declaredMime: string | null = null
+
+  if (trimmed.startsWith('data:')) {
+    const match = trimmed.match(/^data:([^;,]+);base64,([\s\S]+)$/)
+    if (!match) return null
+    declaredMime = match[1].trim().toLowerCase()
+    if (
+      !['image/jpeg', 'image/jpg', 'image/png', 'application/octet-stream'].includes(declaredMime)
+    ) {
+      return null
+    }
+    rawPayload = match[2]
+  }
+
+  const clean = rawPayload.replace(/\s+/g, '')
+  if (!clean || clean.length % 4 === 1 || !/^[A-Za-z0-9+/]*={0,2}$/.test(clean)) {
+    return null
+  }
+
+  return { rawBase64: clean, declaredMime }
+}
+
+function estimateBase64ByteLength(cleanBase64: string): number {
+  const padding = cleanBase64.endsWith('==') ? 2 : cleanBase64.endsWith('=') ? 1 : 0
+  return Math.floor((cleanBase64.length * 3) / 4) - padding
+}
+
+function detectImageFormatFromBytes(bytes: Uint8Array): 'image/png' | 'image/jpeg' | null {
+  if (
+    bytes.length >= 33 &&
+    PNG_SIGNATURE.every((signatureByte, idx) => bytes[idx] === signatureByte)
+  ) {
+    return 'image/png'
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return 'image/jpeg'
+  }
+  return null
+}
+
+function decodeRasterImageBytes(
+  bytes: Uint8Array,
+  options: { rejectInterlacedPng?: boolean } = {},
+): DecodedImage | null {
+  const format = detectImageFormatFromBytes(bytes)
+  if (!format) return null
+
+  try {
+    if (format === 'image/png') {
+      const buf = Buffer.from(bytes)
+      const width = buf.readUInt32BE(16)
+      const height = buf.readUInt32BE(20)
+      if (!width || !height || width * height > MAX_ENHANCE_PIXELS) {
+        return null
+      }
+      if (options.rejectInterlacedPng && bytes[28] !== 0) {
+        return null
+      }
+      const png = PNG.sync.read(buf)
+      if (
+        !png ||
+        !png.width ||
+        !png.height ||
+        png.width * png.height > MAX_ENHANCE_PIXELS ||
+        !png.data ||
+        png.data.length !== png.width * png.height * 4
+      ) {
+        return null
+      }
+      return {
+        width: png.width,
+        height: png.height,
+        data: new Uint8ClampedArray(png.data),
+        mime: 'image/png',
+      }
+    }
+
+    const decoded = jpeg.decode(bytes, {
+      useTArray: true,
+      maxResolutionInMP: 25,
+      maxMemoryUsageInMB: 128,
+    })
+    if (
+      !decoded ||
+      !decoded.width ||
+      !decoded.height ||
+      decoded.width * decoded.height > MAX_ENHANCE_PIXELS ||
+      !decoded.data ||
+      decoded.data.length !== decoded.width * decoded.height * 4
+    ) {
+      return null
+    }
+    return {
+      width: decoded.width,
+      height: decoded.height,
+      data: new Uint8ClampedArray(decoded.data),
+      mime: 'image/jpeg',
+    }
+  } catch {
+    return null
+  }
+}
+
+type ValidatedEnhancePhotoInput = {
+  rawBase64: string
+  inputMime: 'image/png' | 'image/jpeg'
+  dewrinkle: boolean
+  backgroundHex: '#FFFFFF'
+  outputFormat: 'jpeg' | 'png'
+}
+
+function validateEnhancePhotoRequest(
+  body: any,
+  image: string,
+): { ok: true; value: ValidatedEnhancePhotoInput } | { ok: false; error: string } {
+  if (body?.dewrinkle !== undefined && typeof body.dewrinkle !== 'boolean') {
+    return { ok: false, error: 'Invalid dewrinkle option' }
+  }
+  const dewrinkle = body?.dewrinkle !== false
+
+  let backgroundHex: '#FFFFFF' = '#FFFFFF'
+  if (body?.backgroundHex !== undefined) {
+    if (
+      typeof body.backgroundHex !== 'string' ||
+      body.backgroundHex.trim().toUpperCase() !== '#FFFFFF'
+    ) {
+      return { ok: false, error: 'Only #FFFFFF backgroundHex is supported' }
+    }
+    backgroundHex = '#FFFFFF'
+  }
+
+  let outputFormat: 'jpeg' | 'png' = 'jpeg'
+  if (body?.outputFormat !== undefined) {
+    if (body.outputFormat !== 'jpeg' && body.outputFormat !== 'png') {
+      return { ok: false, error: 'Invalid outputFormat. Use jpeg or png.' }
+    }
+    outputFormat = body.outputFormat
+  }
+
+  const parsed = extractBase64FromImageInput(image)
+  if (!parsed) {
+    return { ok: false, error: 'Invalid image encoding' }
+  }
+
+  if (estimateBase64ByteLength(parsed.rawBase64) > MAX_IMAGE_BYTES) {
+    return { ok: false, error: 'Image too large. Max 10MB.' }
+  }
+
+  const bytes = Buffer.from(parsed.rawBase64, 'base64')
+  if (bytes.length > MAX_IMAGE_BYTES) {
+    return { ok: false, error: 'Image too large. Max 10MB.' }
+  }
+
+  const decoded = decodeRasterImageBytes(bytes, { rejectInterlacedPng: true })
+  if (!decoded) {
+    return { ok: false, error: 'Invalid or unsupported image. Provide a valid JPEG or PNG.' }
+  }
+
+  return {
+    ok: true,
+    value: {
+      rawBase64: parsed.rawBase64,
+      inputMime: decoded.mime,
+      dewrinkle,
+      backgroundHex,
+      outputFormat,
+    },
+  }
+}
+
+async function readAppConfigValue(
+  supabaseAdmin: any,
+  key: string,
+): Promise<{ value: string | null; hasError: boolean }> {
+  try {
+    const { data, error } = await supabaseAdmin
+      .from('app_config')
+      .select('value')
+      .eq('key', key)
+      .single()
+    const value = typeof data?.value === 'string' && data.value.trim() ? data.value.trim() : null
+    return { value, hasError: !!error }
+  } catch {
+    return { value: null, hasError: true }
+  }
+}
+
+function createSupabaseAdminClient(): any {
+  const url = Deno.env.get('SB_URL') ?? Deno.env.get('SUPABASE_URL') ?? ''
+  const key = Deno.env.get('SB_SERVICE_KEY') ?? Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
+  if (!url || !key) return null
+  return createClient(url, key)
+}
+
+function buildEnhanceStudioPrompt(dewrinkle: boolean): string {
+  if (dewrinkle) {
+    return (
+      'Edit this clothing product photo into a clean e-commerce studio shot. ' +
+      '1. Remove the entire original background (including hangers, mannequins, hands, props, floor, walls, tags, and cast shadows) ' +
+      'and place ONLY the primary garment centered on a completely flat, solid, uniform pure white #FFFFFF studio background. ' +
+      '2. Smoothly steam and iron out wrinkles, folds, and fabric creases so the garment appears neatly pressed and crisp. ' +
+      '3. STRICT IDENTITY LOCK: Preserve 100% of the exact garment silhouette, cut, proportions, collar, buttons, zippers, pockets, ' +
+      'exact color accuracy, fabric texture and weave, stitching, patterns, prints, embroidery, and logos. ' +
+      'Do not invent accessories, alter garment proportions, change colors, blur logos, or add text.'
+    )
+  }
+
+  return (
+    'Edit this clothing product photo into a clean e-commerce studio shot. ' +
+    '1. Remove the entire original background (including hangers, mannequins, hands, props, floor, walls, tags, and cast shadows) ' +
+    'and place ONLY the primary garment centered on a completely flat, solid, uniform pure white #FFFFFF studio background. ' +
+    '2. STRICT IDENTITY LOCK: Preserve 100% of the garment as photographed, including exact silhouette, cut, proportions, drape, natural texture, ' +
+    'buttons, zippers, pockets, exact color accuracy, stitching, patterns, prints, embroidery, and logos. ' +
+    'Do not invent accessories, alter garment proportions, change colors, blur logos, or add text.'
+  )
+}
+
+async function callGeminiEnhance(
+  geminiKey: string,
+  inputMime: 'image/png' | 'image/jpeg',
+  rawBase64: string,
+  dewrinkle: boolean,
+): Promise<Uint8Array | null> {
+  const model = (Deno.env.get('GEMINI_IMAGE_EDIT_MODEL') || '').trim() || 'gemini-2.5-flash-image'
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), ENHANCE_GEMINI_TIMEOUT_MS)
+
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': geminiKey,
+      },
+      body: JSON.stringify({
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                inlineData: {
+                  mimeType: inputMime,
+                  data: rawBase64,
+                },
+              },
+              {
+                text: buildEnhanceStudioPrompt(dewrinkle),
+              },
+            ],
+          },
+        ],
+        generationConfig: {
+          responseModalities: ['IMAGE'],
+          temperature: 0.2,
+        },
+      }),
+    })
+
+    if (!response.ok) {
+      console.warn('Gemini enhance failed:', response.status)
+      return null
+    }
+
+    const payload = await response.json()
+    const candidates = Array.isArray(payload?.candidates) ? payload.candidates : []
+    for (const candidate of candidates) {
+      const parts = Array.isArray(candidate?.content?.parts) ? candidate.content.parts : []
+      for (const part of parts) {
+        const inline = part?.inlineData ?? part?.inline_data
+        const dataStr = typeof inline?.data === 'string' ? inline.data.trim() : ''
+        if (dataStr) {
+          return Buffer.from(dataStr, 'base64')
+        }
+      }
+    }
+    return null
+  } catch {
+    console.warn('Gemini enhance request errored')
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+function resolveReplicatePredictTarget(
+  modelSpec: string,
+): { url: string; version?: string } | null {
+  const trimmed = modelSpec.trim()
+  if (!trimmed) return null
+
+  const colonIdx = trimmed.indexOf(':')
+  if (colonIdx !== -1) {
+    const version = trimmed.slice(colonIdx + 1).trim()
+    return version ? { url: 'https://api.replicate.com/v1/predictions', version } : null
+  }
+
+  if (/^[0-9a-f]{64}$/i.test(trimmed)) {
+    return { url: 'https://api.replicate.com/v1/predictions', version: trimmed }
+  }
+
+  const parts = trimmed.split('/').filter(Boolean)
+  if (parts.length === 2) {
+    return {
+      url: `https://api.replicate.com/v1/models/${encodeURIComponent(parts[0])}/${encodeURIComponent(parts[1])}/predictions`,
+    }
+  }
+
+  return null
+}
+
+function extractReplicateOutputUrl(output: unknown): string | null {
+  if (typeof output === 'string' && output.trim()) return output.trim()
+  if (Array.isArray(output)) {
+    for (const entry of output) {
+      if (typeof entry === 'string' && entry.trim()) return entry.trim()
+    }
+  }
+  if (output && typeof output === 'object') {
+    const imageVal = (output as { image?: unknown }).image
+    if (typeof imageVal === 'string' && imageVal.trim()) return imageVal.trim()
+  }
+  return null
+}
+
+async function fetchReplicateImageBytes(outputUrl: string): Promise<Uint8Array | null> {
+  if (outputUrl.startsWith('data:')) {
+    const parsed = extractBase64FromImageInput(outputUrl)
+    if (!parsed) return null
+    const bytes = Buffer.from(parsed.rawBase64, 'base64')
+    return bytes.length <= MAX_PROVIDER_OUTPUT_BYTES ? bytes : null
+  }
+
+  if (!outputUrl.startsWith('https://')) {
+    return null
+  }
+
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), REPLICATE_DOWNLOAD_TIMEOUT_MS)
+  try {
+    const response = await fetch(outputUrl, { signal: controller.signal, redirect: 'error' })
+    if (!response.ok) {
+      console.warn('Replicate output download failed:', response.status)
+      return null
+    }
+    const buf = new Uint8Array(await response.arrayBuffer())
+    if (buf.length === 0 || buf.length > MAX_PROVIDER_OUTPUT_BYTES) return null
+    return buf
+  } catch {
+    console.warn('Replicate output download errored')
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function callReplicateEnhance(
+  replicateToken: string,
+  inputDataUrl: string,
+): Promise<Uint8Array | null> {
+  const modelSpec =
+    (Deno.env.get('REPLICATE_BG_REMOVAL_MODEL') || '').trim() || 'bria/remove-background'
+  const target = resolveReplicatePredictTarget(modelSpec)
+  if (!target) return null
+
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), ENHANCE_REPLICATE_TIMEOUT_MS)
+
+  try {
+    const body = target.version
+      ? { version: target.version, input: { image: inputDataUrl } }
+      : { input: { image: inputDataUrl } }
+
+    const response = await fetch(target.url, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        Authorization: `Token ${replicateToken}`,
+        'Content-Type': 'application/json',
+        Prefer: 'wait=55',
+      },
+      body: JSON.stringify(body),
+    })
+
+    if (!response.ok) {
+      console.warn('Replicate enhance failed:', response.status)
+      return null
+    }
+
+    let prediction = await response.json()
+    if (!prediction || typeof prediction !== 'object') return null
+
+    if (prediction.status === 'starting' || prediction.status === 'processing') {
+      if (typeof prediction.id !== 'string' || !prediction.id.trim()) {
+        return null
+      }
+
+      for (let poll = 0; poll < ENHANCE_REPLICATE_MAX_POLLS; poll++) {
+        if (prediction.status !== 'starting' && prediction.status !== 'processing') break
+        await sleep(ENHANCE_REPLICATE_POLL_DELAY_MS)
+        const pollResponse = await fetch(
+          `https://api.replicate.com/v1/predictions/${encodeURIComponent(prediction.id.trim())}`,
+          {
+            signal: controller.signal,
+            headers: {
+              Authorization: `Token ${replicateToken}`,
+              Accept: 'application/json',
+            },
+          },
+        )
+        if (!pollResponse.ok) {
+          console.warn('Replicate enhance poll failed:', pollResponse.status)
+          return null
+        }
+        prediction = await pollResponse.json()
+        if (!prediction || typeof prediction !== 'object') return null
+      }
+    }
+
+    if (prediction.status !== 'succeeded') {
+      return null
+    }
+
+    const outputUrl = extractReplicateOutputUrl(prediction.output)
+    if (!outputUrl) return null
+
+    return await fetchReplicateImageBytes(outputUrl)
+  } catch {
+    console.warn('Replicate enhance request errored')
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+function compositeAlphaOntoWhite(data: Uint8ClampedArray): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(data.length)
+  for (let idx = 0; idx < data.length; idx += 4) {
+    const a = data[idx + 3]
+    if (a === 255) {
+      out[idx] = data[idx]
+      out[idx + 1] = data[idx + 1]
+      out[idx + 2] = data[idx + 2]
+      out[idx + 3] = 255
+    } else if (a === 0) {
+      out[idx] = 255
+      out[idx + 1] = 255
+      out[idx + 2] = 255
+      out[idx + 3] = 255
+    } else {
+      const alpha = a / 255
+      const inv = 1 - alpha
+      out[idx] = Math.round(data[idx] * alpha + 255 * inv)
+      out[idx + 1] = Math.round(data[idx + 1] * alpha + 255 * inv)
+      out[idx + 2] = Math.round(data[idx + 2] * alpha + 255 * inv)
+      out[idx + 3] = 255
+    }
+  }
+  return out
+}
+
+function isNearWhiteBackgroundRgb(
+  data: Uint8ClampedArray,
+  pixelIndex: number,
+): boolean {
+  const idx = pixelIndex * 4
+  const r = data[idx]
+  const g = data[idx + 1]
+  const b = data[idx + 2]
+  if (r < 238 || g < 238 || b < 238) return false
+  const max = r > g ? (r > b ? r : b) : (g > b ? g : b)
+  const min = r < g ? (r < b ? r : b) : (g < b ? g : b)
+  return max - min <= 18
+}
+
+function snapBorderWhiteAndFeatherEdges(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+): Uint8ClampedArray {
+  const total = width * height
+  const visited = new Uint8Array(total)
+  const bgMask = new Uint8Array(total)
+  const queue = new Uint32Array(total)
+  let head = 0
+  let tail = 0
+
+  const tryVisit = (index: number) => {
+    if (visited[index]) return
+    visited[index] = 1
+    if (!isNearWhiteBackgroundRgb(data, index)) return
+    bgMask[index] = 1
+    queue[tail++] = index
+  }
+
+  for (let x = 0; x < width; x++) {
+    tryVisit(x)
+    if (height > 1) tryVisit((height - 1) * width + x)
+  }
+  for (let y = 1; y < height - 1; y++) {
+    tryVisit(y * width)
+    if (width > 1) tryVisit(y * width + (width - 1))
+  }
+
+  while (head < tail) {
+    const current = queue[head++]
+    const x = current % width
+    const y = (current - x) / width
+    if (x > 0) tryVisit(current - 1)
+    if (x + 1 < width) tryVisit(current + 1)
+    if (y > 0) tryVisit(current - width)
+    if (y + 1 < height) tryVisit(current + width)
+  }
+
+  const out = new Uint8ClampedArray(data)
+
+  for (let p = 0; p < total; p++) {
+    const idx = p * 4
+    if (bgMask[p]) {
+      out[idx] = 255
+      out[idx + 1] = 255
+      out[idx + 2] = 255
+      out[idx + 3] = 255
+      continue
+    }
+
+    const x = p % width
+    const y = (p - x) / width
+    const touchesBackground =
+      (x > 0 && bgMask[p - 1] === 1) ||
+      (x + 1 < width && bgMask[p + 1] === 1) ||
+      (y > 0 && bgMask[p - width] === 1) ||
+      (y + 1 < height && bgMask[p + width] === 1)
+
+    if (touchesBackground) {
+      const r = out[idx]
+      const g = out[idx + 1]
+      const b = out[idx + 2]
+      const min = r < g ? (r < b ? r : b) : (g < b ? g : b)
+      const max = r > g ? (r > b ? r : b) : (g > b ? g : b)
+      if (min >= 216 && max - min <= 22) {
+        const blend = clamp(((min - 216) / 22) * 0.55, 0, 0.55)
+        out[idx] = Math.round(r + (255 - r) * blend)
+        out[idx + 1] = Math.round(g + (255 - g) * blend)
+        out[idx + 2] = Math.round(b + (255 - b) * blend)
+      }
+    }
+    out[idx + 3] = 255
+  }
+
+  return out
+}
+
+function postProcessStudioWhite(
+  providerBytes: Uint8Array,
+  outputFormat: 'jpeg' | 'png',
+): {
+  dataUrl: string
+  mimeType: 'image/jpeg' | 'image/png'
+  width: number
+  height: number
+} | null {
+  const decoded = decodeRasterImageBytes(providerBytes, { rejectInterlacedPng: false })
+  if (!decoded) return null
+
+  let hasTransparency = false
+  for (let i = 3; i < decoded.data.length; i += 4) {
+    if (decoded.data[i] < 255) {
+      hasTransparency = true
+      break
+    }
+  }
+
+  const processed = hasTransparency
+    ? compositeAlphaOntoWhite(decoded.data)
+    : snapBorderWhiteAndFeatherEdges(decoded.data, decoded.width, decoded.height)
+
+  if (outputFormat === 'png') {
+    const png = new PNG({ width: decoded.width, height: decoded.height })
+    png.data = Buffer.from(processed)
+    const pngBuffer = PNG.sync.write(png)
+    if (pngBuffer.length <= MAX_IMAGE_BYTES) {
+      return {
+        dataUrl: `data:image/png;base64,${Buffer.from(pngBuffer).toString('base64')}`,
+        mimeType: 'image/png',
+        width: decoded.width,
+        height: decoded.height,
+      }
+    }
+  }
+
+  const jpegEncoded = jpeg.encode(
+    {
+      width: decoded.width,
+      height: decoded.height,
+      data: Buffer.from(processed),
+    },
+    95,
+  )
+  if (!jpegEncoded?.data || jpegEncoded.data.length > MAX_IMAGE_BYTES) {
+    return null
+  }
+
+  return {
+    dataUrl: `data:image/jpeg;base64,${Buffer.from(jpegEncoded.data).toString('base64')}`,
+    mimeType: 'image/jpeg',
+    width: decoded.width,
+    height: decoded.height,
+  }
+}
+
+async function handleEnhancePhoto(input: ValidatedEnhancePhotoInput): Promise<Response> {
+  const startedAt = Date.now()
+  let geminiKey = (Deno.env.get('GEMINI_API_KEY') || '').trim()
+  let replicateToken = (Deno.env.get('REPLICATE_API_TOKEN') || '').trim()
+
+  if (!geminiKey || !replicateToken) {
+    const supabaseAdmin = createSupabaseAdminClient()
+    if (supabaseAdmin) {
+      const queries: Array<Promise<{ key: string; value: string | null }>> = []
+      if (!geminiKey) {
+        queries.push(
+          readAppConfigValue(supabaseAdmin, 'gemini_api_key').then((res) => ({
+            key: 'gemini_api_key',
+            value: res.value,
+          })),
+          readAppConfigValue(supabaseAdmin, 'gemini_token').then((res) => ({
+            key: 'gemini_token',
+            value: res.value,
+          })),
+        )
+      }
+      if (!replicateToken) {
+        queries.push(
+          readAppConfigValue(supabaseAdmin, 'replicate_token').then((res) => ({
+            key: 'replicate_token',
+            value: res.value,
+          })),
+        )
+      }
+
+      const results = await Promise.all(queries)
+      const byKey = new Map(results.map((r) => [r.key, r.value]))
+      if (!geminiKey) {
+        geminiKey = byKey.get('gemini_api_key') || byKey.get('gemini_token') || ''
+      }
+      if (!replicateToken) {
+        replicateToken = byKey.get('replicate_token') || ''
+      }
+    }
+  }
+
+  if (!geminiKey && !replicateToken) {
+    return jsonResponse({ success: false, error: 'enhance_unavailable' }, 503)
+  }
+
+  let output: {
+    dataUrl: string
+    mimeType: 'image/jpeg' | 'image/png'
+    width: number
+    height: number
+  } | null = null
+  let provider: 'gemini' | 'replicate' | null = null
+
+  if (geminiKey) {
+    const geminiBytes = await callGeminiEnhance(
+      geminiKey,
+      input.inputMime,
+      input.rawBase64,
+      input.dewrinkle,
+    )
+    if (geminiBytes) {
+      output = postProcessStudioWhite(geminiBytes, input.outputFormat)
+      if (output) provider = 'gemini'
+    }
+  }
+
+  if (!output && replicateToken) {
+    const inputDataUrl = `data:${input.inputMime};base64,${input.rawBase64}`
+    const replicateBytes = await callReplicateEnhance(replicateToken, inputDataUrl)
+    if (replicateBytes) {
+      output = postProcessStudioWhite(replicateBytes, input.outputFormat)
+      if (output) provider = 'replicate'
+    }
+  }
+
+  if (!output || !provider) {
+    return jsonResponse({ success: false, error: 'enhance_unavailable' }, 503)
+  }
+
+  return jsonResponse(
+    {
+      success: true,
+      enhancedImageDataUrl: output.dataUrl,
+      enhancedUrl: output.dataUrl,
+      cutoutUrl: output.dataUrl,
+      mimeType: output.mimeType,
+      width: output.width,
+      height: output.height,
+      provider,
+      dewrinkled: input.dewrinkle,
+      backgroundHex: input.backgroundHex,
+      latencyMs: Date.now() - startedAt,
+    },
+    200,
+  )
 }
 
 function buildClothingClassificationPrompt(): string {
@@ -1626,17 +2368,27 @@ serve(async (req) => {
     return new Response('ok', { headers: corsHeaders })
   }
 
-
-
   try {
     let body: any
-    try { body = await req.json() } catch {
-      return new Response(JSON.stringify({ error: 'Invalid JSON' }), { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
+    try {
+      body = await req.json()
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON' }, 400)
     }
-    const { operation } = body || {}
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return jsonResponse({ error: 'Invalid JSON' }, 400)
+    }
+
+    const operation: any = body.operation
+    if (!ALLOWED_OPERATIONS.has(operation)) {
+      return jsonResponse({ error: 'Invalid operation' }, 400)
+    }
+
     const frames = body?.frames
     const isVideoBatch = operation === 'classify_frames'
     const isMultiGarmentBatch = operation === 'digitize_wardrobe_frames'
+    const isEnhancePhoto = operation === 'enhance_photo'
+    let validatedEnhanceInput: ValidatedEnhancePhotoInput | null = null
     let image = ''
 
     if (isMultiGarmentBatch) {
@@ -1658,41 +2410,66 @@ serve(async (req) => {
           { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
         )
       }
+    } else if (isVideoBatch) {
+      if (
+        !Array.isArray(frames) ||
+        frames.length < 1 ||
+        frames.length > 3 ||
+        frames.some((frame: unknown) => typeof frame !== 'string' || !frame.trim())
+      ) {
+        return jsonResponse({ error: 'Provide one to three video frames' }, 400)
+      }
+      const totalFrameBytes = frames.reduce(
+        (total: number, frame: string) => total + (stripDataUri(frame).length * 3) / 4,
+        0,
+      )
+      if (totalFrameBytes > MAX_IMAGE_BYTES) {
+        return jsonResponse({ error: 'Image too large. Max 10MB.' }, 400)
+      }
+      image = frames[0]
+    } else if (isEnhancePhoto) {
+      if (
+        (body.image !== undefined && typeof body.image !== 'string') ||
+        (body.imageBase64 !== undefined && typeof body.imageBase64 !== 'string')
+      ) {
+        return jsonResponse({ error: 'Image is required' }, 400)
+      }
+      const candidateImage =
+        typeof body.imageBase64 === 'string' && body.imageBase64.trim()
+          ? body.imageBase64
+          : typeof body.image === 'string'
+            ? body.image
+            : ''
+      if (!candidateImage.trim()) {
+        return jsonResponse({ error: 'Image is required' }, 400)
+      }
+      const validation = validateEnhancePhotoRequest(body, candidateImage)
+      if (!validation.ok) {
+        return jsonResponse({ error: validation.error }, 400)
+      }
+      validatedEnhanceInput = validation.value
     } else {
-      if (isVideoBatch && (!Array.isArray(frames) || frames.length < 1 || frames.length > 3 ||
-          frames.some((frame: unknown) => typeof frame !== 'string' || !frame.trim()))) {
-        return new Response(JSON.stringify({ error: 'Provide one to three video frames' }), { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
+      if (typeof body?.image !== 'string' || !body.image.trim()) {
+        return jsonResponse({ error: 'Image is required' }, 400)
       }
-      const rawImage = isVideoBatch ? frames[0] : body?.image
-
-      if (typeof rawImage !== 'string' || !rawImage.trim()) {
-        return new Response(
-          JSON.stringify({ error: 'Image is required' }),
-          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-        )
-      }
-      image = rawImage
-
-      // FIX 6: Validate image size (max 10MB base64 = ~7.5MB raw)
-      // Strip data URI prefix before calculating size
+      image = body.image
       const base64Data = stripDataUri(image)
-      const imageSizeBytes = isVideoBatch
-        ? frames.reduce((total: number, frame: string) => total + stripDataUri(frame).length * 3 / 4, 0)
-        : (base64Data.length * 3) / 4
-      if (imageSizeBytes > 10 * 1024 * 1024) {
-        return new Response(
-          JSON.stringify({ error: 'Image too large. Max 10MB.' }),
-          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-        )
+      const imageSizeBytes = (base64Data.length * 3) / 4
+      if (imageSizeBytes > MAX_IMAGE_BYTES) {
+        return jsonResponse({ error: 'Image too large. Max 10MB.' }, 400)
       }
-    }
-
-    if (!['classify', 'classify_frames', 'digitize_wardrobe_frames', 'describe', 'all', 'studio_photo', 'remove_bg'].includes(operation)) {
-      return new Response(JSON.stringify({ error: 'Invalid operation' }), { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
     }
 
     const rateLimitResponse = await enforceRateLimit(req, { feature: 'ai-process', limit: 20, headers: corsHeaders })
     if (rateLimitResponse) return rateLimitResponse
+
+    if (isEnhancePhoto && validatedEnhanceInput) {
+      try {
+        return await handleEnhancePhoto(validatedEnhanceInput)
+      } catch {
+        return jsonResponse({ success: false, error: 'enhance_unavailable' }, 503)
+      }
+    }
 
     // Create Supabase client with service role (admin access)
     // Using SB_URL and SB_SERVICE_KEY instead of SUPABASE_ prefix (reserved by Supabase)
@@ -1701,20 +2478,23 @@ serve(async (req) => {
       Deno.env.get('SB_SERVICE_KEY') ?? Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
     )
 
-    // Get API keys from secure config table
-    const { data: nvidiaConfig, error: nvidiaError } = await supabaseAdmin
-      .from('app_config')
-      .select('value')
-      .eq('key', 'nvidia_token')
-      .single()
-    
+    // Only fetch replicate_token for legacy operations that actually use Replicate.
+    const needsReplicateToken = operation === 'all' || operation === 'remove_bg'
+    const [nvidiaConfigRes, replicateConfigRes] = needsReplicateToken
+      ? await Promise.all([
+          supabaseAdmin.from('app_config').select('value').eq('key', 'nvidia_token').single(),
+          supabaseAdmin.from('app_config').select('value').eq('key', 'replicate_token').single(),
+        ])
+      : [
+          await supabaseAdmin.from('app_config').select('value').eq('key', 'nvidia_token').single(),
+          null,
+        ]
+
+    const nvidiaConfig = nvidiaConfigRes?.data
+    const nvidiaError = nvidiaConfigRes?.error
+    const replicateConfig = replicateConfigRes?.data
+
     console.log('NVIDIA config loaded:', { hasValue: !!nvidiaConfig?.value, hasError: !!nvidiaError })
-    
-    const { data: replicateConfig } = await supabaseAdmin
-      .from('app_config')
-      .select('value')
-      .eq('key', 'replicate_token')
-      .single()
 
     const NVIDIA_TOKEN = nvidiaConfig?.value
     const REPLICATE_TOKEN = replicateConfig?.value
@@ -1723,9 +2503,9 @@ serve(async (req) => {
 
     if (!NVIDIA_TOKEN) {
       console.error('NVIDIA token missing from app_config')
-      return new Response(
-        JSON.stringify({ error: 'NVIDIA API key not configured. Add to app_config table with key "nvidia_token"' }),
-        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      return jsonResponse(
+        { error: 'NVIDIA API key not configured. Add to app_config table with key "nvidia_token"' },
+        500,
       )
     }
 
@@ -1843,30 +2623,36 @@ serve(async (req) => {
           }),
         })
 
-        const normalizePrediction = await normalizeResponse.json()
+        const normalizePrediction = normalizeResponse.ok ? await normalizeResponse.json() : null
 
         // Poll for normalization result
-        let normalizeStatus = normalizePrediction.status
-        let normalizeOutput = null
+        let normalizeStatus = normalizePrediction?.status
+        let normalizeOutput = normalizePrediction?.output ?? null
         let normalizePolls = 0
         const MAX_NORMALIZE_POLLS = 50 // Allow up to 50 seconds
 
-        while (normalizeStatus !== 'succeeded' && normalizeStatus !== 'failed' && normalizePolls < MAX_NORMALIZE_POLLS) {
-          await new Promise(r => setTimeout(r, 1000))
-          const pollResponse = await fetch(`https://api.replicate.com/v1/predictions/${normalizePrediction.id}`, {
-            headers: { 'Authorization': `Token ${REPLICATE_TOKEN}` },
-          })
-          const poll = await pollResponse.json()
-          normalizeStatus = poll.status
-          normalizeOutput = poll.output
-          normalizePolls++
+        if (normalizePrediction?.id && (normalizeStatus === 'starting' || normalizeStatus === 'processing')) {
+          while (normalizeStatus !== 'succeeded' && normalizeStatus !== 'failed' && normalizeStatus !== 'canceled' && normalizePolls < MAX_NORMALIZE_POLLS) {
+            await new Promise(r => setTimeout(r, 1000))
+            const pollResponse = await fetch(`https://api.replicate.com/v1/predictions/${encodeURIComponent(normalizePrediction.id)}`, {
+              headers: { 'Authorization': `Token ${REPLICATE_TOKEN}` },
+            })
+            if (!pollResponse.ok) {
+              normalizeStatus = 'failed'
+              break
+            }
+            const poll = await pollResponse.json()
+            normalizeStatus = poll?.status
+            normalizeOutput = poll?.output
+            normalizePolls++
+          }
         }
 
         if (normalizeStatus === 'succeeded' && normalizeOutput) {
           console.log('Angle normalization completed successfully')
           normalizedImageUrl = normalizeOutput
         } else {
-          console.warn(`Angle normalization ${normalizeStatus === 'failed' ? 'failed' : 'timed out'}, using original image`)
+          console.warn(`Angle normalization ${!normalizePrediction?.id ? 'creation failed' : normalizeStatus === 'failed' ? 'failed' : 'timed out'}, using original image`)
           normalizedImageUrl = imageDataUrl
         }
       } catch (normalizeError) {
@@ -1950,26 +2736,32 @@ serve(async (req) => {
           }),
         })
         
-        const prediction = await replicateResponse.json()
+        const prediction = replicateResponse.ok ? await replicateResponse.json() : null
         
-        let status = prediction.status
-        let output = null
+        let status = prediction?.status
+        let output = prediction?.output ?? null
         let polls = 0
         const MAX_POLLS = 30
         
-        while (status !== 'succeeded' && status !== 'failed' && polls < MAX_POLLS) {
-          await new Promise(r => setTimeout(r, 1000))
-          const pollResponse = await fetch(`https://api.replicate.com/v1/predictions/${prediction.id}`, {
-            headers: { 'Authorization': `Token ${REPLICATE_TOKEN}` },
-          })
-          const poll = await pollResponse.json()
-          status = poll.status
-          output = poll.output
-          polls++
+        if (prediction?.id && (status === 'starting' || status === 'processing')) {
+          while (status !== 'succeeded' && status !== 'failed' && status !== 'canceled' && polls < MAX_POLLS) {
+            await new Promise(r => setTimeout(r, 1000))
+            const pollResponse = await fetch(`https://api.replicate.com/v1/predictions/${encodeURIComponent(prediction.id)}`, {
+              headers: { 'Authorization': `Token ${REPLICATE_TOKEN}` },
+            })
+            if (!pollResponse.ok) {
+              status = 'failed'
+              break
+            }
+            const poll = await pollResponse.json()
+            status = poll?.status
+            output = poll?.output
+            polls++
+          }
         }
         
-        if (status === 'failed' || polls >= MAX_POLLS) {
-          console.warn(`Replicate bg removal ${status === 'failed' ? 'failed' : 'timed out'} after ${polls}s`)
+        if (!prediction?.id || status === 'failed' || status === 'canceled' || polls >= MAX_POLLS) {
+          console.warn(`Replicate bg removal ${!prediction?.id ? 'creation failed' : status === 'failed' ? 'failed' : 'timed out'} after ${polls}s`)
         }
         
         result.cutoutUrl = output
@@ -2003,23 +2795,29 @@ serve(async (req) => {
           }),
         })
 
-        const enhancePrediction = await enhanceResponse.json()
+        const enhancePrediction = enhanceResponse.ok ? await enhanceResponse.json() : null
 
         // Poll for enhancement result
-        let enhanceStatus = enhancePrediction.status
-        let enhanceOutput = null
+        let enhanceStatus = enhancePrediction?.status
+        let enhanceOutput = enhancePrediction?.output ?? null
         let enhancePolls = 0
         const MAX_ENHANCE_POLLS = 45 // Allow up to 45 seconds for enhancement
 
-        while (enhanceStatus !== 'succeeded' && enhanceStatus !== 'failed' && enhancePolls < MAX_ENHANCE_POLLS) {
-          await new Promise(r => setTimeout(r, 1000))
-          const pollResponse = await fetch(`https://api.replicate.com/v1/predictions/${enhancePrediction.id}`, {
-            headers: { 'Authorization': `Token ${REPLICATE_TOKEN}` },
-          })
-          const poll = await pollResponse.json()
-          enhanceStatus = poll.status
-          enhanceOutput = poll.output
-          enhancePolls++
+        if (enhancePrediction?.id && (enhanceStatus === 'starting' || enhanceStatus === 'processing')) {
+          while (enhanceStatus !== 'succeeded' && enhanceStatus !== 'failed' && enhanceStatus !== 'canceled' && enhancePolls < MAX_ENHANCE_POLLS) {
+            await new Promise(r => setTimeout(r, 1000))
+            const pollResponse = await fetch(`https://api.replicate.com/v1/predictions/${encodeURIComponent(enhancePrediction.id)}`, {
+              headers: { 'Authorization': `Token ${REPLICATE_TOKEN}` },
+            })
+            if (!pollResponse.ok) {
+              enhanceStatus = 'failed'
+              break
+            }
+            const poll = await pollResponse.json()
+            enhanceStatus = poll?.status
+            enhanceOutput = poll?.output
+            enhancePolls++
+          }
         }
 
         if (enhanceStatus === 'succeeded' && enhanceOutput) {
@@ -2028,7 +2826,7 @@ serve(async (req) => {
           // Use enhanced image as the final cutout
           result.cutoutUrl = enhanceOutput
         } else {
-          console.warn(`Clothing enhancement ${enhanceStatus === 'failed' ? 'failed' : 'timed out'}, using original cutout`)
+          console.warn(`Clothing enhancement ${!enhancePrediction?.id ? 'creation failed' : enhanceStatus === 'failed' ? 'failed' : 'timed out'}, using original cutout`)
         }
       } catch (enhanceError) {
         console.warn('Clothing enhancement error:', enhanceError)
