@@ -67,7 +67,7 @@ export interface EnhancePhotoResult {
   mimeType?: 'image/jpeg' | 'image/png';
   width?: number;
   height?: number;
-  provider?: 'gemini' | 'replicate';
+  provider?: 'gemini' | 'vercel_studio' | 'replicate';
   dewrinkled?: boolean;
   backgroundHex?: '#FFFFFF';
   latencyMs?: number;
@@ -333,7 +333,9 @@ export const ExternalAIService = {
         mimeType,
         ...(typeof data.width === 'number' ? { width: data.width } : {}),
         ...(typeof data.height === 'number' ? { height: data.height } : {}),
-        ...(data.provider === 'gemini' || data.provider === 'replicate' ? { provider: data.provider } : {}),
+        ...(data.provider === 'gemini' || data.provider === 'vercel_studio' || data.provider === 'replicate'
+          ? { provider: data.provider }
+          : {}),
         dewrinkled: typeof data.dewrinkled === 'boolean' ? data.dewrinkled : dewrinkle,
         backgroundHex: '#FFFFFF',
         latencyMs,

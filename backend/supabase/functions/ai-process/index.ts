@@ -30,6 +30,8 @@ const MAX_PROVIDER_OUTPUT_BYTES = 20 * 1024 * 1024
 const MAX_ENHANCE_PIXELS = 25_000_000
 const MAX_POSTPROCESS_PIXELS = 4_500_000
 const ENHANCE_GEMINI_TIMEOUT_MS = 45_000
+const ENHANCE_VERCEL_TIMEOUT_MS = 52_000
+const MAX_VERCEL_BODY_BYTES = 4_200_000
 const ENHANCE_REPLICATE_TIMEOUT_MS = 58_000
 const ENHANCE_REPLICATE_POLL_DELAY_MS = 750
 const ENHANCE_REPLICATE_MAX_POLLS = 6
@@ -38,6 +40,8 @@ const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
 const GEMINI_FALLBACK_MODELS = [
   'gemini-2.5-flash-image',
   'gemini-3.1-flash-image-preview',
+  'gemini-3.1-flash-lite-image',
+  'gemini-3.1-flash-image',
 ]
 
 type RgbColor = {
@@ -1205,12 +1209,102 @@ function postProcessStudioWhite(
   }
 }
 
+async function signVercelEnhanceTransport(
+  secret: string,
+  bodyBytes: Uint8Array,
+): Promise<{
+  'x-enhance-timestamp': string
+  'x-enhance-nonce': string
+  'x-enhance-signature': string
+}> {
+  const timestamp = String(Date.now())
+  const nonce = crypto.randomUUID()
+  const digestBuf = await crypto.subtle.digest('SHA-256', new Uint8Array(bodyBytes))
+  const bodyHash = Array.from(new Uint8Array(digestBuf), (b) =>
+    b.toString(16).padStart(2, '0'),
+  ).join('')
+  const encoder = new TextEncoder()
+  const key = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  )
+  const sigBuf = await crypto.subtle.sign(
+    'HMAC',
+    key,
+    encoder.encode(`${timestamp}\n${nonce}\n${bodyHash}`),
+  )
+  const signature = Array.from(new Uint8Array(sigBuf), (b) =>
+    b.toString(16).padStart(2, '0'),
+  ).join('')
+  return {
+    'x-enhance-timestamp': timestamp,
+    'x-enhance-nonce': nonce,
+    'x-enhance-signature': signature,
+  }
+}
+
+async function callVercelStudioEnhance(
+  vercelUrl: string,
+  vercelSecret: string,
+  inputMime: 'image/png' | 'image/jpeg',
+  inputBytes: Uint8Array,
+  dewrinkle: boolean,
+  outputFormat: 'jpeg' | 'png',
+): Promise<{ bytes: Uint8Array; pureWhite: boolean } | null> {
+  if (!vercelUrl.startsWith('https://') || vercelSecret.length < 32) {
+    return null
+  }
+  if (inputBytes.length === 0 || inputBytes.length > MAX_VERCEL_BODY_BYTES) {
+    return null
+  }
+
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), ENHANCE_VERCEL_TIMEOUT_MS)
+
+  try {
+    const transportHeaders = await signVercelEnhanceTransport(vercelSecret, inputBytes)
+    const response = await fetch(vercelUrl, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        'Content-Type': inputMime,
+        'x-enhance-dewrinkle': dewrinkle ? 'true' : 'false',
+        'x-enhance-format': outputFormat,
+        ...transportHeaders,
+      },
+      body: new Uint8Array(inputBytes),
+    })
+
+    if (!response.ok) {
+      console.warn('Vercel studio enhance failed:', { status: response.status })
+      return null
+    }
+
+    const bytes = new Uint8Array(await response.arrayBuffer())
+    if (bytes.length === 0 || bytes.length > MAX_PROVIDER_OUTPUT_BYTES) {
+      return null
+    }
+    const pureWhite = response.headers.get('x-enhance-pure-white') === '1'
+    return { bytes, pureWhite }
+  } catch {
+    console.warn('Vercel studio enhance request errored')
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 async function handleEnhancePhoto(input: ValidatedEnhancePhotoInput): Promise<Response> {
   const startedAt = Date.now()
   let geminiKey = (Deno.env.get('GEMINI_API_KEY') || '').trim()
+  let vercelUrl = (Deno.env.get('VERCEL_ENHANCE_URL') || '').trim()
+  let vercelSecret = (Deno.env.get('VERCEL_ENHANCE_SECRET') || '').trim()
   let replicateToken = (Deno.env.get('REPLICATE_API_TOKEN') || '').trim()
 
-  if (!geminiKey || !replicateToken) {
+  if (!geminiKey || !vercelUrl || !vercelSecret || !replicateToken) {
     const supabaseAdmin = createSupabaseAdminClient()
     if (supabaseAdmin) {
       const queries: Array<Promise<{ key: string; value: string | null }>> = []
@@ -1222,6 +1316,22 @@ async function handleEnhancePhoto(input: ValidatedEnhancePhotoInput): Promise<Re
           })),
           readAppConfigValue(supabaseAdmin, 'gemini_token').then((res) => ({
             key: 'gemini_token',
+            value: res.value,
+          })),
+        )
+      }
+      if (!vercelUrl) {
+        queries.push(
+          readAppConfigValue(supabaseAdmin, 'vercel_enhance_url').then((res) => ({
+            key: 'vercel_enhance_url',
+            value: res.value,
+          })),
+        )
+      }
+      if (!vercelSecret) {
+        queries.push(
+          readAppConfigValue(supabaseAdmin, 'vercel_enhance_secret').then((res) => ({
+            key: 'vercel_enhance_secret',
             value: res.value,
           })),
         )
@@ -1240,13 +1350,20 @@ async function handleEnhancePhoto(input: ValidatedEnhancePhotoInput): Promise<Re
       if (!geminiKey) {
         geminiKey = byKey.get('gemini_api_key') || byKey.get('gemini_token') || ''
       }
+      if (!vercelUrl) {
+        vercelUrl = byKey.get('vercel_enhance_url') || ''
+      }
+      if (!vercelSecret) {
+        vercelSecret = byKey.get('vercel_enhance_secret') || ''
+      }
       if (!replicateToken) {
         replicateToken = byKey.get('replicate_token') || ''
       }
     }
   }
 
-  if (!geminiKey && !replicateToken) {
+  const hasVercelCompute = vercelUrl.startsWith('https://') && vercelSecret.length >= 32
+  if (!geminiKey && !hasVercelCompute && !replicateToken) {
     return jsonResponse({ success: false, error: 'enhance_unavailable' }, 503)
   }
 
@@ -1256,7 +1373,7 @@ async function handleEnhancePhoto(input: ValidatedEnhancePhotoInput): Promise<Re
     width: number
     height: number
   } | null = null
-  let provider: 'gemini' | 'replicate' | null = null
+  let provider: 'gemini' | 'vercel_studio' | 'replicate' | null = null
 
   if (geminiKey) {
     const geminiBytes = await callGeminiEnhance(
@@ -1268,6 +1385,37 @@ async function handleEnhancePhoto(input: ValidatedEnhancePhotoInput): Promise<Re
     if (geminiBytes) {
       output = postProcessStudioWhite(geminiBytes, input.outputFormat)
       if (output) provider = 'gemini'
+    }
+  }
+
+  if (!output && hasVercelCompute) {
+    const inputBytes = Buffer.from(input.rawBase64, 'base64')
+    const vercelRes = await callVercelStudioEnhance(
+      vercelUrl,
+      vercelSecret,
+      input.inputMime,
+      inputBytes,
+      input.dewrinkle,
+      input.outputFormat,
+    )
+    if (vercelRes) {
+      const header = inspectProviderImageHeader(vercelRes.bytes)
+      if (header && vercelRes.bytes.length <= MAX_IMAGE_BYTES) {
+        if (
+          vercelRes.pureWhite &&
+          (header.mime === 'image/jpeg' || header.mime === 'image/png')
+        ) {
+          output = {
+            dataUrl: `data:${header.mime};base64,${Buffer.from(vercelRes.bytes).toString('base64')}`,
+            mimeType: header.mime,
+            width: header.width,
+            height: header.height,
+          }
+        } else {
+          output = postProcessStudioWhite(vercelRes.bytes, input.outputFormat)
+        }
+        if (output) provider = 'vercel_studio'
+      }
     }
   }
 

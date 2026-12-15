@@ -15,6 +15,31 @@ const compiled = ts.transpileModule(source, {
 
 const SECRET_GEMINI = 'gem-secret-key-9f3a';
 const SECRET_REPLICATE = 'rep-secret-token-7b1c';
+const SECRET_VERCEL = 'vercel-enhance-secret-0123456789abcdef';
+const VERCEL_URL = 'https://enhance.example.vercel.app/api/enhance-photo';
+
+async function verifyVercelHmacHeaders(secret, bodyBytes, headers) {
+  const timestamp = headers['x-enhance-timestamp'];
+  const nonce = headers['x-enhance-nonce'];
+  const signature = headers['x-enhance-signature'];
+  if (!timestamp || !nonce || !signature) return false;
+  const digest = await crypto.subtle.digest('SHA-256', new Uint8Array(bodyBytes));
+  const bodyHash = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['verify']
+  );
+  const sigBytes = new Uint8Array(signature.match(/.{2}/g).map((h) => parseInt(h, 16)));
+  return crypto.subtle.verify(
+    'HMAC',
+    key,
+    sigBytes,
+    new TextEncoder().encode(`${timestamp}\n${nonce}\n${bodyHash}`)
+  );
+}
 
 /**
  * Load the handler. `env` seeds Deno.env, `config` seeds app_config rows (key -> value),
@@ -349,7 +374,12 @@ describe('enhance_photo validation precedes admission, config and providers', ()
 describe('enhance_photo via Gemini', () => {
   test('primary success snaps the border backdrop to #FFFFFF and keeps interior fabric', async () => {
     const { handler, fetchMock, admission, configReads } = load({
-      env: { GEMINI_API_KEY: SECRET_GEMINI, REPLICATE_API_TOKEN: SECRET_REPLICATE },
+      env: {
+        GEMINI_API_KEY: SECRET_GEMINI,
+        VERCEL_ENHANCE_URL: VERCEL_URL,
+        VERCEL_ENHANCE_SECRET: SECRET_VERCEL,
+        REPLICATE_API_TOKEN: SECRET_REPLICATE,
+      },
       fetchImpl: async () => geminiOk(studioPng()),
     });
     const response = await handler(
@@ -592,7 +622,13 @@ describe('enhance_photo via Gemini', () => {
     });
     const response = await handler(request({ operation: 'enhance_photo', image: inputJpegBase64() }));
     expect(response.status).toBe(200);
-    expect(configReads.map((r) => r.key).sort()).toEqual(['gemini_api_key', 'gemini_token', 'replicate_token']);
+    expect(configReads.map((r) => r.key).sort()).toEqual([
+      'gemini_api_key',
+      'gemini_token',
+      'replicate_token',
+      'vercel_enhance_secret',
+      'vercel_enhance_url',
+    ]);
   });
 
   test('env GEMINI_API_KEY succeeds even when app_config has no replicate_token or gemini_token row', async () => {
@@ -603,7 +639,11 @@ describe('enhance_photo via Gemini', () => {
     });
     const response = await handler(request({ operation: 'enhance_photo', image: inputJpegBase64() }));
     expect(response.status).toBe(200);
-    expect(configReads.map((r) => r.key)).toEqual(['replicate_token']);
+    expect(configReads.map((r) => r.key).sort()).toEqual([
+      'replicate_token',
+      'vercel_enhance_secret',
+      'vercel_enhance_url',
+    ]);
   });
 
   test('Gemini 45s timeout aborts stalled request and fails closed cleanly', async () => {
@@ -659,7 +699,7 @@ describe('enhance_photo via Replicate fallback', () => {
     const body = await response.json();
     expect(response.status).toBe(200);
     expect(body.provider).toBe('replicate');
-    expect(configReads.length).toBe(3);
+    expect(configReads.length).toBe(5);
 
     const create = fetchMock.mock.calls.find(([url]) => isReplicateCreate(url));
     expect(create[0]).toBe('https://api.replicate.com/v1/models/bria/remove-background/predictions');
@@ -790,6 +830,146 @@ describe('enhance_photo via Replicate fallback', () => {
     expect(response.status).toBe(200);
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('undefined'))).toBe(false);
     expect(fetchMock.mock.calls.every(([url]) => !String(url).startsWith('https://api.replicate.com/v1/predictions/'))).toBe(true);
+  });
+});
+
+describe('enhance_photo via vercel_studio provider', () => {
+  test('calls vercel_studio with valid HMAC-SHA256 signature and passes through x-enhance-pure-white: 1 without re-encoding', async () => {
+    const jpegDecodeSpy = jest.spyOn(jpeg, 'decode');
+    const pngReadSpy = jest.spyOn(PNG.sync, 'read');
+    const outJpeg = Buffer.from(inputJpegBase64(), 'base64');
+    let capturedCall = null;
+
+    const { handler, logs } = load({
+      env: {
+        VERCEL_ENHANCE_URL: VERCEL_URL,
+        VERCEL_ENHANCE_SECRET: SECRET_VERCEL,
+      },
+      fetchImpl: async (url, options) => {
+        capturedCall = { url, options };
+        return new Response(outJpeg, {
+          status: 200,
+          headers: {
+            'Content-Type': 'image/jpeg',
+            'x-enhance-pure-white': '1',
+          },
+        });
+      },
+    });
+
+    const inputB64 = inputJpegBase64();
+    const response = await handler(
+      request({ operation: 'enhance_photo', image: inputB64, dewrinkle: false, outputFormat: 'jpeg' })
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body.provider).toBe('vercel_studio');
+    expect(body.mimeType).toBe('image/jpeg');
+    expect(body.width).toBe(SIZE);
+    expect(body.height).toBe(SIZE);
+    expect(body.dewrinkled).toBe(false);
+    expect(body.enhancedImageDataUrl).toBe(`data:image/jpeg;base64,${outJpeg.toString('base64')}`);
+
+    // Pure-white response skips Edge CPU decode/re-encode
+    expect(jpegDecodeSpy).not.toHaveBeenCalled();
+    expect(pngReadSpy).not.toHaveBeenCalled();
+
+    expect(capturedCall.url).toBe(VERCEL_URL);
+    expect(capturedCall.options.headers['Content-Type']).toBe('image/jpeg');
+    expect(capturedCall.options.headers['x-enhance-dewrinkle']).toBe('false');
+    expect(capturedCall.options.headers['x-enhance-format']).toBe('jpeg');
+    expect(Buffer.from(capturedCall.options.body)).toEqual(Buffer.from(inputB64, 'base64'));
+    expect(
+      await verifyVercelHmacHeaders(SECRET_VERCEL, capturedCall.options.body, capturedCall.options.headers)
+    ).toBe(true);
+    expect(JSON.stringify(logs)).not.toContain(SECRET_VERCEL);
+  });
+
+  test('loads vercel_enhance_url and vercel_enhance_secret from app_config on Gemini failure', async () => {
+    const outPng = studioPng();
+    const calledUrls = [];
+    const { handler, configReads, logs } = load({
+      env: {},
+      config: {
+        gemini_api_key: SECRET_GEMINI,
+        vercel_enhance_url: VERCEL_URL,
+        vercel_enhance_secret: SECRET_VERCEL,
+      },
+      fetchImpl: async (url) => {
+        calledUrls.push(String(url));
+        if (isGemini(url)) {
+          return new Response('gemini-unavailable', { status: 503 });
+        }
+        if (String(url) === VERCEL_URL) {
+          return new Response(outPng, {
+            status: 200,
+            headers: {
+              'Content-Type': 'image/png',
+              'x-enhance-pure-white': '1',
+            },
+          });
+        }
+        return new Response('', { status: 404 });
+      },
+    });
+
+    const response = await handler(
+      request({ operation: 'enhance_photo', image: inputJpegBase64(), outputFormat: 'png' })
+    );
+    const body = await response.json();
+    expect(response.status).toBe(200);
+    expect(body.provider).toBe('vercel_studio');
+    expect(body.mimeType).toBe('image/png');
+    expect(calledUrls.some(isGemini)).toBe(true);
+    expect(calledUrls).toContain(VERCEL_URL);
+    expect(configReads.map((r) => r.key)).toEqual(
+      expect.arrayContaining(['vercel_enhance_url', 'vercel_enhance_secret'])
+    );
+    expect(JSON.stringify(logs)).not.toContain(SECRET_VERCEL);
+    expect(JSON.stringify(logs)).not.toContain(SECRET_GEMINI);
+  });
+
+  test('falls back from vercel_studio failure to Replicate', async () => {
+    const { handler } = load({
+      env: {
+        VERCEL_ENHANCE_URL: VERCEL_URL,
+        VERCEL_ENHANCE_SECRET: SECRET_VERCEL,
+        REPLICATE_API_TOKEN: SECRET_REPLICATE,
+      },
+      fetchImpl: async (url) => {
+        if (String(url) === VERCEL_URL) {
+          return new Response('compute-error', { status: 502 });
+        }
+        if (isReplicateCreate(url)) {
+          return new Response(
+            JSON.stringify({ id: 'p1', status: 'succeeded', output: 'https://replicate.delivery/out.png' }),
+            { status: 201 }
+          );
+        }
+        if (String(url).startsWith('https://replicate.delivery/')) {
+          return new Response(cutoutPng(), { status: 200 });
+        }
+        return new Response('', { status: 404 });
+      },
+    });
+
+    const response = await handler(request({ operation: 'enhance_photo', image: inputJpegBase64() }));
+    const body = await response.json();
+    expect(response.status).toBe(200);
+    expect(body.provider).toBe('replicate');
+  });
+
+  test('rejects non-HTTPS vercel_enhance_url and short secret without calling fetch', async () => {
+    for (const badEnv of [
+      { VERCEL_ENHANCE_URL: 'http://insecure.vercel.app/api/enhance-photo', VERCEL_ENHANCE_SECRET: SECRET_VERCEL },
+      { VERCEL_ENHANCE_URL: VERCEL_URL, VERCEL_ENHANCE_SECRET: 'too-short' },
+    ]) {
+      const { handler, fetchMock } = load({ env: badEnv, config: {} });
+      const response = await handler(request({ operation: 'enhance_photo', image: inputJpegBase64() }));
+      expect(response.status).toBe(503);
+      expect(fetchMock).not.toHaveBeenCalled();
+    }
   });
 });
 
