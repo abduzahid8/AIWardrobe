@@ -1,4 +1,4 @@
-import { Image as NativeImage } from 'react-native';
+import { Image as MediaImage } from '../components/MediaImage';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as ImageManipulator from 'expo-image-manipulator';
 import { decode as decodeBase64, encode as encodeBase64 } from 'base64-arraybuffer';
@@ -132,17 +132,17 @@ async function probeImageDimensions(
 ): Promise<{ width: number; height: number } | null> {
   let fn: GetImageSizeFn | undefined = customGetSize;
   if (!fn) {
-    const nativeGetSize = NativeImage?.getSize as unknown as
+    const mediaGetSize = MediaImage?.getSize as unknown as
       | (GetImageSizeFn & { _isMockFunction?: boolean })
       | undefined;
     // jest-expo's built-in ImageViewManager.getSize mock crashes on nextTick when
     // RN 0.86's 1-arg Promise Image.getSize calls it without a callback. Only use
-    // NativeImage.getSize automatically outside Jest or when explicitly mocked.
+    // MediaImage.getSize automatically outside Jest or when explicitly mocked.
     if (
-      typeof nativeGetSize === 'function' &&
-      (!process.env.JEST_WORKER_ID || Boolean(nativeGetSize._isMockFunction))
+      typeof mediaGetSize === 'function' &&
+      (!process.env.JEST_WORKER_ID || Boolean(mediaGetSize._isMockFunction))
     ) {
-      fn = nativeGetSize;
+      fn = mediaGetSize;
     }
   }
   if (typeof fn !== 'function') return null;
