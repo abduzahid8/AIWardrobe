@@ -15,9 +15,11 @@ const mockAdd = jest.fn();
 const mockUpdate = jest.fn();
 const mockRemove = jest.fn();
 const mockToggleFavorite = jest.fn();
+const mockSyncToServer = jest.fn();
 const mockGoBack = jest.fn();
 const mockClassify = jest.fn();
 const mockEnhance = jest.fn();
+const mockGetInfoAsync = jest.fn();
 const mockReadAsStringAsync = jest.fn();
 const mockWriteAsStringAsync = jest.fn();
 const mockDownloadAsync = jest.fn();
@@ -26,6 +28,7 @@ const mockManipulateAsync = jest.fn();
 
 let mockRouteParams: Record<string, any> = {};
 let mockStoreItems: any[] = [];
+let mockPendingActions: any[] = [];
 
 jest.mock('../../src/services/clothingEditorService', () => ({
   saveClothingEdits: jest.fn(),
@@ -42,6 +45,7 @@ jest.mock('../../src/services/externalAIService', () => ({
 jest.mock('expo-file-system/legacy', () => ({
   cacheDirectory: 'file:///cache/',
   documentDirectory: 'file:///docs/',
+  getInfoAsync: (...args: unknown[]) => mockGetInfoAsync(...args),
   readAsStringAsync: (...args: unknown[]) => mockReadAsStringAsync(...args),
   writeAsStringAsync: (...args: unknown[]) => mockWriteAsStringAsync(...args),
   downloadAsync: (...args: unknown[]) => mockDownloadAsync(...args),
@@ -64,6 +68,8 @@ jest.mock('../../store/wardrobeStore', () => ({
     (selector: (state: any) => unknown) =>
       selector({
         items: mockStoreItems,
+        pendingActions: mockPendingActions,
+        syncToServer: mockSyncToServer,
         addItem: mockAdd,
         updateItem: mockUpdate,
         removeItem: mockRemove,
@@ -72,6 +78,8 @@ jest.mock('../../store/wardrobeStore', () => ({
     {
       getState: () => ({
         items: mockStoreItems,
+        pendingActions: mockPendingActions,
+        syncToServer: mockSyncToServer,
         addItem: mockAdd,
         updateItem: mockUpdate,
         removeItem: mockRemove,
@@ -124,7 +132,10 @@ beforeEach(() => {
   authEvents.emitLogin(OWNER_ID);
   mockRouteParams = {};
   mockStoreItems = [];
+  mockPendingActions = [];
   mockAdd.mockResolvedValue(undefined);
+  mockSyncToServer.mockResolvedValue(undefined);
+  mockGetInfoAsync.mockResolvedValue({ exists: true, isDirectory: false, size: 1_200_000 });
   mockReadAsStringAsync.mockResolvedValue('FULL_RES_BASE64');
   mockWriteAsStringAsync.mockResolvedValue(undefined);
   mockDownloadAsync.mockImplementation(async (_url: string, dest: string) => ({ uri: dest, status: 200 }));
@@ -336,8 +347,173 @@ describe('ClothingDetailEditor background classification and Enhance Photo UX', 
           thumbnailUrl: `https://test.supabase.co/storage/v1/object/authenticated/wardrobe-images/${OWNER_ID}/new-version/thumbnail.jpg`,
         })
       );
+      expect(mockUpdate).toHaveBeenCalledTimes(1);
     } finally {
       alertSpy.mockRestore();
+    }
+  });
+
+  test('normalizes HEIC camera photos for Enhance Photo without mutating originalImageUri', async () => {
+    mockRouteParams = { imageUri: 'file:///camera/IMG_9001.heic', detectedType: 'tops', detectedColor: 'white' };
+    mockManipulateAsync.mockResolvedValueOnce({
+      uri: 'file:///cache/heic-normalized.jpg',
+      width: 3024,
+      height: 4032,
+      base64: 'NORMALIZED_HEIC_JPEG_BASE64',
+    });
+    mockEnhance.mockResolvedValueOnce({
+      success: true,
+      enhancedImageDataUrl: ENHANCED_DATA_URL,
+      mimeType: 'image/jpeg',
+    });
+
+    const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    try {
+      const view = render(<ClothingDetailEditor />);
+
+      fireEvent.press(view.getByTestId('clothingEditorEnhanceButton'));
+      await waitFor(() => expect(view.getByTestId('clothingEditorMediaToggle')).toBeTruthy());
+
+      expect(mockManipulateAsync).toHaveBeenCalledWith(
+        'file:///camera/IMG_9001.heic',
+        [],
+        { compress: 0.96, format: 'jpeg', base64: true }
+      );
+      expect(mockEnhance).toHaveBeenCalledWith('NORMALIZED_HEIC_JPEG_BASE64', {
+        dewrinkle: true,
+        backgroundHex: '#FFFFFF',
+      });
+      expect(mockDeleteAsync).toHaveBeenCalledWith('file:///cache/heic-normalized.jpg', {
+        idempotent: true,
+      });
+
+      // Switching back to Original still saves the untouched original HEIC URI
+      fireEvent.press(view.getByTestId('clothingEditorUseOriginal'));
+      fireEvent.press(view.getByTestId('clothingEditorSave'));
+      await waitFor(() =>
+        expect(mockAdd).toHaveBeenCalledWith(
+          expect.objectContaining({ imageUrl: 'file:///camera/IMG_9001.heic' })
+        )
+      );
+    } finally {
+      alertSpy.mockRestore();
+    }
+  });
+
+  test('existing-item save flushes unsynced add_item first and awaits BOTH saveClothingEdits and saveClothingMediaUpdate before mutating store', async () => {
+    mockPendingActions = [{ id: 'pending-1', type: 'add_item', payload: { id: 'existing-1' } }];
+    mockRouteParams = {
+      existingItem: {
+        id: 'existing-1',
+        userId: OWNER_ID,
+        imageUrl: CLOUD_IMAGE_URL,
+        category: 'top',
+        subCategory: 'tops',
+        primaryColor: 'white',
+        colorHex: '#FFFFFF',
+        seasons: ['summer'],
+        occasions: ['casual'],
+        wearCount: 0,
+        lastWornAt: null,
+        isFavorite: false,
+        pattern: '',
+        material: '',
+        createdAt: '2026-01-01',
+        updatedAt: '2026-01-01',
+      },
+    };
+    mockEnhance.mockResolvedValueOnce({
+      success: true,
+      enhancedImageDataUrl: ENHANCED_DATA_URL,
+      mimeType: 'image/jpeg',
+    });
+
+    let resolveMediaUpdate!: (value: any) => void;
+    (saveClothingMediaUpdate as jest.Mock).mockReturnValueOnce(
+      new Promise(resolve => {
+        resolveMediaUpdate = resolve;
+      })
+    );
+
+    const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    try {
+      const view = render(<ClothingDetailEditor />);
+      fireEvent.press(view.getByTestId('clothingEditorEnhanceButton'));
+      await waitFor(() => expect(view.getByTestId('clothingEditorMediaToggle')).toBeTruthy());
+
+      fireEvent.press(view.getByTestId('clothingEditorSave'));
+      await waitFor(() => expect(saveClothingMediaUpdate).toHaveBeenCalledTimes(1));
+
+      // Pending add_item synced before remote edits, and store is NOT mutated while media upload is in-flight
+      expect(mockSyncToServer).toHaveBeenCalledTimes(1);
+      expect(mockSyncToServer.mock.invocationCallOrder[0]).toBeLessThan(
+        (saveClothingEdits as jest.Mock).mock.invocationCallOrder[0]
+      );
+      expect((saveClothingEdits as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(
+        (saveClothingMediaUpdate as jest.Mock).mock.invocationCallOrder[0]
+      );
+      expect(mockUpdate).not.toHaveBeenCalled();
+
+      await act(async () => {
+        resolveMediaUpdate({
+          id: 'existing-1',
+          imageUrl: `https://test.supabase.co/storage/v1/object/authenticated/wardrobe-images/${OWNER_ID}/v2/original.jpg`,
+          thumbnailUrl: `https://test.supabase.co/storage/v1/object/authenticated/wardrobe-images/${OWNER_ID}/v2/thumbnail.jpg`,
+        });
+      });
+
+      expect(mockUpdate).toHaveBeenCalledTimes(1);
+      expect((saveClothingMediaUpdate as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(
+        mockUpdate.mock.invocationCallOrder[0]
+      );
+    } finally {
+      alertSpy.mockRestore();
+    }
+  });
+
+  test('existing-item save leaves local store untouched if saveClothingMediaUpdate fails after saveClothingEdits', async () => {
+    mockRouteParams = {
+      existingItem: {
+        id: 'existing-1',
+        userId: OWNER_ID,
+        imageUrl: CLOUD_IMAGE_URL,
+        category: 'top',
+        subCategory: 'tops',
+        primaryColor: 'white',
+        colorHex: '#FFFFFF',
+        seasons: ['summer'],
+        occasions: ['casual'],
+        wearCount: 0,
+        lastWornAt: null,
+        isFavorite: false,
+        pattern: '',
+        material: '',
+        createdAt: '2026-01-01',
+        updatedAt: '2026-01-01',
+      },
+    };
+    mockEnhance.mockResolvedValueOnce({
+      success: true,
+      enhancedImageDataUrl: ENHANCED_DATA_URL,
+      mimeType: 'image/jpeg',
+    });
+    (saveClothingMediaUpdate as jest.Mock).mockRejectedValueOnce(new Error('storage upload failed'));
+
+    const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const view = render(<ClothingDetailEditor />);
+      fireEvent.press(view.getByTestId('clothingEditorEnhanceButton'));
+      await waitFor(() => expect(view.getByTestId('clothingEditorMediaToggle')).toBeTruthy());
+
+      fireEvent.press(view.getByTestId('clothingEditorSave'));
+      await waitFor(() =>
+        expect(alertSpy).toHaveBeenCalledWith('clothingEditor.error', 'clothingEditor.failedToSaveItem')
+      );
+      expect(mockUpdate).not.toHaveBeenCalled();
+    } finally {
+      alertSpy.mockRestore();
+      errorSpy.mockRestore();
     }
   });
 });
@@ -450,6 +626,35 @@ describe('ClothingDetailScreen Enhance Photo UX and persistence', () => {
     await waitFor(() => expect(view.getByTestId('clothingDetailEnhanceError')).toBeTruthy());
     expect(view.getByText('clothingEditor.enhanceFailed')).toBeTruthy();
     expect(saveClothingMediaUpdate).not.toHaveBeenCalled();
+  });
+
+  test('detail screen flushes pending add_item via syncToServer before saveClothingMediaUpdate', async () => {
+    mockRouteParams = { itemId: 'existing-1' };
+    mockStoreItems = [savedItem];
+    mockPendingActions = [{ id: 'pending-create-1', type: 'add_item', payload: { id: 'existing-1' } }];
+    mockEnhance.mockResolvedValueOnce({
+      success: true,
+      enhancedImageDataUrl: ENHANCED_DATA_URL,
+      mimeType: 'image/jpeg',
+    });
+
+    const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    try {
+      const view = render(<ClothingDetailScreen />);
+      fireEvent.press(view.getByTestId('clothingDetailEnhanceButton'));
+      await waitFor(() => expect(view.getByTestId('clothingDetailSaveEnhanced')).toBeTruthy());
+
+      fireEvent.press(view.getByTestId('clothingDetailSaveEnhanced'));
+      await waitFor(() => expect(saveClothingMediaUpdate).toHaveBeenCalledTimes(1));
+
+      expect(mockSyncToServer).toHaveBeenCalledTimes(1);
+      expect(mockSyncToServer.mock.invocationCallOrder[0]).toBeLessThan(
+        (saveClothingMediaUpdate as jest.Mock).mock.invocationCallOrder[0]
+      );
+      expect(mockUpdate).toHaveBeenCalledTimes(1);
+    } finally {
+      alertSpy.mockRestore();
+    }
   });
 });
 

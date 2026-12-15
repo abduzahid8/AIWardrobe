@@ -17,14 +17,18 @@ import useWardrobeStore from '../store/wardrobeStore';
 import useAuthStore from '../store/auth';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as ImageManipulator from 'expo-image-manipulator';
-import { encode as encodeBase64 } from 'base64-arraybuffer';
-import { supabase } from '../lib/supabase';
 import { saveClothingEdits, saveClothingMediaUpdate } from '../src/services/clothingEditorService';
 import { normalizeCategory } from '../src/utils/categoryMapper';
 import { authEvents } from '../store/authEvents';
 import type { Season, Occasion, ClothingItem } from '../src/types/domain';
 import { ExternalAIService, type ProcessingResult } from '../src/services/externalAIService';
-import { wardrobeMediaReference, wardrobeMediaHeaders } from '../src/services/wardrobeMedia';
+import {
+    downloadEnhanceSourceToCache as downloadToCacheTemp,
+    flushPendingItemCreateBeforeSave,
+    hasPendingItemCreate,
+    persistEnhancedPhotoPreview,
+    prepareEnhancePhotoPayload,
+} from '../src/services/enhancePhotoInput';
 import { resolvePendingWardrobeImage } from '../src/services/pendingWardrobeMedia';
 import { mapCategoryToType, mapColorToId } from '../src/utils/mappingUtils';
 import { Image } from '../src/components/MediaImage';
@@ -77,93 +81,8 @@ const styleToOccasions = (style?: string): Occasion[] => {
 
 const CLASSIFICATION_PREVIEW_MAX_EDGE = 768;
 
-const resolveRemoteFetchConfig = async (uri: string) => {
-    const ref = wardrobeMediaReference(uri);
-    if (!ref) return { downloadUrl: uri, headers: undefined as Record<string, string> | undefined };
-    let session = useAuthStore.getState().session;
-    if (!session?.access_token) {
-        const { data } = await supabase.auth.getSession();
-        session = data.session;
-    }
-    const owner = session?.user?.id;
-    const token = session?.access_token;
-    if (!owner || !token || ref.owner !== owner || !authEvents.canApplyToUser(owner)) {
-        throw new Error('Signed-in account required');
-    }
-    return {
-        downloadUrl: ref.canonicalUrl,
-        headers: wardrobeMediaHeaders(ref.canonicalUrl, owner, token),
-    };
-};
-
-const downloadToCacheTemp = async (uri: string, prefix: string): Promise<{ localUri: string; cleanup: () => Promise<void> }> => {
-    const { downloadUrl, headers } = await resolveRemoteFetchConfig(uri);
-    const extMatch = downloadUrl.split(/[?#]/)[0].match(/\.(jpg|jpeg|png|webp|heic|heif)$/i);
-    const ext = extMatch ? extMatch[1].toLowerCase() : 'jpg';
-    const tempFile = `${FileSystem.cacheDirectory}${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
-    const downloaded = await FileSystem.downloadAsync(downloadUrl, tempFile, headers ? { headers } : undefined);
-    if (downloaded.status && downloaded.status >= 400) {
-        await FileSystem.deleteAsync(tempFile, { idempotent: true }).catch(() => undefined);
-        throw new Error(`Image download failed (${downloaded.status})`);
-    }
-    return {
-        localUri: downloaded.uri || tempFile,
-        cleanup: async () => {
-            if (typeof FileSystem.deleteAsync === 'function') {
-                await FileSystem.deleteAsync(tempFile, { idempotent: true }).catch(() => undefined);
-            }
-        },
-    };
-};
-
-const readFullQualityImageBase64 = async (uri: string): Promise<string> => {
-    if (!uri) throw new Error('Missing image URI');
-    if (/^data:/i.test(uri)) return uri;
-    if (/^https?:\/\//i.test(uri)) {
-        if (FileSystem.cacheDirectory && typeof FileSystem.downloadAsync === 'function') {
-            const { localUri, cleanup } = await downloadToCacheTemp(uri, 'enhance-src');
-            try {
-                const b64 = await FileSystem.readAsStringAsync(localUri, { encoding: 'base64' });
-                if (!b64) throw new Error('Empty image data');
-                return b64;
-            } finally {
-                await cleanup();
-            }
-        }
-        const { downloadUrl, headers } = await resolveRemoteFetchConfig(uri);
-        const response = await fetch(downloadUrl, headers ? { headers } : undefined);
-        if (!response.ok) throw new Error(`Image fetch failed (${response.status})`);
-        return encodeBase64(await response.arrayBuffer());
-    }
-    const owner = authEvents.getUserId();
-    const resolved = owner ? (resolvePendingWardrobeImage(uri, owner) || uri) : uri;
-    const b64 = await FileSystem.readAsStringAsync(resolved, { encoding: 'base64' });
-    if (!b64) throw new Error('Empty image data');
-    return b64;
-};
-
-const persistEnhancedPreview = async (
-    dataUrl: string,
-    mimeType?: 'image/jpeg' | 'image/png'
-): Promise<{ uri: string; isTempCacheFile: boolean }> => {
-    const match = dataUrl.match(/^data:(image\/[a-z0-9.+-]+);base64,([\s\S]+)$/i);
-    const resolvedMime = (match?.[1] || mimeType || 'image/jpeg').toLowerCase();
-    const ext = resolvedMime === 'image/png' ? 'png' : 'jpg';
-    const base64Body = (match ? match[2] : dataUrl).trim();
-    const canonicalDataUrl = dataUrl.startsWith('data:')
-        ? dataUrl
-        : `data:${resolvedMime};base64,${base64Body}`;
-    if (FileSystem.cacheDirectory && typeof FileSystem.writeAsStringAsync === 'function' && base64Body) {
-        const fileUri = `${FileSystem.cacheDirectory}enhanced-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
-        try {
-            await FileSystem.writeAsStringAsync(fileUri, base64Body, { encoding: 'base64' });
-            return { uri: fileUri, isTempCacheFile: true };
-        } catch {
-            // Fall back to returning the data URL directly.
-        }
-    }
-    return { uri: canonicalDataUrl, isTempCacheFile: false };
-};
+const readFullQualityImageBase64 = (uri: string): Promise<string> =>
+    prepareEnhancePhotoPayload(uri);
 
 const ClothingDetailEditor: React.FC<ClothingDetailEditorProps> = ({
     imageUri,
@@ -422,7 +341,7 @@ const ClothingDetailEditor: React.FC<ClothingDetailEditorProps> = ({
         const canApply = () => mountedRef.current && revision === authEvents.getRevision();
 
         try {
-            const fullBase64 = await readFullQualityImageBase64(sourceUri);
+            const fullBase64 = await prepareEnhancePhotoPayload(sourceUri);
             if (!canApply()) return;
             const result = await ExternalAIService.enhancePhoto(fullBase64, {
                 dewrinkle: true,
@@ -432,7 +351,7 @@ const ClothingDetailEditor: React.FC<ClothingDetailEditorProps> = ({
             if (!result?.success || !result.enhancedImageDataUrl) {
                 throw new Error(result?.error || 'enhance_unavailable');
             }
-            const persisted = await persistEnhancedPreview(result.enhancedImageDataUrl, result.mimeType);
+            const persisted = await persistEnhancedPhotoPreview(result.enhancedImageDataUrl, result.mimeType, 'enhanced');
             if (!canApply()) {
                 if (persisted.isTempCacheFile && typeof FileSystem.deleteAsync === 'function') {
                     await FileSystem.deleteAsync(persisted.uri, { idempotent: true }).catch(() => undefined);
@@ -496,23 +415,26 @@ const ClothingDetailEditor: React.FC<ClothingDetailEditorProps> = ({
                     colorHex: selectedColorData.hex,
                     seasons: [editorSeasonToDomain(selectedSeason)] as Season[],
                 };
+                if (hasPendingItemCreate(existingItem.id)) {
+                    await flushPendingItemCreateBeforeSave(existingItem.id);
+                    if (revision !== authEvents.getRevision()) return;
+                }
                 await saveClothingEdits(existingItem.id, updates);
                 if (revision !== authEvents.getRevision()) return;
+                let finalUpdates: Partial<ClothingItem> = updates;
                 if (hasEnhancedPhoto && enhancedImageUri !== existingItem.imageUrl) {
-                    updateItemInStore(existingItem.id, updates);
                     const media = await saveClothingMediaUpdate(existingItem.id, enhancedImageUri);
                     if (revision !== authEvents.getRevision()) return;
                     if (!media || media.id !== existingItem.id || !media.imageUrl) {
                         throw new Error('Item media save was not confirmed');
                     }
-                    updateItemInStore(existingItem.id, {
+                    finalUpdates = {
                         ...updates,
                         imageUrl: media.imageUrl,
                         thumbnailUrl: media.thumbnailUrl,
-                    });
-                } else {
-                    updateItemInStore(existingItem.id, updates);
+                    };
                 }
+                updateItemInStore(existingItem.id, finalUpdates);
                 Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
                 Alert.alert(
                     t('clothingEditor.saved'),

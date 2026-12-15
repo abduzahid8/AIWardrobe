@@ -14,18 +14,19 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import * as FileSystem from 'expo-file-system/legacy';
-import { encode as encodeBase64 } from 'base64-arraybuffer';
 import { useTranslation } from 'react-i18next';
 
-import { supabase } from '../lib/supabase';
-import useAuthStore from '../store/auth';
 import useWardrobeStore from '../store/wardrobeStore';
 import { normalizeCategory } from '../src/utils/categoryMapper';
 import { authEvents } from '../store/authEvents';
 import { saveClothingEdits, saveClothingMediaUpdate } from '../src/services/clothingEditorService';
 import { ExternalAIService } from '../src/services/externalAIService';
-import { wardrobeMediaReference, wardrobeMediaHeaders } from '../src/services/wardrobeMedia';
-import { resolvePendingWardrobeImage } from '../src/services/pendingWardrobeMedia';
+import {
+  flushPendingItemCreateBeforeSave,
+  hasPendingItemCreate,
+  persistEnhancedPhotoPreview,
+  prepareEnhancePhotoPayload,
+} from '../src/services/enhancePhotoInput';
 import type { ClothingItem, Season, Occasion } from '../src/types/domain';
 import type { RootStackParamList } from '../navigation/types';
 import { Image } from '../src/components/MediaImage';
@@ -99,81 +100,6 @@ const resolveCategoryId = (item: ClothingItem): string => {
   const category = normalizeCategory(item.category);
   const ids: Record<string, string> = { top: 'tops', bottom: 'bottoms', dress: 'dresses', shoes: 'shoes', accessory: 'accessories', outerwear: 'outerwear', other: 'other' };
   return ids[category] ?? 'other';
-};
-
-const readDetailImageBase64 = async (uri: string): Promise<string> => {
-  if (!uri) throw new Error('Missing image URI');
-  if (/^data:/i.test(uri)) return uri;
-  if (/^https?:\/\//i.test(uri)) {
-    const ref = wardrobeMediaReference(uri);
-    let downloadUrl = uri;
-    let headers: Record<string, string> | undefined;
-    if (ref) {
-      let session = useAuthStore.getState().session;
-      if (!session?.access_token) {
-        const { data } = await supabase.auth.getSession();
-        session = data.session;
-      }
-      const owner = session?.user?.id;
-      const token = session?.access_token;
-      if (!owner || !token || ref.owner !== owner || !authEvents.canApplyToUser(owner)) {
-        throw new Error('Signed-in account required');
-      }
-      downloadUrl = ref.canonicalUrl;
-      headers = wardrobeMediaHeaders(ref.canonicalUrl, owner, token);
-    }
-    if (FileSystem.cacheDirectory && typeof FileSystem.downloadAsync === 'function') {
-      const cacheRoot = FileSystem.cacheDirectory.endsWith('/') ? FileSystem.cacheDirectory : `${FileSystem.cacheDirectory}/`;
-      const extMatch = downloadUrl.split(/[?#]/)[0].match(/\.(jpg|jpeg|png|webp|heic|heif)$/i);
-      const ext = extMatch ? extMatch[1].toLowerCase() : 'jpg';
-      const tempFile = `${cacheRoot}detail-enhance-src-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
-      try {
-        const downloaded = await FileSystem.downloadAsync(downloadUrl, tempFile, headers ? { headers } : undefined);
-        if (downloaded.status && downloaded.status >= 400) {
-          throw new Error(`Image download failed (${downloaded.status})`);
-        }
-        const b64 = await FileSystem.readAsStringAsync(downloaded.uri || tempFile, { encoding: 'base64' });
-        if (!b64) throw new Error('Empty image data');
-        return b64;
-      } finally {
-        if (typeof FileSystem.deleteAsync === 'function') {
-          await FileSystem.deleteAsync(tempFile, { idempotent: true }).catch(() => undefined);
-        }
-      }
-    }
-    const response = await fetch(downloadUrl, headers ? { headers } : undefined);
-    if (!response.ok) throw new Error(`Image fetch failed (${response.status})`);
-    return encodeBase64(await response.arrayBuffer());
-  }
-  const owner = authEvents.getUserId();
-  const resolved = owner ? (resolvePendingWardrobeImage(uri, owner) || uri) : uri;
-  const b64 = await FileSystem.readAsStringAsync(resolved, { encoding: 'base64' });
-  if (!b64) throw new Error('Empty image data');
-  return b64;
-};
-
-const persistDetailEnhancedPreview = async (
-  dataUrl: string,
-  mimeType?: 'image/jpeg' | 'image/png'
-): Promise<{ uri: string; isTempCacheFile: boolean }> => {
-  const match = dataUrl.match(/^data:(image\/[a-z0-9.+-]+);base64,([\s\S]+)$/i);
-  const resolvedMime = (match?.[1] || mimeType || 'image/jpeg').toLowerCase();
-  const ext = resolvedMime === 'image/png' ? 'png' : 'jpg';
-  const base64Body = (match ? match[2] : dataUrl).trim();
-  const canonicalDataUrl = dataUrl.startsWith('data:')
-    ? dataUrl
-    : `data:${resolvedMime};base64,${base64Body}`;
-  if (FileSystem.cacheDirectory && typeof FileSystem.writeAsStringAsync === 'function' && base64Body) {
-    const cacheRoot = FileSystem.cacheDirectory.endsWith('/') ? FileSystem.cacheDirectory : `${FileSystem.cacheDirectory}/`;
-    const fileUri = `${cacheRoot}detail-enhanced-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
-    try {
-      await FileSystem.writeAsStringAsync(fileUri, base64Body, { encoding: 'base64' });
-      return { uri: fileUri, isTempCacheFile: true };
-    } catch {
-      // Fall back to data URL directly.
-    }
-  }
-  return { uri: canonicalDataUrl, isTempCacheFile: false };
 };
 
 // ── Component ──────────────────────────────────────────────────────────────
@@ -343,7 +269,9 @@ const ClothingDetailContent: React.FC<{ item: ClothingItem }> = ({ item }) => {
     const revision = authEvents.getRevision();
     const canApply = () => mountedRef.current && revision === authEvents.getRevision();
     try {
-      const fullBase64 = await readDetailImageBase64(item.imageUrl);
+      const fullBase64 = await prepareEnhancePhotoPayload(item.imageUrl, {
+        cachePrefix: 'detail-enhance-src',
+      });
       if (!canApply()) return;
       const result = await ExternalAIService.enhancePhoto(fullBase64, {
         dewrinkle: true,
@@ -353,7 +281,11 @@ const ClothingDetailContent: React.FC<{ item: ClothingItem }> = ({ item }) => {
       if (!result?.success || !result.enhancedImageDataUrl) {
         throw new Error(result?.error || 'enhance_unavailable');
       }
-      const persisted = await persistDetailEnhancedPreview(result.enhancedImageDataUrl, result.mimeType);
+      const persisted = await persistEnhancedPhotoPreview(
+        result.enhancedImageDataUrl,
+        result.mimeType,
+        'detail-enhanced',
+      );
       if (!canApply()) {
         if (persisted.isTempCacheFile && typeof FileSystem.deleteAsync === 'function') {
           await FileSystem.deleteAsync(persisted.uri, { idempotent: true }).catch(() => undefined);
@@ -388,6 +320,10 @@ const ClothingDetailContent: React.FC<{ item: ClothingItem }> = ({ item }) => {
     const revision = authEvents.getRevision();
     const canApply = () => mountedRef.current && revision === authEvents.getRevision();
     try {
+      if (hasPendingItemCreate(item.id)) {
+        await flushPendingItemCreateBeforeSave(item.id);
+        if (!canApply()) return;
+      }
       const media = await saveClothingMediaUpdate(item.id, enhancedImageUri);
       if (!canApply()) return;
       if (!media || media.id !== item.id || !media.imageUrl) {
