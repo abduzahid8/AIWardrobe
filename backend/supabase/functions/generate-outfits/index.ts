@@ -1589,12 +1589,30 @@ async function generateOutfitsHandler(req: Request, trace: GenerationTrace) {
 
         // Worn-item cooldown is a hard constraint, independent of the softer
         // displayed-product rotation and its exhaustion fallback.
-        const [wearHistory,feedbackHistory] = await trace.wait('history',()=>Promise.all([
-            Promise.resolve(userSupabase.from('wear_logs').select('item_ids').eq('user_id',requestUserId)
-                .order('created_at',{ascending:false}).order('id',{ascending:false}).limit(5)),
-            Promise.resolve(userSupabase.from('stylist_look_feedback').select('concept_id,rating').eq('user_id',requestUserId)
-                .order('created_at',{ascending:false}).limit(24)).catch(()=>({data:null,error:true})),
-        ]))
+        const pageSize = 500
+        const buildWardrobePageQuery = (offset: number) => {
+            let q = userSupabase
+                .from('clothing_items')
+                .select('id, type, category, color, style, brand, season, seasons, occasions, pattern, material, image_url, description, primary_color, sub_category, wear_count, name')
+                .eq('user_id', requestUserId)
+                .order('id', { ascending: true })
+                .range(offset, offset + pageSize - 1)
+            if (selectedItemIds && selectedItemIds.length > 0) q = q.in('id', selectedItemIds)
+            return q
+        }
+        const shouldFetchWardrobe = !useProvidedWardrobeOnly && Boolean(user)
+        const [historyTuple, initialWardrobeResult] = await Promise.all([
+            trace.wait('history',()=>Promise.all([
+                Promise.resolve(userSupabase.from('wear_logs').select('item_ids').eq('user_id',requestUserId)
+                    .order('created_at',{ascending:false}).order('id',{ascending:false}).limit(5)),
+                Promise.resolve(userSupabase.from('stylist_look_feedback').select('concept_id,rating').eq('user_id',requestUserId)
+                    .order('created_at',{ascending:false}).limit(24)).catch(()=>({data:null,error:true})),
+            ])),
+            shouldFetchWardrobe
+                ? trace.wait('wardrobe', () => Promise.resolve(buildWardrobePageQuery(0)))
+                : Promise.resolve(null),
+        ])
+        const [wearHistory,feedbackHistory] = historyTuple
         const {data:recentWearLogs,error:wearHistoryError}=wearHistory
         const conceptFeedback:Record<string,number>={}
         if(Array.isArray(feedbackHistory.data)) for(const row of feedbackHistory.data) {
@@ -1605,26 +1623,23 @@ async function generateOutfitsHandler(req: Request, trace: GenerationTrace) {
             Array.isArray(log.item_ids) ? log.item_ids.filter((id: any) => typeof id === 'string') : []))
 
         // Provided clothing controls the data source, never authentication.
-        if (!useProvidedWardrobeOnly) {
+        if (shouldFetchWardrobe) {
             if (user) {
                 // ── 2. Fetch clothing items from DB ───────────────────────
                 // NOTE: live schema uses `occasions` (JSONB) + `seasons`
                 // (JSONB), not singular `occasion`. Selecting a missing column
                 // makes PostgREST fail the whole query → empty wardrobe.
                 const rows: any[] = []
-                const pageSize = 500
-                for (let offset = 0; ; offset += pageSize) {
-                    let q = userSupabase
-                        .from('clothing_items')
-                        .select('id, type, category, color, style, brand, season, seasons, occasions, pattern, material, image_url, description, primary_color, sub_category, wear_count, name')
-                        .eq('user_id', requestUserId)
-                        .order('id', { ascending: true })
-                        .range(offset, offset + pageSize - 1)
-                    if (selectedItemIds && selectedItemIds.length > 0) q = q.in('id', selectedItemIds)
-                    const { data, error } = await trace.wait('wardrobe',()=>Promise.resolve(q))
+                if (initialWardrobeResult) {
+                    const { data, error } = initialWardrobeResult
                     if (error || !Array.isArray(data)) throw new CatalogLookupError()
                     rows.push(...data)
-                    if (data.length < pageSize) break
+                    for (let offset = pageSize; data.length === pageSize; offset += pageSize) {
+                        const page = await trace.wait('wardrobe', () => Promise.resolve(buildWardrobePageQuery(offset)))
+                        if (page.error || !Array.isArray(page.data)) throw new CatalogLookupError()
+                        rows.push(...page.data)
+                        if (page.data.length < pageSize) break
+                    }
                 }
                 if (rows && rows.length > 0) {
                     dbClothingItems = rows.map((row: any) => {

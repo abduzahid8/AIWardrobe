@@ -142,6 +142,15 @@ const isShopOnlyDeck = (style?: string | null, occasion?: string | null): boolea
   return false;
 };
 
+const DEFAULT_HOME_OCCASIONS = [
+  { id: 'default-1', occasion: 'Team Collaboration', style: 'business_casual' },
+  { id: 'default-2', occasion: 'Night-Time Dinner', style: 'old_money' },
+];
+const HOME_OCCASIONS_TTL_MS = 5 * 60 * 1000;
+let cachedHomeOccasions: { items: any[]; fetchedAt: number } | null = null;
+const sameHomeOccasions = (a: any[], b: any[]) =>
+  a.length === b.length && a.every((item, idx) => item?.style === b[idx]?.style && item?.occasion === b[idx]?.occasion);
+
 interface WeatherData {
   temp: number;
   description: string;
@@ -227,7 +236,7 @@ const DailyOutfitSection = React.memo(({
     occasion,
     weather: weatherForAI,
     // Smaller batches show the first look sooner and refill when exhausted.
-    variants: 6,
+    variants: 3,
     enabled,
     allowGeneration: canGenerateNewLooks,
   });
@@ -827,13 +836,15 @@ const HomeScreen = () => {
   );
 
   // Dynamic home screen occasions editable from admin panel / Supabase
-  const [dynamicOccasions, setDynamicOccasions] = useState<any[]>([
-    { id: 'default-1', occasion: 'Team Collaboration', style: 'business_casual' },
-    { id: 'default-2', occasion: 'Night-Time Dinner', style: 'old_money' },
-  ]);
+  const [dynamicOccasions, setDynamicOccasions] = useState<any[]>(() =>
+    cachedHomeOccasions?.items ?? DEFAULT_HOME_OCCASIONS,
+  );
 
   useEffect(() => {
     if (!isFocused) return;
+    if (cachedHomeOccasions && Date.now() - cachedHomeOccasions.fetchedAt <= HOME_OCCASIONS_TTL_MS) {
+      return;
+    }
 
     let active = true;
     const fetchOccasions = async () => {
@@ -847,21 +858,15 @@ const HomeScreen = () => {
 
         if (active) {
           if (!error && data && data.length > 0) {
-            setDynamicOccasions(data);
+            cachedHomeOccasions = { items: data, fetchedAt: Date.now() };
+            setDynamicOccasions(previous => (sameHomeOccasions(previous, data) ? previous : data));
           } else {
-            // Default occasions fallback
-            setDynamicOccasions(previous => previous.length ? previous : [
-              { id: 'default-1', occasion: 'Team Collaboration', style: 'business_casual' },
-              { id: 'default-2', occasion: 'Night-Time Dinner', style: 'old_money' }
-            ]);
+            setDynamicOccasions(previous => (previous.length ? previous : DEFAULT_HOME_OCCASIONS));
           }
         }
       } catch (err) {
         if (active) {
-          setDynamicOccasions(previous => previous.length ? previous : [
-            { id: 'default-1', occasion: 'Team Collaboration', style: 'business_casual' },
-            { id: 'default-2', occasion: 'Night-Time Dinner', style: 'old_money' }
-          ]);
+          setDynamicOccasions(previous => (previous.length ? previous : DEFAULT_HOME_OCCASIONS));
         }
       }
     };
@@ -887,22 +892,7 @@ const HomeScreen = () => {
   // wait for it to settle so their owned-clothing context is complete.
   const isWardrobeLoading = useWardrobeStore((state) => state.isLoading);
   const dailyDecksEnabled = isFocused && !!userId;
-  // Defer deck DATA briefly past first paint so the hero/video paints
-  // first. The hook serves the daily cache (async read, no rebuild) or an
-  // instant static deck almost for free, and staggers only its network
-  // refresh internally per style — so a short gate is enough. (Was 600ms +
-  // 1.5–3s per-deck stagger before every paint, which left both cards on
-  // "Styling today's looks…" for seconds even with a warm cache.)
-  const [decksReady, setDecksReady] = useState(false);
-  useEffect(() => {
-    if (!dailyDecksEnabled) {
-      setDecksReady(false);
-      return;
-    }
-    const timer = setTimeout(() => setDecksReady(true), 200);
-    return () => clearTimeout(timer);
-  }, [dailyDecksEnabled]);
-  const decksFetchEnabled = dailyDecksEnabled && decksReady;
+  const decksFetchEnabled = dailyDecksEnabled;
   useEffect(() => {
     if (authUsername) {
       setUserName(authUsername);

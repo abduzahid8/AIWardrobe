@@ -8,6 +8,8 @@ import useAuthStore from '../store/auth';
 import { useStylePreferenceStore } from '../store/stylePreferenceStore';
 import { generateOutfitsFromDB, type GeneratedOutfit } from '../src/services/outfitGenerationService';
 import { dailyOutfitCacheKey, validatedDailyOutfits } from '../src/services/dailyOutfitCache';
+import { wardrobeMediaReference } from '../src/services/wardrobeMedia';
+import { getThumbnailUrl } from '../src/utils/imageUrl';
 import { createLogger } from '../src/utils/logger';
 const logger = createLogger('useDailyAIOutfit');
 
@@ -29,7 +31,7 @@ const MAX_WARMED_URIS = 400;
  * earlier. Never throws, never blocks, no-op when expo-image is unavailable
  * (e.g. jest).
  */
-function warmDeckImages(outfits: GeneratedOutfit[], cardCount = 1): void {
+function warmDeckImages(outfits: GeneratedOutfit[], cardCount = 2): void {
     try {
         const prefetch = (ExpoImage as unknown as { prefetch?: unknown })?.prefetch;
         if (typeof prefetch !== 'function') return;
@@ -42,9 +44,10 @@ function warmDeckImages(outfits: GeneratedOutfit[], cardCount = 1): void {
                     if (typeof candidate !== 'string') continue;
                     const uri = candidate.trim();
                     if (!uri || !/^https?:\/\//i.test(uri)) continue;
-                    if (warmedImageUris.has(uri)) continue;
-                    warmedImageUris.add(uri);
-                    fresh.push(uri);
+                    const target = wardrobeMediaReference(uri) ? uri : (getThumbnailUrl(uri) || uri);
+                    if (warmedImageUris.has(target)) break;
+                    warmedImageUris.add(target);
+                    fresh.push(target);
                     break;
                 }
             }
@@ -96,6 +99,10 @@ export interface UseDailyAIOutfitResult {
 }
 
 
+function weatherSignature(weather?: DailyOutfitWeather | null): string {
+    return weather ? `${weather.temp}:${weather.condition}` : 'unknown';
+}
+
 function todayKey(): string {
     const date = new Date();
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -131,7 +138,7 @@ export function useDailyAIOutfit({ style, occasion, weather, variants = 3, enabl
     const loadedKeyRef = useRef<string | null>(initialSessionDeck?.length ? initialKey : null);
     const identityRef = useRef<string | null>(userId ? `${dailyOutfitCacheKey(userId, style, occasion)}:${count}` : null);
     const recoveryPendingRef = useRef(false);
-    const weatherKey = weather ? `${weather.temp}:${weather.condition}` : 'unknown';
+    const weatherKey = weatherSignature(weather);
     const weatherKeyRef = useRef(weatherKey);
 
     const run = useCallback((force: boolean): Promise<void> => {
@@ -150,9 +157,10 @@ export function useDailyAIOutfit({ style, occasion, weather, variants = 3, enabl
                     try {
                         const raw = await AsyncStorage.getItem(key);
                         if (!current()) return;
+                        const latestWeather = contextRef.current.weather;
                         const cache = raw ? JSON.parse(raw) : null;
                         const cached = cache?.dateKey === dateKey && cache?.style === style && cache?.occasion === occasion
-                            ? validatedDailyOutfits(cache.outfits, style, occasion, context.weather).slice(0, count) : [];
+                            ? validatedDailyOutfits(cache.outfits, style, occasion, latestWeather).slice(0, count) : [];
                         // A smaller valid deck stays useful. Never fabricate more cards
                         // or repeatedly regenerate it just to fill a carousel quota.
                         if (cached.length) {
@@ -173,13 +181,26 @@ export function useDailyAIOutfit({ style, occasion, weather, variants = 3, enabl
                     setError('outfitMaker.subscriptionRequired');
                     return;
                 }
-                const result = await generateOutfitsFromDB({
+                let activeWeather = contextRef.current.weather;
+                let result = await generateOutfitsFromDB({
                     stylePreferences: style, occasion, limit: count, recordShown: false, allowRecentFallback: true,
-                    weather: context.weather ?? undefined, preferences: context.preferences,
+                    weather: activeWeather ?? undefined, preferences: contextRef.current.preferences ?? context.preferences,
                 });
                 if (!current()) return;
                 if (!result.success) throw new Error(result.errorTranslationKey || result.error || 'stylist_generation_failed');
-                const fresh = validatedDailyOutfits(result.outfits, style, occasion, context.weather).slice(0, count);
+                let latestWeather = contextRef.current.weather;
+                let fresh = validatedDailyOutfits(result.outfits, style, occasion, latestWeather).slice(0, count);
+                if (!fresh.length && result.outfits.length > 0 && weatherSignature(activeWeather) !== weatherSignature(latestWeather)) {
+                    activeWeather = latestWeather;
+                    result = await generateOutfitsFromDB({
+                        stylePreferences: style, occasion, limit: count, recordShown: false, allowRecentFallback: true,
+                        weather: activeWeather ?? undefined, preferences: contextRef.current.preferences,
+                    });
+                    if (!current()) return;
+                    if (!result.success) throw new Error(result.errorTranslationKey || result.error || 'stylist_generation_failed');
+                    latestWeather = contextRef.current.weather;
+                    fresh = validatedDailyOutfits(result.outfits, style, occasion, latestWeather).slice(0, count);
+                }
                 if (!fresh.length) throw new Error('no_valid_outfits_for_request');
                 loadedKeyRef.current = `${key}:${dateKey}:${count}`;
                 if (sessionDecks.size >= 30) sessionDecks.clear();
@@ -236,8 +257,9 @@ export function useDailyAIOutfit({ style, occasion, weather, variants = 3, enabl
     useEffect(() => {
         if (weatherKeyRef.current === weatherKey) return;
         weatherKeyRef.current = weatherKey;
+        if (inFlightRef.current && outfits.length === 0) return;
         const valid = validatedDailyOutfits(outfits, style, occasion, weather);
-        if (valid.length === outfits.length && valid.length > 0 && !inFlightRef.current) return;
+        if (valid.length === outfits.length && valid.length > 0) return;
         epochRef.current++;
         inFlightRef.current = null;
         loadedKeyRef.current = valid.length ? loadedKeyRef.current : null;

@@ -211,9 +211,11 @@ export async function generateOutfitsFromDB(
             cancel('generation_account_changed');
             throw new Error('generation_account_changed');
         }
-        const excludeItemIds = await wait(getRecentShownIds(recencyScope));
-        const excludeProductKeys = await wait(getRecentShownProductKeys(recencyScope));
-        const recentLookSignatures=await wait(getRecentShownLookSignatures(recencyScope));
+        const [excludeItemIds, excludeProductKeys, recentLookSignatures] = await wait(Promise.all([
+            getRecentShownIds(recencyScope),
+            getRecentShownProductKeys(recencyScope),
+            getRecentShownLookSignatures(recencyScope),
+        ]));
         if (cancelled) throw new Error('generation_account_changed');
         const body = {
             ...(params.compositionProtocol ? {compositionProtocol:params.compositionProtocol} : {}),

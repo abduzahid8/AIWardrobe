@@ -9,7 +9,14 @@ import { dailyOutfitCacheKey } from '../../src/services/dailyOutfitCache';
 
 let mockUserId = 'user-a';
 const mockPreferences = {};
-jest.mock('../../store/auth', () => ({ __esModule: true, default: (select: any) => select({ user: { id: mockUserId } }) }));
+jest.mock('../../store/auth', () => ({
+  __esModule: true,
+  default: Object.assign(
+    (select: any) => select({ user: { id: mockUserId } }),
+    { getState: () => ({ session: { user: { id: mockUserId }, access_token: 'test-token' } }) },
+  ),
+}));
+jest.mock('../../src/config/env', () => ({ Config: { supabase: { url: 'https://storage.test' } } }));
 jest.mock('../../store/stylePreferenceStore', () => ({ useStylePreferenceStore: (select: any) => select({ preferences: mockPreferences }) }));
 jest.mock('expo-image', () => ({ Image: { prefetch: jest.fn().mockResolvedValue(undefined) } }));
 jest.mock('../../src/services/outfitGenerationService', () => ({ generateOutfitsFromDB: jest.fn(), isShopOnlyDeck: (style: string) => style === 'business_casual' }));
@@ -249,4 +256,88 @@ it('retries if connectivity recovers while the first request is still failing', 
 });
 test('quality-rule updates cannot reuse an old daily deck cache',()=>{
  expect(dailyOutfitCacheKey('user','casual','Weekend')).toContain('v21_stylist_quality');
+});
+
+it('keeps the in-flight request when non-breaking weather arrives and shows valid outfits immediately', async () => {
+  const pending = deferred();
+  generate.mockReturnValueOnce(pending.promise);
+  const { result, rerender } = renderHook<{ outfits: any[]; loading: boolean; error: string | null }, { weather?: { temp: number; condition: string } }>(
+    ({ weather }) => useDailyAIOutfit({ ...options, weather }),
+    { initialProps: { weather: undefined } },
+  );
+  await waitFor(() => expect(generate).toHaveBeenCalledTimes(1));
+  rerender({ weather: { temp: 18, condition: 'clear' } });
+  expect(generate).toHaveBeenCalledTimes(1);
+  await act(async () => pending.resolve({ success: true, outfits: deck('in-flight') }));
+  await waitFor(() => expect(result.current.outfits).toEqual(deck('in-flight')));
+  expect(generate).toHaveBeenCalledTimes(1);
+  expect(result.current.loading).toBe(false);
+});
+
+it('retries once with the latest weather when weather turning freezing mid-flight invalidates the returned outfits', async () => {
+  const pending = deferred();
+  const winterSafeDeck = [{
+    id: 'winter-safe',
+    description: 'Winter look',
+    style: 'casual',
+    occasion: 'everyday',
+    items: [
+      { id: 'w-outer', name: 'Navy wool overcoat', macroCategory: 'outerwear' },
+      { id: 'w-top', name: 'White cotton shirt', macroCategory: 'top' },
+      { id: 'w-bottom', name: 'Charcoal wool trousers', macroCategory: 'bottom' },
+      { id: 'w-shoes', name: 'Brown leather Chelsea boots', macroCategory: 'shoes' },
+    ],
+  }];
+  generate
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce({ success: true, outfits: winterSafeDeck });
+  const { result, rerender } = renderHook<{ outfits: any[]; loading: boolean; error: string | null }, { weather?: { temp: number; condition: string } }>(
+    ({ weather }) => useDailyAIOutfit({ ...options, weather }),
+    { initialProps: { weather: undefined } },
+  );
+  await waitFor(() => expect(generate).toHaveBeenCalledTimes(1));
+  rerender({ weather: { temp: -5, condition: 'snow' } });
+  expect(generate).toHaveBeenCalledTimes(1);
+  const summerShortsDeck = [{
+    id: 'summer',
+    description: 'Summer look',
+    style: 'casual',
+    occasion: 'everyday',
+    items: [
+      { id: 's-outer', name: 'Linen overshirt', macroCategory: 'outerwear' },
+      { id: 's-top', name: 'Linen tee', macroCategory: 'top' },
+      { id: 's-bottom', name: 'Linen shorts', macroCategory: 'bottom' },
+      { id: 's-shoes', name: 'Canvas sneakers', macroCategory: 'shoes' },
+    ],
+  }];
+  await act(async () => pending.resolve({ success: true, outfits: summerShortsDeck }));
+  await waitFor(() => expect(generate).toHaveBeenCalledTimes(2));
+  expect(generate).toHaveBeenLastCalledWith(expect.objectContaining({ weather: { temp: -5, condition: 'snow' } }));
+  await waitFor(() => expect(result.current.outfits).toHaveLength(1));
+  expect(result.current.outfits[0].id).toBe('winter-safe');
+});
+
+it('warms thumbnail-optimized CDN URLs for the first two cards', async () => {
+  const { Image } = require('expo-image');
+  const rawArmani = 'https://assets-cf.armani.com/image/upload/v1783944439/EM007122.jpg';
+  const rawZara = 'https://static.zara.net/assets/public/sample/shirt.jpg';
+  const rawThird = 'https://static.zara.net/assets/public/sample/third.jpg';
+  const outfits = [
+    { ...deck('c1')[0], items: deck('c1')[0].items.map((it, idx) => ({ ...it, imageUrl: idx === 0 ? rawArmani : undefined })) },
+    { ...deck('c2')[0], items: deck('c2')[0].items.map((it, idx) => ({ ...it, imageUrl: idx === 0 ? rawZara : undefined })) },
+    { ...deck('c3')[0], items: deck('c3')[0].items.map((it, idx) => ({ ...it, imageUrl: idx === 0 ? rawThird : undefined })) },
+  ];
+  generate.mockResolvedValue({ success: true, outfits });
+  const { result } = renderHook(() => useDailyAIOutfit(options));
+  await waitFor(() => expect(result.current.outfits).toHaveLength(3));
+  expect(Image.prefetch).toHaveBeenCalledTimes(2);
+  expect(Image.prefetch).toHaveBeenCalledWith(
+    'https://assets-cf.armani.com/image/upload/c_limit,w_300,q_auto,f_auto/v1783944439/EM007122.jpg',
+    'memory-disk',
+  );
+  expect(Image.prefetch).toHaveBeenCalledWith(
+    'https://static.zara.net/assets/public/sample/shirt.jpg?w=300&f=auto',
+    'memory-disk',
+  );
+  expect(Image.prefetch).not.toHaveBeenCalledWith(rawThird, expect.anything());
 });
