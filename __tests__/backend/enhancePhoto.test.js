@@ -111,6 +111,103 @@ function inputJpegBase64() {
   const data = Buffer.alloc(SIZE * SIZE * 4, 200);
   return jpeg.encode({ width: SIZE, height: SIZE, data }, 90).data.toString('base64');
 }
+
+function makePngHeaderBuffer(
+  width,
+  height,
+  { interlace = 0, colorType = 2, ihdrLength = 13, chunkType = 'IHDR', totalLength = 33 } = {}
+) {
+  const buf = Buffer.alloc(Math.max(totalLength, 33));
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(buf, 0);
+  buf.writeUInt32BE(ihdrLength, 8);
+  buf.write(chunkType, 12, 4, 'ascii');
+  buf.writeUInt32BE(width, 16);
+  buf.writeUInt32BE(height, 20);
+  buf[24] = 8; // bit depth
+  buf[25] = colorType;
+  buf[26] = 0; // compression
+  buf[27] = 0; // filter
+  buf[28] = interlace;
+  return totalLength < 33 ? buf.subarray(0, totalLength) : buf;
+}
+
+function makeJpegHeaderBuffer(
+  width,
+  height,
+  { sofMarker = 0xc0, includeApp0 = true, extraSegments = [], includeEoi = true } = {}
+) {
+  const chunks = [Buffer.from([0xff, 0xd8])];
+  if (includeApp0) {
+    const app0 = Buffer.alloc(18);
+    app0[0] = 0xff;
+    app0[1] = 0xe0;
+    app0.writeUInt16BE(16, 2);
+    app0.write('JFIF\0', 4, 5, 'ascii');
+    chunks.push(app0);
+  }
+  for (const seg of extraSegments) {
+    chunks.push(seg);
+  }
+  const sof = Buffer.alloc(19);
+  sof[0] = 0xff;
+  sof[1] = sofMarker;
+  sof.writeUInt16BE(17, 2);
+  sof[4] = 8; // precision
+  sof.writeUInt16BE(height, 5);
+  sof.writeUInt16BE(width, 7);
+  sof[9] = 3; // components
+  chunks.push(sof);
+  if (includeEoi) {
+    chunks.push(Buffer.from([0xff, 0xd9]));
+  }
+  return Buffer.concat(chunks);
+}
+
+function makeWebpVp8Buffer(width, height) {
+  const buf = Buffer.alloc(30);
+  buf.write('RIFF', 0, 4, 'ascii');
+  buf.writeUInt32LE(22, 4);
+  buf.write('WEBP', 8, 4, 'ascii');
+  buf.write('VP8 ', 12, 4, 'ascii');
+  buf.writeUInt32LE(10, 16);
+  buf[23] = 0x9d;
+  buf[24] = 0x01;
+  buf[25] = 0x2a;
+  buf.writeUInt16LE(width & 0x3fff, 26);
+  buf.writeUInt16LE(height & 0x3fff, 28);
+  return buf;
+}
+
+function makeWebpVp8lBuffer(width, height) {
+  const buf = Buffer.alloc(25);
+  buf.write('RIFF', 0, 4, 'ascii');
+  buf.writeUInt32LE(17, 4);
+  buf.write('WEBP', 8, 4, 'ascii');
+  buf.write('VP8L', 12, 4, 'ascii');
+  buf.writeUInt32LE(5, 16);
+  buf[20] = 0x2f;
+  const bits = (((width - 1) & 0x3fff) | (((height - 1) & 0x3fff) << 14)) >>> 0;
+  buf.writeUInt32LE(bits, 21);
+  return buf;
+}
+
+function makeWebpVp8xBuffer(width, height) {
+  const buf = Buffer.alloc(30);
+  buf.write('RIFF', 0, 4, 'ascii');
+  buf.writeUInt32LE(22, 4);
+  buf.write('WEBP', 8, 4, 'ascii');
+  buf.write('VP8X', 12, 4, 'ascii');
+  buf.writeUInt32LE(10, 16);
+  const wMinus1 = width - 1;
+  const hMinus1 = height - 1;
+  buf[24] = wMinus1 & 0xff;
+  buf[25] = (wMinus1 >> 8) & 0xff;
+  buf[26] = (wMinus1 >> 16) & 0xff;
+  buf[27] = hMinus1 & 0xff;
+  buf[28] = (hMinus1 >> 8) & 0xff;
+  buf[29] = (hMinus1 >> 16) & 0xff;
+  return buf;
+}
 const decodePngDataUrl = (url) => PNG.sync.read(Buffer.from(url.split(',')[1], 'base64'));
 const decodeJpegDataUrl = (url) =>
   jpeg.decode(Buffer.from(url.split(',')[1], 'base64'), { useTArray: true });
@@ -135,6 +232,10 @@ const geminiOk = (pngBuffer) =>
 const isGemini = (url) => String(url).startsWith('https://generativelanguage.googleapis.com/');
 const isReplicateCreate = (url) => String(url).startsWith('https://api.replicate.com/v1/models/');
 
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
 describe('enhance_photo validation precedes admission, config and providers', () => {
   const invalid = [
     ['missing image', { operation: 'enhance_photo' }],
@@ -146,6 +247,39 @@ describe('enhance_photo validation precedes admission, config and providers', ()
     ['bad output format', { operation: 'enhance_photo', image: inputJpegBase64(), outputFormat: 'gif' }],
     ['bad dewrinkle type', { operation: 'enhance_photo', image: inputJpegBase64(), dewrinkle: 'yes' }],
     ['oversize', { operation: 'enhance_photo', image: 'A'.repeat(15 * 1024 * 1024) }],
+    ['webp input rejected', { operation: 'enhance_photo', image: makeWebpVp8lBuffer(100, 100).toString('base64') }],
+    ['webp data URI rejected', { operation: 'enhance_photo', image: `data:image/webp;base64,${makeWebpVp8lBuffer(100, 100).toString('base64')}` }],
+    ['truncated png (< 33 bytes)', { operation: 'enhance_photo', image: makePngHeaderBuffer(100, 100, { totalLength: 24 }).toString('base64') }],
+    ['corrupt png IHDR type', { operation: 'enhance_photo', image: makePngHeaderBuffer(100, 100, { chunkType: 'JUNK' }).toString('base64') }],
+    ['corrupt png IHDR length', { operation: 'enhance_photo', image: makePngHeaderBuffer(100, 100, { ihdrLength: 10 }).toString('base64') }],
+    ['zero-dimension png', { operation: 'enhance_photo', image: makePngHeaderBuffer(0, 100).toString('base64') }],
+    ['interlaced png', { operation: 'enhance_photo', image: makePngHeaderBuffer(100, 100, { interlace: 1 }).toString('base64') }],
+    ['>25MP png', { operation: 'enhance_photo', image: makePngHeaderBuffer(6000, 5000).toString('base64') }],
+    ['truncated jpeg segment', { operation: 'enhance_photo', image: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]).toString('base64') }],
+    ['jpeg missing SOF before EOI', { operation: 'enhance_photo', image: Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64') }],
+    ['jpeg missing SOF before SOS', { operation: 'enhance_photo', image: Buffer.from([0xff, 0xd8, 0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00]).toString('base64') }],
+    ['zero-dimension jpeg', { operation: 'enhance_photo', image: makeJpegHeaderBuffer(0, 100).toString('base64') }],
+    ['>25MP jpeg', { operation: 'enhance_photo', image: makeJpegHeaderBuffer(6000, 5000).toString('base64') }],
+    [
+      'jpeg with embedded EXIF thumbnail before >25MP SOF',
+      {
+        operation: 'enhance_photo',
+        image: makeJpegHeaderBuffer(6000, 5000, {
+          extraSegments: [
+            (() => {
+              // APP1 segment wrapping a small 16x16 JPEG thumbnail header; parser must jump past APP1.
+              const inner = makeJpegHeaderBuffer(16, 16);
+              const app1 = Buffer.alloc(4 + inner.length);
+              app1[0] = 0xff;
+              app1[1] = 0xe1;
+              app1.writeUInt16BE(2 + inner.length, 2);
+              inner.copy(app1, 4);
+              return app1;
+            })(),
+          ],
+        }).toString('base64'),
+      },
+    ],
   ];
   test.each(invalid)('%s returns 400 without admission, config or fetch', async (_name, body) => {
     const { handler, admission, configReads, fetchMock } = load({
@@ -177,6 +311,38 @@ describe('enhance_photo validation precedes admission, config and providers', ()
     );
     expect(configReads).toEqual([]);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  test('valid 12MP JPEG and PNG inputs pass header-only validation without full-pixel decode', async () => {
+    const jpegDecodeSpy = jest.spyOn(jpeg, 'decode');
+    const pngReadSpy = jest.spyOn(PNG.sync, 'read');
+
+    const { handler, admission, fetchMock } = load({
+      env: { GEMINI_API_KEY: SECRET_GEMINI },
+      fetchImpl: async () => geminiOk(studioPng()),
+    });
+
+    const largeJpegRes = await handler(
+      request({
+        operation: 'enhance_photo',
+        image: makeJpegHeaderBuffer(4000, 3000, { sofMarker: 0xc2 }).toString('base64'),
+      })
+    );
+    expect(largeJpegRes.status).toBe(200);
+    expect(jpegDecodeSpy).not.toHaveBeenCalled();
+
+    const largePngRes = await handler(
+      request({
+        operation: 'enhance_photo',
+        image: makePngHeaderBuffer(4000, 3000).toString('base64'),
+      })
+    );
+    expect(largePngRes.status).toBe(200);
+    expect(admission).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    // Only the 40x40 provider studioPng() was decoded in postProcessStudioWhite, never the 12MP input.
+    expect(pngReadSpy).toHaveBeenCalledTimes(2);
+    expect(jpegDecodeSpy).not.toHaveBeenCalled();
   });
 });
 
@@ -233,8 +399,160 @@ describe('enhance_photo via Gemini', () => {
     expect(parts.find((p) => p.inlineData).inlineData.mimeType).toBe('image/jpeg');
     const prompt = parts.find((p) => p.text).text;
     expect(prompt).toMatch(/#FFFFFF/);
+    expect(prompt).toMatch(/armchairs/i);
+    expect(prompt).toMatch(/floors/i);
+    expect(prompt).toMatch(/walls/i);
+    expect(prompt).toMatch(/hangers/i);
+    expect(prompt).toMatch(/tags/i);
+    expect(prompt).toMatch(/cast shadows/i);
     expect(prompt).toMatch(/wrinkles/i);
     expect(prompt).toMatch(/logos/i);
+  });
+
+  test('falls back from gemini-2.5-flash-image (404) to gemini-3.1-flash-image-preview (200) and logs only { model, status }', async () => {
+    const calledModels = [];
+    const { handler, logs } = load({
+      env: { GEMINI_API_KEY: SECRET_GEMINI, GEMINI_IMAGE_EDIT_MODEL: '   ' },
+      fetchImpl: async (url) => {
+        const model = String(url).match(/\/models\/([^:]+):generateContent/)?.[1];
+        calledModels.push(model);
+        if (model === 'gemini-2.5-flash-image') {
+          return new Response(`upstream-secret-detail ${SECRET_GEMINI}`, { status: 404 });
+        }
+        return geminiOk(studioPng());
+      },
+    });
+    const response = await handler(request({ operation: 'enhance_photo', image: inputJpegBase64(), outputFormat: 'png' }));
+    const body = await response.json();
+    expect(response.status).toBe(200);
+    expect(body.provider).toBe('gemini');
+    expect(calledModels).toEqual(['gemini-2.5-flash-image', 'gemini-3.1-flash-image-preview']);
+    expect(logs).toEqual([
+      ['Gemini enhance failed:', { model: 'gemini-2.5-flash-image', status: 404 }],
+    ]);
+    expect(JSON.stringify(logs)).not.toContain(SECRET_GEMINI);
+    expect(JSON.stringify(logs)).not.toContain('upstream-secret-detail');
+  });
+
+  test('deduplicates configured GEMINI_IMAGE_EDIT_MODEL and falls back when first returns no inline image', async () => {
+    const calledModels = [];
+    const { handler, logs } = load({
+      env: { GEMINI_API_KEY: SECRET_GEMINI, GEMINI_IMAGE_EDIT_MODEL: 'gemini-2.5-flash-image' },
+      fetchImpl: async (url) => {
+        const model = String(url).match(/\/models\/([^:]+):generateContent/)?.[1];
+        calledModels.push(model);
+        if (model === 'gemini-2.5-flash-image') {
+          return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'no image' }] } }] }), { status: 200 });
+        }
+        return geminiOk(studioPng());
+      },
+    });
+    const response = await handler(request({ operation: 'enhance_photo', image: inputJpegBase64() }));
+    expect(response.status).toBe(200);
+    expect(calledModels).toEqual(['gemini-2.5-flash-image', 'gemini-3.1-flash-image-preview']);
+    expect(logs).toEqual([
+      ['Gemini enhance failed:', { model: 'gemini-2.5-flash-image', status: 'no_image' }],
+    ]);
+  });
+
+  test('tries configured GEMINI_IMAGE_EDIT_MODEL before fallback chain and accepts PNG input', async () => {
+    const calledModels = [];
+    const { handler, logs } = load({
+      env: { GEMINI_API_KEY: SECRET_GEMINI, GEMINI_IMAGE_EDIT_MODEL: 'gemini-custom-model' },
+      fetchImpl: async (url) => {
+        const model = String(url).match(/\/models\/([^:]+):generateContent/)?.[1];
+        calledModels.push(model);
+        if (model !== 'gemini-3.1-flash-image-preview') {
+          return new Response(`upstream-secret-detail ${SECRET_GEMINI}`, { status: model === 'gemini-custom-model' ? 500 : 404 });
+        }
+        return geminiOk(studioPng());
+      },
+    });
+    const response = await handler(request({ operation: 'enhance_photo', image: studioPng().toString('base64'), outputFormat: 'png' }));
+    const body = await response.json();
+    expect(response.status).toBe(200);
+    expect(body.provider).toBe('gemini');
+    expect(calledModels).toEqual(['gemini-custom-model', 'gemini-2.5-flash-image', 'gemini-3.1-flash-image-preview']);
+    expect(logs).toEqual([
+      ['Gemini enhance failed:', { model: 'gemini-custom-model', status: 500 }],
+      ['Gemini enhance failed:', { model: 'gemini-2.5-flash-image', status: 404 }],
+    ]);
+    expect(JSON.stringify(logs)).not.toContain(SECRET_GEMINI);
+    expect(JSON.stringify(logs)).not.toContain('upstream-secret-detail');
+  });
+
+  test('passes through Gemini image/webp (VP8, VP8L, and VP8X) with parsed dimensions', async () => {
+    for (const [webpBuf, w, h] of [
+      [makeWebpVp8Buffer(640, 480), 640, 480],
+      [makeWebpVp8lBuffer(800, 1000), 800, 1000],
+      [makeWebpVp8xBuffer(1200, 1600), 1200, 1600],
+    ]) {
+      const { handler } = load({
+        env: { GEMINI_API_KEY: SECRET_GEMINI },
+        fetchImpl: async () =>
+          new Response(
+            JSON.stringify({
+              candidates: [
+                {
+                  content: {
+                    parts: [{ inlineData: { mimeType: 'image/webp', data: webpBuf.toString('base64') } }],
+                  },
+                },
+              ],
+            }),
+            { status: 200 }
+          ),
+      });
+      const response = await handler(request({ operation: 'enhance_photo', image: inputJpegBase64() }));
+      const body = await response.json();
+      expect(response.status).toBe(200);
+      expect(body.provider).toBe('gemini');
+      expect(body.mimeType).toBe('image/webp');
+      expect(body.width).toBe(w);
+      expect(body.height).toBe(h);
+      expect(body.enhancedImageDataUrl).toBe(`data:image/webp;base64,${webpBuf.toString('base64')}`);
+    }
+  });
+
+  test('passes through >4.5MP opaque provider JPEG and PNG without full-pixel decode', async () => {
+    const jpegDecodeSpy = jest.spyOn(jpeg, 'decode');
+    const pngReadSpy = jest.spyOn(PNG.sync, 'read');
+
+    const largeProviderJpeg = makeJpegHeaderBuffer(2500, 2000);
+    const largeProviderPng = makePngHeaderBuffer(2500, 2000, { colorType: 2 });
+
+    for (const [buf, expectedMime] of [
+      [largeProviderJpeg, 'image/jpeg'],
+      [largeProviderPng, 'image/png'],
+    ]) {
+      const { handler } = load({
+        env: { GEMINI_API_KEY: SECRET_GEMINI },
+        fetchImpl: async () => geminiOk(buf),
+      });
+      const response = await handler(request({ operation: 'enhance_photo', image: inputJpegBase64() }));
+      const body = await response.json();
+      expect(response.status).toBe(200);
+      expect(body.mimeType).toBe(expectedMime);
+      expect(body.width).toBe(2500);
+      expect(body.height).toBe(2000);
+      expect(body.enhancedImageDataUrl).toBe(`data:${expectedMime};base64,${buf.toString('base64')}`);
+    }
+
+    expect(jpegDecodeSpy).not.toHaveBeenCalled();
+    expect(pngReadSpy).not.toHaveBeenCalled();
+  });
+
+  test('rejects >4.5MP provider output exceeding 10MB byte cap with 503', async () => {
+    const oversizedHeaderJpeg = Buffer.concat([
+      makeJpegHeaderBuffer(2500, 2000, { includeEoi: false }),
+      Buffer.alloc(10 * 1024 * 1024),
+    ]);
+    const { handler } = load({
+      env: { GEMINI_API_KEY: SECRET_GEMINI },
+      fetchImpl: async () => geminiOk(oversizedHeaderJpeg),
+    });
+    const response = await handler(request({ operation: 'enhance_photo', image: inputJpegBase64() }));
+    expect(response.status).toBe(503);
   });
 
   test('default model and dewrinkle:false prompt keep garment as photographed', async () => {
@@ -406,6 +724,51 @@ describe('enhance_photo via Replicate fallback', () => {
     expect(response.status).toBe(503);
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('undefined'))).toBe(false);
     expect(fetchMock.mock.calls.length).toBe(1);
+  });
+
+  test('Replicate download uses redirect: follow and accepts HTTPS CDN redirects', async () => {
+    let downloadOptions = null;
+    const { handler } = load({
+      env: { REPLICATE_API_TOKEN: SECRET_REPLICATE },
+      fetchImpl: async (url, options = {}) => {
+        if (isReplicateCreate(url)) return succeeded();
+        if (String(url).startsWith('https://replicate.delivery/')) {
+          downloadOptions = options;
+          const res = new Response(cutoutPng(), { status: 200 });
+          Object.defineProperty(res, 'url', { value: 'https://pbxt.replicate.delivery/cdn/out.png' });
+          return res;
+        }
+        return new Response('', { status: 404 });
+      },
+    });
+    const response = await handler(request({ operation: 'enhance_photo', image: inputJpegBase64(), outputFormat: 'png' }));
+    expect(response.status).toBe(200);
+    expect(downloadOptions.redirect).toBe('follow');
+  });
+
+  test('Replicate download rejects redirect to non-HTTPS final response.url before reading bytes', async () => {
+    let arrayBufferRead = false;
+    const { handler } = load({
+      env: { REPLICATE_API_TOKEN: SECRET_REPLICATE },
+      fetchImpl: async (url) => {
+        if (isReplicateCreate(url)) return succeeded();
+        if (String(url).startsWith('https://replicate.delivery/')) {
+          return {
+            ok: true,
+            status: 200,
+            url: 'http://insecure.redirect.invalid/out.png',
+            arrayBuffer: async () => {
+              arrayBufferRead = true;
+              return cutoutPng().buffer;
+            },
+          };
+        }
+        return new Response('', { status: 404 });
+      },
+    });
+    const response = await handler(request({ operation: 'enhance_photo', image: inputJpegBase64() }));
+    expect(response.status).toBe(503);
+    expect(arrayBufferRead).toBe(false);
   });
 
   test.each(['remove_bg', 'all'])('legacy %s never polls predictions/undefined when creation returns no id', async (operation) => {

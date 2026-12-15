@@ -28,12 +28,17 @@ const ALLOWED_OPERATIONS = new Set([
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024
 const MAX_PROVIDER_OUTPUT_BYTES = 20 * 1024 * 1024
 const MAX_ENHANCE_PIXELS = 25_000_000
+const MAX_POSTPROCESS_PIXELS = 4_500_000
 const ENHANCE_GEMINI_TIMEOUT_MS = 45_000
 const ENHANCE_REPLICATE_TIMEOUT_MS = 58_000
 const ENHANCE_REPLICATE_POLL_DELAY_MS = 750
 const ENHANCE_REPLICATE_MAX_POLLS = 6
 const REPLICATE_DOWNLOAD_TIMEOUT_MS = 15_000
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+const GEMINI_FALLBACK_MODELS = [
+  'gemini-2.5-flash-image',
+  'gemini-3.1-flash-image-preview',
+]
 
 type RgbColor = {
   r: number
@@ -368,6 +373,192 @@ function estimateBase64ByteLength(cleanBase64: string): number {
   return Math.floor((cleanBase64.length * 3) / 4) - padding
 }
 
+type RasterHeaderInfo = {
+  mime: 'image/png' | 'image/jpeg'
+  width: number
+  height: number
+}
+
+type ProviderImageHeaderInfo = {
+  mime: 'image/png' | 'image/jpeg' | 'image/webp'
+  width: number
+  height: number
+}
+
+/**
+ * Inspects a PNG IHDR header without decompressing image pixels.
+ */
+function inspectPngHeader(
+  bytes: Uint8Array,
+  options: { rejectInterlacedPng: boolean },
+): { mime: 'image/png'; width: number; height: number } | null {
+  if (
+    bytes.length < 33 ||
+    !PNG_SIGNATURE.every((signatureByte, idx) => bytes[idx] === signatureByte)
+  ) {
+    return null
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const ihdrLength = view.getUint32(8, false)
+  if (
+    ihdrLength !== 13 ||
+    bytes[12] !== 0x49 ||
+    bytes[13] !== 0x48 ||
+    bytes[14] !== 0x44 ||
+    bytes[15] !== 0x52
+  ) {
+    return null
+  }
+  const width = view.getUint32(16, false)
+  const height = view.getUint32(20, false)
+  if (!width || !height || width * height > MAX_ENHANCE_PIXELS) {
+    return null
+  }
+  const interlace = bytes[28]
+  if (options.rejectInterlacedPng ? interlace !== 0 : interlace !== 0 && interlace !== 1) {
+    return null
+  }
+  return { mime: 'image/png', width, height }
+}
+
+/**
+ * Scans JPEG marker segments up to SOF without decoding entropy pixel data.
+ */
+function inspectJpegHeader(
+  bytes: Uint8Array,
+): { mime: 'image/jpeg'; width: number; height: number } | null {
+  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) {
+    return null
+  }
+
+  let offset = 2
+  while (offset < bytes.length) {
+    if (bytes[offset] !== 0xff) {
+      return null
+    }
+    while (offset < bytes.length && bytes[offset] === 0xff) {
+      offset++
+    }
+    if (offset >= bytes.length) {
+      return null
+    }
+
+    const marker = bytes[offset++]
+    if (marker === 0x00 || marker === 0xd8) {
+      return null
+    }
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+      continue
+    }
+    if (marker === 0xd9 || marker === 0xda) {
+      return null
+    }
+
+    if (offset + 2 > bytes.length) {
+      return null
+    }
+    const segmentLength = (bytes[offset] << 8) | bytes[offset + 1]
+    if (segmentLength < 2 || offset + segmentLength > bytes.length) {
+      return null
+    }
+
+    const isSof =
+      (marker >= 0xc0 && marker <= 0xc3) ||
+      (marker >= 0xc5 && marker <= 0xc7) ||
+      (marker >= 0xc9 && marker <= 0xcb) ||
+      (marker >= 0xcd && marker <= 0xcf)
+
+    if (isSof) {
+      if (segmentLength < 8) {
+        return null
+      }
+      const height = (bytes[offset + 3] << 8) | bytes[offset + 4]
+      const width = (bytes[offset + 5] << 8) | bytes[offset + 6]
+      const components = bytes[offset + 7]
+      if (
+        !width ||
+        !height ||
+        width * height > MAX_ENHANCE_PIXELS ||
+        components <= 0 ||
+        segmentLength < 8 + components * 3
+      ) {
+        return null
+      }
+      return { mime: 'image/jpeg', width, height }
+    }
+
+    offset += segmentLength
+  }
+
+  return null
+}
+
+/**
+ * Parses RIFF/WEBP VP8, VP8L, or VP8X dimensions from provider bytes.
+ */
+function inspectWebpHeader(
+  bytes: Uint8Array,
+): { mime: 'image/webp'; width: number; height: number } | null {
+  if (
+    bytes.length < 12 ||
+    bytes[0] !== 0x52 ||
+    bytes[1] !== 0x49 ||
+    bytes[2] !== 0x46 ||
+    bytes[3] !== 0x46 ||
+    bytes[8] !== 0x57 ||
+    bytes[9] !== 0x45 ||
+    bytes[10] !== 0x42 ||
+    bytes[11] !== 0x50
+  ) {
+    return null
+  }
+  if (bytes.length < 16) return null
+
+  const chunk = String.fromCharCode(bytes[12], bytes[13], bytes[14], bytes[15])
+  let width = 0
+  let height = 0
+
+  if (chunk === 'VP8 ') {
+    if (bytes.length < 30 || bytes[23] !== 0x9d || bytes[24] !== 0x01 || bytes[25] !== 0x2a) {
+      return null
+    }
+    width = (bytes[26] | (bytes[27] << 8)) & 0x3fff
+    height = (bytes[28] | (bytes[29] << 8)) & 0x3fff
+  } else if (chunk === 'VP8L') {
+    if (bytes.length < 25 || bytes[20] !== 0x2f) {
+      return null
+    }
+    const bits = bytes[21] | (bytes[22] << 8) | (bytes[23] << 16) | (bytes[24] << 24)
+    width = (bits & 0x3fff) + 1
+    height = ((bits >>> 14) & 0x3fff) + 1
+  } else if (chunk === 'VP8X') {
+    if (bytes.length < 30) {
+      return null
+    }
+    width = (bytes[24] | (bytes[25] << 8) | (bytes[26] << 16)) + 1
+    height = (bytes[27] | (bytes[28] << 8) | (bytes[29] << 16)) + 1
+  } else {
+    return null
+  }
+
+  if (!width || !height || width * height > MAX_ENHANCE_PIXELS) {
+    return null
+  }
+  return { mime: 'image/webp', width, height }
+}
+
+function inspectInputRasterHeader(bytes: Uint8Array): RasterHeaderInfo | null {
+  return inspectPngHeader(bytes, { rejectInterlacedPng: true }) ?? inspectJpegHeader(bytes)
+}
+
+function inspectProviderImageHeader(bytes: Uint8Array): ProviderImageHeaderInfo | null {
+  return (
+    inspectWebpHeader(bytes) ??
+    inspectPngHeader(bytes, { rejectInterlacedPng: false }) ??
+    inspectJpegHeader(bytes)
+  )
+}
+
 function detectImageFormatFromBytes(bytes: Uint8Array): 'image/png' | 'image/jpeg' | null {
   if (
     bytes.length >= 33 &&
@@ -494,8 +685,8 @@ function validateEnhancePhotoRequest(
     return { ok: false, error: 'Image too large. Max 10MB.' }
   }
 
-  const decoded = decodeRasterImageBytes(bytes, { rejectInterlacedPng: true })
-  if (!decoded) {
+  const header = inspectInputRasterHeader(bytes)
+  if (!header) {
     return { ok: false, error: 'Invalid or unsupported image. Provide a valid JPEG or PNG.' }
   }
 
@@ -503,7 +694,7 @@ function validateEnhancePhotoRequest(
     ok: true,
     value: {
       rawBase64: parsed.rawBase64,
-      inputMime: decoded.mime,
+      inputMime: header.mime,
       dewrinkle,
       backgroundHex,
       outputFormat,
@@ -538,23 +729,30 @@ function createSupabaseAdminClient(): any {
 function buildEnhanceStudioPrompt(dewrinkle: boolean): string {
   if (dewrinkle) {
     return (
-      'Edit this clothing product photo into a clean e-commerce studio shot. ' +
-      '1. Remove the entire original background (including hangers, mannequins, hands, props, floor, walls, tags, and cast shadows) ' +
-      'and place ONLY the primary garment centered on a completely flat, solid, uniform pure white #FFFFFF studio background. ' +
-      '2. Smoothly steam and iron out wrinkles, folds, and fabric creases so the garment appears neatly pressed and crisp. ' +
-      '3. STRICT IDENTITY LOCK: Preserve 100% of the exact garment silhouette, cut, proportions, collar, buttons, zippers, pockets, ' +
-      'exact color accuracy, fabric texture and weave, stitching, patterns, prints, embroidery, and logos. ' +
-      'Do not invent accessories, alter garment proportions, change colors, blur logos, or add text.'
+      'Edit this clothing or footwear product photo into a clean e-commerce studio shot. ' +
+      '1. Remove the entire original background and surrounding objects (including armchairs, furniture, chairs, beds, floors, tiles, walls, hangers, mannequins, hands, props, tags, and cast shadows) ' +
+      'and place ONLY the primary garment or shoe centered on a completely flat, solid, uniform pure white #FFFFFF studio background. ' +
+      '2. Smoothly steam and iron out wrinkles, folds, and fabric creases so the item appears neatly pressed and crisp. ' +
+      '3. STRICT IDENTITY LOCK: Preserve 100% of the exact item silhouette, cut, proportions, collar, buttons, zippers, laces, soles, pockets, ' +
+      'exact color accuracy, fabric texture and weave, stitching, patterns, prints, embroidery, brand details, and logos. ' +
+      'Do not invent accessories, alter proportions, change colors, blur logos, or add text.'
     )
   }
 
   return (
-    'Edit this clothing product photo into a clean e-commerce studio shot. ' +
-    '1. Remove the entire original background (including hangers, mannequins, hands, props, floor, walls, tags, and cast shadows) ' +
-    'and place ONLY the primary garment centered on a completely flat, solid, uniform pure white #FFFFFF studio background. ' +
-    '2. STRICT IDENTITY LOCK: Preserve 100% of the garment as photographed, including exact silhouette, cut, proportions, drape, natural texture, ' +
-    'buttons, zippers, pockets, exact color accuracy, stitching, patterns, prints, embroidery, and logos. ' +
-    'Do not invent accessories, alter garment proportions, change colors, blur logos, or add text.'
+    'Edit this clothing or footwear product photo into a clean e-commerce studio shot. ' +
+    '1. Remove the entire original background and surrounding objects (including armchairs, furniture, chairs, beds, floors, tiles, walls, hangers, mannequins, hands, props, tags, and cast shadows) ' +
+    'and place ONLY the primary garment or shoe centered on a completely flat, solid, uniform pure white #FFFFFF studio background. ' +
+    '2. STRICT IDENTITY LOCK: Preserve 100% of the item as photographed, including exact silhouette, cut, proportions, drape, natural texture, ' +
+    'buttons, zippers, laces, soles, pockets, exact color accuracy, stitching, patterns, prints, embroidery, brand details, and logos. ' +
+    'Do not invent accessories, alter proportions, change colors, blur logos, or add text.'
+  )
+}
+
+function getGeminiEnhanceCandidateModels(): string[] {
+  const configured = (Deno.env.get('GEMINI_IMAGE_EDIT_MODEL') || '').trim()
+  return Array.from(
+    new Set([configured, ...GEMINI_FALLBACK_MODELS].filter((model) => model.length > 0)),
   )
 }
 
@@ -564,67 +762,93 @@ async function callGeminiEnhance(
   rawBase64: string,
   dewrinkle: boolean,
 ): Promise<Uint8Array | null> {
-  const model = (Deno.env.get('GEMINI_IMAGE_EDIT_MODEL') || '').trim() || 'gemini-2.5-flash-image'
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), ENHANCE_GEMINI_TIMEOUT_MS)
+  const models = getGeminiEnhanceCandidateModels()
+  const prompt = buildEnhanceStudioPrompt(dewrinkle)
+  const deadlineAt = Date.now() + ENHANCE_GEMINI_TIMEOUT_MS
 
-  try {
-    const response = await fetch(url, {
-      method: 'POST',
-      signal: controller.signal,
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': geminiKey,
-      },
-      body: JSON.stringify({
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              {
-                inlineData: {
-                  mimeType: inputMime,
-                  data: rawBase64,
-                },
-              },
-              {
-                text: buildEnhanceStudioPrompt(dewrinkle),
-              },
-            ],
-          },
-        ],
-        generationConfig: {
-          responseModalities: ['IMAGE'],
-          temperature: 0.2,
+  for (const model of models) {
+    const remainingMs = deadlineAt - Date.now()
+    if (remainingMs <= 0) break
+
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), remainingMs)
+
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': geminiKey,
         },
-      }),
-    })
+        body: JSON.stringify({
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  inlineData: {
+                    mimeType: inputMime,
+                    data: rawBase64,
+                  },
+                },
+                {
+                  text: prompt,
+                },
+              ],
+            },
+          ],
+          generationConfig: {
+            responseModalities: ['IMAGE'],
+            temperature: 0.2,
+          },
+        }),
+      })
 
-    if (!response.ok) {
-      console.warn('Gemini enhance failed:', response.status)
-      return null
-    }
-
-    const payload = await response.json()
-    const candidates = Array.isArray(payload?.candidates) ? payload.candidates : []
-    for (const candidate of candidates) {
-      const parts = Array.isArray(candidate?.content?.parts) ? candidate.content.parts : []
-      for (const part of parts) {
-        const inline = part?.inlineData ?? part?.inline_data
-        const dataStr = typeof inline?.data === 'string' ? inline.data.trim() : ''
-        if (dataStr) {
-          return Buffer.from(dataStr, 'base64')
-        }
+      if (!response.ok) {
+        console.warn('Gemini enhance failed:', { model, status: response.status })
+        continue
       }
+
+      const payload = await response.json()
+      const candidates = Array.isArray(payload?.candidates) ? payload.candidates : []
+      let foundImage: Uint8Array | null = null
+      for (const candidate of candidates) {
+        const parts = Array.isArray(candidate?.content?.parts) ? candidate.content.parts : []
+        for (const part of parts) {
+          const inline = part?.inlineData ?? part?.inline_data
+          const dataStr = typeof inline?.data === 'string' ? inline.data.trim() : ''
+          if (dataStr) {
+            const clean = dataStr.replace(/\s+/g, '')
+            if (estimateBase64ByteLength(clean) <= MAX_PROVIDER_OUTPUT_BYTES) {
+              const decodedBytes = Buffer.from(clean, 'base64')
+              if (decodedBytes.length > 0 && decodedBytes.length <= MAX_PROVIDER_OUTPUT_BYTES) {
+                foundImage = decodedBytes
+                break
+              }
+            }
+          }
+        }
+        if (foundImage) break
+      }
+
+      if (foundImage) {
+        return foundImage
+      }
+
+      console.warn('Gemini enhance failed:', { model, status: 'no_image' })
+    } catch {
+      console.warn('Gemini enhance failed:', {
+        model,
+        status: controller.signal.aborted ? 'timeout' : 'error',
+      })
+    } finally {
+      clearTimeout(timer)
     }
-    return null
-  } catch {
-    console.warn('Gemini enhance request errored')
-    return null
-  } finally {
-    clearTimeout(timer)
   }
+
+  return null
 }
 
 function resolveReplicatePredictTarget(
@@ -682,7 +906,12 @@ async function fetchReplicateImageBytes(outputUrl: string): Promise<Uint8Array |
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), REPLICATE_DOWNLOAD_TIMEOUT_MS)
   try {
-    const response = await fetch(outputUrl, { signal: controller.signal, redirect: 'error' })
+    const response = await fetch(outputUrl, { signal: controller.signal, redirect: 'follow' })
+    const finalUrl = response.url ? response.url : outputUrl
+    if (!finalUrl.startsWith('https://')) {
+      console.warn('Replicate output download rejected non-HTTPS redirect')
+      return null
+    }
     if (!response.ok) {
       console.warn('Replicate output download failed:', response.status)
       return null
@@ -900,10 +1129,33 @@ function postProcessStudioWhite(
   outputFormat: 'jpeg' | 'png',
 ): {
   dataUrl: string
-  mimeType: 'image/jpeg' | 'image/png'
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp'
   width: number
   height: number
 } | null {
+  const header = inspectProviderImageHeader(providerBytes)
+  if (!header) return null
+
+  if (header.mime === 'image/webp') {
+    if (providerBytes.length > MAX_IMAGE_BYTES) return null
+    return {
+      dataUrl: `data:image/webp;base64,${Buffer.from(providerBytes).toString('base64')}`,
+      mimeType: 'image/webp',
+      width: header.width,
+      height: header.height,
+    }
+  }
+
+  if (header.width * header.height > MAX_POSTPROCESS_PIXELS) {
+    if (providerBytes.length > MAX_IMAGE_BYTES) return null
+    return {
+      dataUrl: `data:${header.mime};base64,${Buffer.from(providerBytes).toString('base64')}`,
+      mimeType: header.mime,
+      width: header.width,
+      height: header.height,
+    }
+  }
+
   const decoded = decodeRasterImageBytes(providerBytes, { rejectInterlacedPng: false })
   if (!decoded) return null
 
@@ -1000,7 +1252,7 @@ async function handleEnhancePhoto(input: ValidatedEnhancePhotoInput): Promise<Re
 
   let output: {
     dataUrl: string
-    mimeType: 'image/jpeg' | 'image/png'
+    mimeType: 'image/jpeg' | 'image/png' | 'image/webp'
     width: number
     height: number
   } | null = null
