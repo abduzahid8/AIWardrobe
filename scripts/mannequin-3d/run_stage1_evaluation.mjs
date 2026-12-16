@@ -91,9 +91,17 @@ if (contact.error || contact.status !== 0) {
 }
 
 const latencies = subjects.map((subject) => subject.elapsedMs);
+const bodyTypeMatchCount = subjects.filter(({ bodyType, expectedBodyType }) =>
+  bodyType === expectedBodyType,
+).length;
+const framingMatchCount = subjects.filter(({ framing, expectedFraming }) =>
+  framing === expectedFraming,
+).length;
 console.log(JSON.stringify({
   subjectCount: subjects.length,
   contactSheet: path.relative(repoRoot, outputPath),
+  bodyTypeMatchCount,
+  framingMatchCount,
   latencyMs: { p50: Math.round(percentile(latencies, 0.5)), p95: Math.round(percentile(latencies, 0.95)) },
   assignments: subjects.map(({ id, bucketId, bodyType, expectedBodyType, framing, expectedFraming, overallConfidence, lowerBodyConfidence, elapsedMs }) =>
     ({ id, bucketId, bodyType, expectedBodyType, framing, expectedFraming, overallConfidence, lowerBodyConfidence, elapsedMs })),

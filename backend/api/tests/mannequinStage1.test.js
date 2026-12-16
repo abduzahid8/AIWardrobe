@@ -7,7 +7,10 @@ import {
   persistBodySpec3DToProfile,
 } from '../services/bodyProfilePersistence.js';
 import { deriveBodySpec3D } from '../services/stage1Deriver.js';
-import { mapToMannequinBucket } from '../../mannequin-stage1/bucketMapper.js';
+import {
+  loadBucketParameters,
+  mapToMannequinBucket,
+} from '../../mannequin-stage1/bucketMapper.js';
 import { isBodySpec3D } from '../../mannequin-stage1/bodySpec3d.js';
 
 const bodySpec = {
@@ -39,25 +42,59 @@ const bodySpec = {
 };
 
 describe('Stage 1 bucket mapping and BodySpec3D', () => {
-  test('requires an explicitly selected mannequin gender model and maps deterministically', () => {
-    const buckets = [
-      { id: 'm_h1_sh1_wt1_b0', gender: 'male', deform: { heightScale: 1, shoulderX: 1, chestX: 1, waistX: 0.75, hipX: 1, thighX: 0.9, armScale: 0.9 } },
-      { id: 'm_h1_sh1_wt1_b3', gender: 'male', deform: { heightScale: 1, shoulderX: 1, chestX: 1, waistX: 1.15, hipX: 1, thighX: 1.2, armScale: 1.1 } },
-      { id: 'f_h1_sh1_wt1_b0', gender: 'female', deform: { heightScale: 1, shoulderX: 1, chestX: 1, waistX: 0.75, hipX: 1, thighX: 0.9, armScale: 0.9 } },
-    ];
+  test('maps deterministically against bank-calibrated features and uses neutral h1 without usable height', () => {
+    const parameters = loadBucketParameters();
+    const target = parameters.buckets.find((bucket) => bucket.id === 'm_h1_sh1_wt1_b0');
     const observation = {
-      ratios: { shoulderToHip: 1, waistToHip: 0.75, relativeMassIndex: 0 },
-      poseQuality: 0.9,
-      segmentationQuality: 0.9,
-      confidence: { overall: 0.9 },
+      genderModel: 'male',
+      features: target.features,
+      framing: 'upper_body',
+      confidence: { overall: 0.9, lowerBody: 'low' },
+      unknowns: [],
     };
 
-    expect(() => mapToMannequinBucket(observation, undefined, buckets)).toThrow(/explicitly selected/);
-    const result = mapToMannequinBucket(observation, 'male', buckets);
-    expect(result.mannequinBucketId).toBe('m_h1_sh1_wt1_b0');
-    expect(mapToMannequinBucket(observation, 'male', buckets)).toEqual(result);
+    expect(() => mapToMannequinBucket({ ...observation, genderModel: undefined }, parameters))
+      .toThrow(/explicitly supplied/);
+    const result = mapToMannequinBucket(observation, parameters);
+    expect(result.mannequinBucketId).toBe(target.id);
+    expect(result.heightTier).toBe('h1');
+    expect(result.heightTierFallback).toBe(true);
+    expect(result.unknowns.join(' ')).toMatch(/neutral h1/);
+    expect(mapToMannequinBucket(observation, parameters)).toEqual(result);
     expect(isBodySpec3D(bodySpec)).toBe(true);
     expect(isBodySpec3D({ ...bodySpec, retainSourcePhoto: true })).toBe(false);
+  });
+
+  test('uses calibrated height when supplied and does not mix gender banks', () => {
+    const parameters = loadBucketParameters();
+    const target = parameters.buckets.find((bucket) => bucket.id === 'f_h0_sh2_wt2_b3');
+    const result = mapToMannequinBucket({
+      genderModel: 'female',
+      features: target.features,
+      framing: 'full_body',
+      confidence: { lowerBody: 'high' },
+      estimatedMeasurementsCm: { heightCm: 155 },
+      unknowns: [],
+    }, parameters);
+
+    expect(result.mannequinBucketId).toBe(target.id);
+    expect(result.heightTier).toBe('h0');
+    expect(result.heightTierFallback).toBe(false);
+  });
+
+  test('keeps full-body photos in neutral h1 when physical height is unknown', () => {
+    const parameters = loadBucketParameters();
+    const target = parameters.buckets.find((bucket) => bucket.id === 'm_h1_sh1_wt1_b1');
+    const result = mapToMannequinBucket({
+      genderModel: 'male',
+      features: target.features,
+      framing: 'full_body',
+      confidence: { lowerBody: 'high' },
+      unknowns: [],
+    }, parameters);
+
+    expect(result.heightTier).toBe('h1');
+    expect(result.heightTierFallback).toBe(true);
   });
 
   test('keeps default inference local, discards source bytes, and leaves unknown measurements null', async () => {

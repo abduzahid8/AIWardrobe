@@ -2,6 +2,7 @@
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
@@ -37,4 +38,16 @@ await fs.writeFile(outputPath, `${JSON.stringify({
   bucketCount: buckets.length,
   buckets,
 }, null, 2)}\n`);
-console.log(`Exported ${buckets.length} bucket parameter records to ${path.relative(repoRoot, outputPath)}`);
+
+const python = process.env.STAGE1_PYTHON ||
+  path.join(repoRoot, 'backend/mannequin-stage1/.venv/bin/python');
+const calibration = spawnSync(python, [
+  path.join(scriptDir, 'calibrate_stage1_bank.py'),
+  '--bank-manifest', sourcePath,
+  '--parameters', outputPath,
+  '--output', outputPath,
+], { encoding: 'utf8' });
+if (calibration.error || calibration.status !== 0) {
+  throw new Error(calibration.stderr || `Bank calibration failed with exit code ${calibration.status}`);
+}
+console.log(calibration.stdout.trim());

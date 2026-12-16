@@ -37,16 +37,32 @@ export function confidenceLabel(value) {
   return 'low';
 }
 
-export function deriveBodyType(relativeMassIndex, shoulderToHip, waistToHip) {
+export function deriveBodyType(relativeMassIndex, shoulderToHip, waistToHip, calibration = null) {
+  const shoulderStats = calibration?.outerShoulderToHip;
+  const waistStats = calibration?.outerWaistToHip;
+  if (
+    Number.isFinite(shoulderToHip) &&
+    Number.isFinite(waistToHip) &&
+    Number.isFinite(shoulderStats?.mean) &&
+    Number.isFinite(shoulderStats?.std) &&
+    shoulderStats.std > 0 &&
+    Number.isFinite(waistStats?.mean) &&
+    Number.isFinite(waistStats?.std) &&
+    waistStats.std > 0
+  ) {
+    const shoulderZ = (shoulderToHip - shoulderStats.mean) / shoulderStats.std;
+    const waistZ = (waistToHip - waistStats.mean) / waistStats.std;
+    if (shoulderZ >= 0.5 && waistZ <= -0.5) return 'hourglass';
+    if (shoulderZ <= -0.5 && waistZ <= -0.3) return 'pear';
+  } else if (Number.isFinite(shoulderToHip) && Number.isFinite(waistToHip)) {
+    if (shoulderToHip >= 1.02 && waistToHip <= 0.78) return 'hourglass';
+    if (shoulderToHip <= 0.9 && waistToHip <= 0.9) return 'pear';
+  }
   if (Number.isFinite(relativeMassIndex)) {
     if (relativeMassIndex < 0.24) return 'ectomorph';
     if (relativeMassIndex < 0.48) return 'average';
     if (relativeMassIndex < 0.72) return 'mesomorph';
     return 'endomorph';
-  }
-  if (Number.isFinite(shoulderToHip) && Number.isFinite(waistToHip)) {
-    if (shoulderToHip < 0.86 && waistToHip < 0.82) return 'pear';
-    if (shoulderToHip > 1.08 && waistToHip < 0.86) return 'hourglass';
   }
   return 'average';
 }

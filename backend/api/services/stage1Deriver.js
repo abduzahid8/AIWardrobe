@@ -6,7 +6,6 @@ import sharp from 'sharp';
 import {
   BODY_SPEC_VERSION,
   VALID_GENDER_MODELS,
-  deriveBodyType,
 } from '../../mannequin-stage1/bodySpec3d.js';
 import { mapToMannequinBucket, loadBucketParameters } from '../../mannequin-stage1/bucketMapper.js';
 import { loadSafeImageBuffer } from './imageSecurity.js';
@@ -222,13 +221,17 @@ export async function deriveBodySpec3D(input, options = {}) {
     const heightCm = input.heightCm === undefined || input.heightCm === null
       ? null
       : Number(input.heightCm);
-    const mapping = mapToMannequinBucket({ ...analysis, heightCm }, genderModel, options.buckets);
+    const mapping = mapToMannequinBucket({
+      ...analysis,
+      genderModel,
+      estimatedMeasurementsCm: { heightCm },
+    }, options.bucketParameters || loadBucketParameters(options.bucketParametersPath));
     const ratios = analysis.ratios;
     const overall = Math.min(
       percentileConfidence(analysis.confidence?.overall),
       Math.max(0.1, mapping.confidence)
     );
-    const unknowns = [...analysis.unknowns];
+    const unknowns = [...analysis.unknowns, ...mapping.unknowns];
     if (heightCm === null) {
       unknowns.push('Absolute height and centimeter measurements are unknown because no height was provided.');
     } else {
@@ -243,12 +246,12 @@ export async function deriveBodySpec3D(input, options = {}) {
       source,
       genderModel,
       mannequinBucketId: mapping.mannequinBucketId,
-      bodyType: deriveBodyType(ratios.relativeMassIndex, ratios.shoulderToHip, ratios.waistToHip),
+      bodyType: mapping.bodyType,
       ratios: {
         shoulderToHip: round(ratios.shoulderToHip, 4),
         waistToHip: round(ratios.waistToHip, 4),
         torsoToLeg: round(ratios.torsoToLeg, 4),
-        relativeMassIndex: round(ratios.relativeMassIndex, 4),
+        relativeMassIndex: mapping.relativeMassIndex,
       },
       estimatedMeasurementsCm: measurementsFromAnalysis(analysis, heightCm),
       framing: analysis.framing,
@@ -268,7 +271,7 @@ export async function deriveBodySpec3D(input, options = {}) {
       diagnostics: {
         elapsedMs: Date.now() - started,
         mappingDistance: mapping.distance,
-        runnerUpBucketId: mapping.runnerUpBucketId,
+        runnerUpBucketId: mapping.alternatives[0]?.mannequinBucketId ?? null,
         poseQuality: analysis.poseQuality,
         segmentationQuality: analysis.segmentationQuality,
         framingEvidence: analysis.framingEvidence,
