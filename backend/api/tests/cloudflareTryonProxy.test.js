@@ -83,3 +83,26 @@ describe('Cloudflare try-on proxy', () => {
     });
   });
 });
+
+test('one active outerwear top replaces a shirt and studio shoes remain fixed', () => {
+  const slots = ['top','bottom','shoes','layer'];
+  const payload = makeWorkerPayload({ garments: slots.map(slot => ({ slot, id: slot, imageUri: 'https://images.example.com/item.png' })) });
+  expect(payload.garments.map(g => [g.id, g.category])).toEqual([['bottom','bottoms'],['layer','tops']]);
+});
+
+test('canonicalizes base URLs, resolves views and preserves 429 reason codes', async () => {
+  const bucket = 'f_h0_sh1_wt1_b1';
+  const proxy = createCloudflareTryonProxy({
+    workerUrl:'https://tryon.example.test', proxySecret:'proxy-secret',
+    fetchImpl: async (url, {body}) => {
+      if (url.endsWith('/v1/mannequin/resolve')) {
+        expect(JSON.parse(body)).toEqual({mannequinBucketId:bucket});
+        return Response.json({mannequinBucketId:bucket, frontUrl:'f', left34Url:'l', right34Url:'r'});
+      }
+      return Response.json({code:'DAILY_QUOTA_EXCEEDED'}, {status:429});
+    },
+  });
+  const context = {authorization:'Bearer user'};
+  expect((await proxy({ mannequinBucketId:bucket, privateNote:'unused' }, {...context, action:'resolve'})).frontUrl).toBe('f');
+  await expect(proxy({},context)).rejects.toMatchObject({statusCode:429,code:'DAILY_QUOTA_EXCEEDED'});
+});

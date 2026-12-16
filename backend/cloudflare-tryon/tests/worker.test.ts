@@ -1,0 +1,462 @@
+import { env } from 'cloudflare:workers';
+import { applyD1Migrations } from 'cloudflare:test';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import worker from '../src/index';
+import { signHmac, hmacMessage, verifyHmac } from '../src/crypto';
+import { callModal } from '../src/modalClient';
+import { reserveRender } from '../src/quota';
+import { cacheObjectKey } from '../src/tryon';
+
+const USER_ID = '11111111-1111-4111-8111-111111111111';
+const PROXY_SECRET = 'test-api-proxy-secret';
+const MODAL_SECRET = 'test-modal-secret';
+const encoder = new TextEncoder();
+
+function testEnv(): Env & { API_PROXY_SHARED_SECRET: string; MODAL_SHARED_SECRET: string } {
+  return Object.assign(Object.create(env), {
+    API_PROXY_SHARED_SECRET: PROXY_SECRET,
+    MODAL_SHARED_SECRET: MODAL_SECRET,
+    SUPABASE_URL: 'https://project.supabase.co',
+    SUPABASE_ANON_KEY: 'test-anon-key',
+    GARMENT_URL_HOST_ALLOWLIST: 'images.example.com',
+    MODAL_RENDER_URL: 'https://modal.example.test/render',
+    MODAL_MONTHLY_CREDIT_CAP_USD: '25',
+    MODAL_ESTIMATED_USD_PER_SECOND: '0.001',
+    MODAL_MAX_RENDER_SECONDS: '900',
+    MODAL_STARTUP_RESERVE_SECONDS: '180',
+    TRYON_USER_DAILY_CAP: '5',
+  });
+}
+
+async function signedRequest(path: string, value: unknown, includeBearer = true): Promise<Request> {
+  const rawBody = encoder.encode(JSON.stringify(value));
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const nonce = crypto.randomUUID();
+  const signature = await signHmac(PROXY_SECRET, hmacMessage(timestamp, nonce, rawBody));
+  const headers = new Headers({
+    'content-type': 'application/json',
+    'x-api-timestamp': timestamp,
+    'x-api-nonce': nonce,
+    'x-api-signature': signature,
+  });
+  if (includeBearer) headers.set('authorization', 'Bearer test-user-token');
+  return new Request(`https://tryon.example.test${path}`, { method: 'POST', headers, body: rawBody });
+}
+
+function installSupabaseMock(): void {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+      if (url.pathname === '/auth/v1/user') {
+        return Response.json({ id: USER_ID });
+      }
+      if (url.pathname === '/rest/v1/rpc/get_subscription_status') {
+        return Response.json([{ tier: 'premium', trial_started_at: null }]);
+      }
+      if (url.hostname === 'images.example.com') {
+        return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), {
+          headers: { 'content-type': 'image/png' },
+        });
+      }
+      throw new Error('Unexpected test fetch target');
+    })
+  );
+}
+
+beforeAll(async () => {
+  const migrations = (
+    env as Env & {
+      TEST_MIGRATIONS: Array<{ name: string; queries: string[] }>;
+    }
+  ).TEST_MIGRATIONS;
+  await applyD1Migrations(env.DB, migrations);
+});
+
+describe('Cloudflare try-on Worker', () => {
+  it('rejects a missing Supabase JWT after validating the API proxy signature', async () => {
+    const request = await signedRequest(
+      '/v1/tryon/render',
+      {
+        requestId: crypto.randomUUID(),
+        mannequinBucketId: 'm_h1_sh1_wt1_b1',
+        photoProcessingConsent: true,
+        garments: [],
+      },
+      false
+    );
+    const response = await worker.fetch(request, testEnv());
+    expect(response.status).toBe(401);
+    expect(((await response.json()) as { code?: string }).code).toBe('UNAUTHORIZED');
+  });
+
+  it('blocks private IP garment URLs before making an outbound request', async () => {
+    installSupabaseMock();
+    const request = await signedRequest('/v1/tryon/render', {
+      requestId: crypto.randomUUID(),
+      mannequinBucketId: 'm_h1_sh1_wt1_b1',
+      photoProcessingConsent: true,
+      garments: [
+        {
+          id: 'private-photo',
+          category: 'tops',
+          source: 'user',
+          imageUrl: 'https://127.0.0.1/garment.png',
+          garmentPhotoType: 'flat-lay',
+        },
+      ],
+    });
+    const response = await worker.fetch(request, testEnv());
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as { code?: string }).code).toBe('INVALID_INPUT');
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2);
+  });
+
+  it('uses a shared catalog cache path but gives each user a separate private cache path', async () => {
+    const bucketId = 'm_h1_sh1_wt1_b1';
+    const hash = 'a'.repeat(64);
+    const publicKeyA = cacheObjectKey('catalog', bucketId, hash, USER_ID);
+    const publicKeyB = cacheObjectKey('catalog', bucketId, hash, '22222222-2222-4222-8222-222222222222');
+    const privateKeyA = cacheObjectKey('private', bucketId, hash, USER_ID);
+    const privateKeyB = cacheObjectKey('private', bucketId, hash, '22222222-2222-4222-8222-222222222222');
+
+    expect(publicKeyA).toBe(`tryon-cache/catalog/v1/${bucketId}/${hash}.webp`);
+    expect(publicKeyA).toBe(publicKeyB);
+    expect(privateKeyA).toBe(`tryon-cache/private/v1/${USER_ID}/${bucketId}/${hash}.webp`);
+    expect(privateKeyA).not.toBe(privateKeyB);
+
+    await env.MANNEQUIN_BANK.put(privateKeyA, new Uint8Array([1, 2, 3]));
+    expect(await env.MANNEQUIN_BANK.get(privateKeyB)).toBeNull();
+  });
+
+  it('returns HTTP 429 when the D1 per-user daily render limit is exhausted', async () => {
+    const day = '2099-01-02';
+    const month = '2099-01';
+    const input = {
+      userId: '33333333-3333-4333-8333-333333333333',
+      usageDay: day,
+      usageMonth: month,
+      visibility: 'private' as const,
+      cacheKey: 'b'.repeat(64),
+      dailyCap: 5,
+      monthlyCapCents: 500,
+      reserveCents: 1,
+      createdAt: 4_070_908_800,
+    };
+    for (let count = 0; count < 5; count += 1) {
+      await reserveRender(env.DB, { ...input, requestId: crypto.randomUUID() });
+    }
+    await expect(reserveRender(env.DB, { ...input, requestId: crypto.randomUUID() })).rejects.toMatchObject({
+      statusCode: 429,
+      code: 'DAILY_QUOTA_EXCEEDED',
+    });
+  });
+
+  it('rejects monthly reservations that would cross the configured Modal cap', async () => {
+    const month = '2099-02';
+    const input = {
+      userId: '44444444-4444-4444-8444-444444444444',
+      usageDay: '2099-02-01',
+      usageMonth: month,
+      visibility: 'private' as const,
+      cacheKey: 'c'.repeat(64),
+      dailyCap: 5,
+      monthlyCapCents: 5,
+      reserveCents: 3,
+      createdAt: 4_073_500_800,
+    };
+    await reserveRender(env.DB, { ...input, requestId: crypto.randomUUID() });
+    await expect(reserveRender(env.DB, { ...input, requestId: crypto.randomUUID() })).rejects.toMatchObject({
+      statusCode: 429,
+      code: 'MONTHLY_BUDGET_EXCEEDED',
+    });
+  });
+
+  it('signs Modal requests over the exact timestamp, nonce, and body', async () => {
+    const imageBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const webp = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]);
+    const requestId = crypto.randomUUID();
+    const responseTelemetry = {
+      requestId,
+      model: 'fashn-ai/fashn-vton-1.5',
+      modelRevision: 'b56146615d758bcdfa0af3083b567c459ac8cde5',
+      totalMs: 1200,
+      passes: [{ category: 'tops', elapsedMs: 1200 }],
+    };
+    let signed = false;
+    const result = await callModal(
+      testEnv(),
+      {
+        requestId,
+        mannequinBucketId: 'm_h1_sh1_wt1_b1',
+        personBytes: imageBytes,
+        dwpose: { schemaVersion: 'dwpose-keypoints/v1' },
+        garments: [{ id: 'top-1', category: 'tops', imageBytes }],
+        numTimesteps: 20,
+      },
+      900,
+      async (_input, init) => {
+        const headers = new Headers(init?.headers);
+        const body = new Uint8Array(init?.body as Uint8Array);
+        const timestamp = headers.get('x-modal-timestamp') || '';
+        const nonce = headers.get('x-modal-nonce') || '';
+        signed = await verifyHmac(
+          MODAL_SECRET,
+          hmacMessage(timestamp, nonce, body),
+          headers.get('x-modal-signature') || ''
+        );
+        const decoded = JSON.parse(new TextDecoder().decode(body));
+        expect(decoded.garments[0].garmentPhotoType).toBe('flat-lay');
+        return new Response(webp, {
+          headers: {
+            'content-type': 'image/webp',
+            'x-modal-telemetry': JSON.stringify(responseTelemetry),
+          },
+        });
+      }
+    );
+    expect(signed).toBe(true);
+    expect(result.bytes).toEqual(webp);
+    expect(result.telemetry.totalMs).toBe(1200);
+  });
+});
+
+const bucketId = 'm_h1_sh1_wt1_b1';
+const route = '/v1/tryon/render';
+const top = {
+  id: 'shirt',
+  category: 'tops',
+  source: 'user',
+  imageUrl:
+    'https://project.supabase.co/storage/v1/object/authenticated/wardrobe-images/' + USER_ID + '/shirt.png',
+};
+const makeInput = (garments = [top]) => ({
+  mannequinBucketId: bucketId,
+  requestId: crypto.randomUUID(),
+  photoProcessingConsent: true,
+  garments,
+});
+
+it('rejects a bad JWT, forged signature, and replay before inference', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response(null, { status: 401 }))
+  );
+  const request = await signedRequest(route, makeInput());
+  const replay = new Request(request.url, {
+    method: 'POST',
+    headers: request.headers,
+    body: await request.clone().text(),
+  });
+  const tampered = new Request(request.url, {
+    method: 'POST',
+    headers: request.headers,
+    body: await request.clone().text(),
+  });
+  tampered.headers.set('x-api-signature', 'a'.repeat(64));
+  expect((await worker.fetch(tampered, testEnv())).status).toBe(401);
+  expect(fetch).not.toHaveBeenCalled();
+  expect((await worker.fetch(request, testEnv())).status).toBe(401);
+  expect(await (await worker.fetch(replay, testEnv())).json()).toMatchObject({ code: 'API_PROXY_REPLAY' });
+});
+
+it('rejects expired trials and unapproved catalog or cross-user media', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json({ id: USER_ID, tier: 'free', trial_started_at: '2020-01-01' }))
+  );
+  expect((await worker.fetch(await signedRequest(route, makeInput()), testEnv())).status).toBe(403);
+  installSupabaseMock();
+  for (const garment of [
+    { ...top, source: 'catalog' },
+    { ...top, imageUrl: top.imageUrl.replace(USER_ID, crypto.randomUUID()) },
+    { ...top, source: 'catalog', id: 'basic_white_tshirt' },
+  ]) {
+    expect((await worker.fetch(await signedRequest(route, makeInput([garment])), testEnv())).status).toBe(
+      403
+    );
+  }
+  expect(fetch).toHaveBeenCalledTimes(6);
+});
+
+it('returns a real HTTP 429 from the handler without dispatching beyond the configured daily cap', async () => {
+  installSupabaseMock();
+  const iso = new Date().toISOString();
+  await reserveRender(env.DB, {
+    userId: USER_ID,
+    usageDay: iso.slice(0, 10),
+    usageMonth: iso.slice(0, 7),
+    visibility: 'private',
+    cacheKey: 'd'.repeat(64),
+    requestId: crypto.randomUUID(),
+    dailyCap: 1,
+    monthlyCapCents: 2500,
+    reserveCents: 1,
+    createdAt: Math.floor(Date.now() / 1000),
+  });
+  const bindings = testEnv();
+  Object.assign(bindings, { TRYON_USER_DAILY_CAP: '1' });
+  const response = await worker.fetch(
+    await signedRequest(
+      route,
+      makeInput([
+        { ...top, id: 'basic_white_tshirt', source: 'catalog', imageUrl: 'asset://basic_white_tshirt' },
+      ])
+    ),
+    bindings
+  );
+  expect(response.status).toBe(429);
+  expect(await response.json()).toMatchObject({ code: 'DAILY_QUOTA_EXCEEDED' });
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it('resolves all three private views and never serves pose via the image proxy', async () => {
+  installSupabaseMock();
+  for (const angle of ['front', 'left34', 'right34']) {
+    await env.MANNEQUIN_BANK.put('mannequins/v1/' + bucketId + '/' + angle + '_rgb.png', 'png');
+  }
+  const response = await worker.fetch(await signedRequest('/v1/mannequin/resolve', makeInput()), testEnv());
+  const views = (await response.json()) as { frontUrl: string; left34Url: string; right34Url: string };
+  expect(views.left34Url).toContain('left34_rgb.png');
+  expect(views.right34Url).toContain('right34_rgb.png');
+  expect((await worker.fetch(new Request(views.frontUrl), testEnv())).status).toBe(401);
+  const headers = { authorization: 'Bearer jwt' };
+  expect((await worker.fetch(new Request(views.frontUrl, { headers }), testEnv())).status).toBe(200);
+  expect(
+    (
+      await worker.fetch(
+        new Request(views.frontUrl.replace('front_rgb.png', 'dwpose.json'), { headers }),
+        testEnv()
+      )
+    ).status
+  ).toBe(404);
+});
+
+it('uses the actual bank filename, owner RLS, mixed private cache and zero-charge repeats', async () => {
+  const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+  const { sha256Hex } = await import('../src/crypto');
+  const pants = {
+    id: 'pants',
+    source: 'catalog',
+    category: 'bottoms',
+    imageUrl: 'https://images.example.com/pants.png',
+  };
+  await env.MANNEQUIN_BANK.put(
+    'catalog-tryon/approved/v1/pants.json',
+    JSON.stringify({
+      skuId: 'pants',
+      category: 'bottoms',
+      publicInferenceAllowed: true,
+      rightsBasis: 'test fixture',
+      imageUrl: pants.imageUrl,
+      sourceImageSha256: await sha256Hex(png),
+    })
+  );
+  const prefix = 'mannequins/v1/' + bucketId;
+  await env.MANNEQUIN_BANK.put(prefix + '/front_rgb.png', png);
+  await env.MANNEQUIN_BANK.put(prefix + '/dwpose.json', JSON.stringify({ bucketId }));
+  let dispatches = 0;
+  let owner = USER_ID;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: URL | string, init: RequestInit) => {
+      const path = new URL(url).pathname;
+      if (path === '/auth/v1/user') return Response.json({ id: owner });
+      if (path.includes('get_subscription_status')) return Response.json({ tier: 'premium' });
+      if (path.endsWith('.png')) {
+        expect(init.redirect).toBe('manual');
+        expect(new Headers(init.headers).get('authorization')).toBe(
+          path.includes('wardrobe-images') ? 'Bearer test-user-token' : null
+        );
+        return new Response(png, { headers: { 'content-type': 'image/png' } });
+      }
+      dispatches++;
+      const body = JSON.parse(new TextDecoder().decode(init.body as Uint8Array));
+      expect(body.precomputedDwpose.bucketId).toBe(bucketId);
+      expect(body.garments.map((g: { category: string }) => g.category)).toEqual(['bottoms', 'tops']);
+      const telemetry = {
+        requestId: body.requestId,
+        totalMs: 150,
+        passes: [
+          { category: 'bottoms', elapsedMs: 80 },
+          { category: 'tops', elapsedMs: 70 },
+        ],
+      };
+      return new Response('RIFF0000WEBP', {
+        headers: { 'content-type': 'image/webp', 'x-modal-telemetry': JSON.stringify(telemetry) },
+      });
+    })
+  );
+  const input = makeInput([top, pants]);
+  const render = async (data: typeof input) => worker.fetch(await signedRequest(route, data), testEnv());
+  const first = await render(input);
+  expect(first.status, await first.clone().text()).toBe(200);
+  const { resultUrl } = (await first.json()) as { resultUrl: string };
+  expect(resultUrl).toContain('/results/private/');
+  const second = makeInput([pants, top]);
+  expect(await (await render(second)).json()).toMatchObject({
+    cacheHit: true,
+    telemetry: { requestId: second.requestId, chargedCents: 0 },
+    resultUrl,
+  });
+  expect(dispatches).toBe(1);
+  const retrieve = async () =>
+    worker.fetch(new Request(resultUrl, { headers: { authorization: 'Bearer token' } }), testEnv());
+  expect((await retrieve()).status).toBe(200);
+  owner = crypto.randomUUID();
+  expect((await retrieve()).status).toBe(404);
+});
+
+it('polls a signed Modal continuation without resending garments or starting another GPU job', async () => {
+  const requestId = crypto.randomUUID();
+  let calls = 0;
+  const bytes = new Uint8Array([137, 80, 78, 71]);
+  await callModal(
+    testEnv(),
+    {
+      requestId,
+      mannequinBucketId: bucketId,
+      personBytes: bytes,
+      dwpose: {},
+      garments: [{ id: 'sample', category: 'tops', imageBytes: bytes }],
+      numTimesteps: 20,
+    },
+    900,
+    async (_url, init) => {
+      const data = JSON.parse(new TextDecoder().decode(init?.body as Uint8Array));
+      if (++calls === 1) {
+        expect(data.garments).toHaveLength(1);
+        return Response.json({ callId: 'fc-example' }, { status: 202 });
+      }
+      expect(data).toEqual({ callId: 'fc-example' });
+      return new Response('RIFF0000WEBP', {
+        headers: {
+          'content-type': 'image/webp',
+          'x-modal-telemetry': JSON.stringify({
+            requestId,
+            totalMs: 42,
+            passes: [{ category: 'tops', elapsedMs: 42 }],
+          }),
+        },
+      });
+    }
+  );
+  expect(calls).toBe(2);
+});
+
+it('hydrates only authenticated verified catalog responses into the edge cache', async () => {
+  installSupabaseMock();
+  const hash = 'e'.repeat(64);
+  const path = '/v1/tryon/results/catalog/' + bucketId + '/' + hash + '.webp';
+  const url = 'https://tryon.example.test' + path;
+  const auth = { headers: { authorization: 'Bearer user' } };
+  const key = cacheObjectKey('catalog', bucketId, hash, USER_ID);
+  await env.MANNEQUIN_BANK.put(key, 'RIFF0000WEBP');
+  const res = await worker.fetch(new Request(url, auth), testEnv());
+  expect(new Uint8Array(await res.arrayBuffer())).toEqual(encoder.encode('RIFF0000WEBP'));
+  expect(res.headers.get('cache-control')).toContain('no-store');
+  expect((await worker.fetch(new Request(url), testEnv())).status).toBe(401);
+  expect(
+    await (await caches.open('tryon-catalog-v1')).match('https://tryon.example.test/_internal/' + key)
+  ).toBeTruthy();
+});

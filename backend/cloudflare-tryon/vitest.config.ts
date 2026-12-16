@@ -6,7 +6,7 @@ export default defineConfig({
   plugins: [
     cloudflareTest(async () => ({
       wrangler: {
-        configPath: "./wrangler.jsonc",
+        configPath: "./wrangler.toml",
       },
       miniflare: {
         bindings: {

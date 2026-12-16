@@ -17,7 +17,8 @@
 import express from 'express';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { body, validationResult } from 'express-validator';
-import { handleValidationErrors } from '../middleware/validators.js';
+import sharp from 'sharp';
+import { loadSafeImageBuffer } from '../services/imageSecurity.js';
 import { requireTier as defaultRequireTier } from '../middleware/subscriptionGuard.js';
 import { deriveBodySpec3D } from '../services/stage1Deriver.js';
 import { persistBodySpec3DToProfile } from '../services/bodyProfilePersistence.js';
@@ -104,6 +105,16 @@ function handleServiceError(res, err, fallbackMsg) {
   });
 }
 
+// Never include rejected image data, profile fields, or signed URLs in errors.
+function handleValidationErrors(req, res, next) {
+  const errors = validationResult(req);
+  if (errors.isEmpty()) return next();
+  return res.status(400).json({
+    error: 'Validation failed',
+    details: errors.array().map(({ path, msg }) => ({ field: path, message: msg })),
+  });
+}
+
 const validateDerive = [
   body('photoBase64')
     .optional()
@@ -139,14 +150,7 @@ const validateDerive = [
     }
     return true;
   }),
-  (req, res, next) => {
-    const errors = validationResult(req);
-    if (errors.isEmpty()) return next();
-    return res.status(400).json({
-      error: 'Validation failed',
-      details: errors.array().map((error) => ({ field: error.path, message: error.msg })),
-    });
-  },
+  handleValidationErrors,
 ];
 
 const validateRender = [
@@ -211,6 +215,7 @@ const validateRender = [
 
 const validateLegacyTryOn = [
   body('human_image')
+    .optional()
     .isString()
     .isLength({ min: 8, max: MAX_PHOTO_STRING_LEN })
     .withMessage('human_image is required'),
@@ -231,7 +236,6 @@ export function createMannequinTryonRouter(deps = {}) {
   const authenticate = deps.authenticateToken || defaultAuthMiddleware;
   const requireTier = deps.requireTier || defaultRequireTier;
   const deriveStage1 = deps.deriveBodySpec3D || deriveBodySpec3D;
-  const legacyDerive = deps.deriveMannequinFromPhoto;
   const render = deps.renderMultiGarmentTryOn;
   const renderViaWorker = deps.cloudflareTryonProxy || createCloudflareTryonProxy(deps);
 
@@ -301,9 +305,18 @@ export function createMannequinTryonRouter(deps = {}) {
     }
   );
 
+  router.post('/api/mannequin/resolve', authenticate, async (req, res) => {
+    try {
+      const result = await renderViaWorker(req.body, { authorization: req.headers.authorization, action: 'resolve' });
+      return res.json(result);
+    } catch (err) {
+      return handleServiceError(res, err, 'Failed to resolve mannequin views');
+    }
+  });
+
   /**
    * POST /api/tryon/render
-   * Composite 1..6 garments onto a derived MannequinSpec.
+   * Translate legacy slots to the supported neural outfit passes.
    */
   router.post(
     '/api/tryon/render',
@@ -344,51 +357,45 @@ export function createMannequinTryonRouter(deps = {}) {
     async (req, res) => {
       const t0 = Date.now();
       try {
-        if (!legacyDerive || !render) {
-          return res.status(503).json({
-            success: false,
-            error: 'The legacy virtual try-on service has been retired.',
-            code: 'TRYON_PROVIDER_UNAVAILABLE',
-          });
+        const { human_image, garment_image, garment_type, genderModel, photoProcessingConsent } = req.body;
+        if (photoProcessingConsent !== true) {
+          return res.status(400).json({ error: 'Explicit photo consent required', code: 'CONSENT_REQUIRED' });
         }
-        const { human_image, garment_image, garment_type, description } = req.body;
-        const derived = await legacyDerive(
-          { photoBase64: normalizeLegacyImageInput(human_image) },
-          {
-            allowLocalFiles: false,
-            fetchImpl: deps.fetchImpl,
-            dnsLookup: deps.dnsLookup,
-          }
-        );
-
         const slot = mapLegacyGarmentType(garment_type);
-        const renderResult = await render(
-          {
-            mannequinSpec: derived.mannequinSpec,
-            garments: [
-              {
-                id: 'legacy-garment-1',
-                name: description || 'garment',
-                slot,
-                imageUri: normalizeLegacyImageInput(garment_image),
-              },
-            ],
-          },
-          {
-            allowLocalFiles: false,
-            fetchImpl: deps.fetchImpl,
-            dnsLookup: deps.dnsLookup,
+        if (slot === 'shoes') {
+          return res.status(422).json({ error: 'Studio footwear is fixed', code: 'UNSUPPORTED_SLOT' });
+        }
+        const options = { allowLocalFiles: false, fetchImpl: deps.fetchImpl, dnsLookup: deps.dnsLookup };
+        let spec = req.body.mannequinSpec;
+        const bucket = req.body.mannequinBucketId || spec?.mannequinBucketId;
+        if (!bucket) {
+          if (!human_image || !VALID_GENDER_MODELS.includes(genderModel)) {
+            return res.status(400).json({ error: 'Select a mannequin model or bucket', code: 'MODEL_REQUIRED' });
           }
-        );
-
-        return res.json({
-          success: true,
-          image: renderResult.resultImage,
-          resultUrl: renderResult.resultImage,
-          mannequinSpec: derived.mannequinSpec,
-          methodUsed: 'mannequin_composite_v1',
-          processingTimeMs: Date.now() - t0,
-        });
+          const photo = normalizeLegacyImageInput(human_image);
+          const input = /^https?:/i.test(photo) ? { photoUrl: photo } : { photoBase64: photo };
+          spec = (await deriveStage1({ ...input, genderModel }, options)).bodySpec;
+        }
+        let imageUri = normalizeLegacyImageInput(garment_image);
+        if (imageUri.startsWith('data:')) {
+          const bytes = await loadSafeImageBuffer(imageUri, options);
+          try {
+            const jpeg = await sharp(bytes, { limitInputPixels: 16777216 }).rotate()
+              .resize(1024, 1024, { fit: 'inside', withoutEnlargement: true }).flatten({ background: 'white' })
+              .jpeg({ quality: 92 }).toBuffer();
+            imageUri = 'data:image/jpeg;base64,' + jpeg.toString('base64');
+          } catch {
+            return res.status(422).json({ error: 'Invalid garment image', code: 'INVALID_GARMENT' });
+          } finally {
+            bytes.fill(0);
+          }
+        }
+        const result = await renderViaWorker({
+          mannequinBucketId: bucket || spec.mannequinBucketId, photoProcessingConsent, requestId: req.body.requestId,
+          garments: [{ id: 'legacy-garment-1', slot, imageUri, source: 'user' }],
+        }, { authorization: req.headers.authorization, idempotencyKey: req.get('idempotency-key') });
+        return res.json({ ...result, image: result.resultUrl, mannequinSpec: spec,
+          methodUsed: 'fashn-vton-1.5', processingTimeMs: Date.now() - t0 });
       } catch (err) {
         return handleServiceError(res, err, 'Virtual try-on failed');
       }

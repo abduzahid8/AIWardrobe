@@ -19,10 +19,14 @@ function makeWorkerPayload(payload, { idempotencyKey } = {}) {
     payload.mannequinBucketId ||
     payload.mannequinSpec?.mannequinBucketId ||
     payload.mannequinSpec?.bucketId;
-  const garments = Array.isArray(payload.garments)
-    ? payload.garments.map((garment) => ({
+  const items = payload.garments;
+  const hasLayer = Array.isArray(items) && items.some(g => g.slot === 'layer');
+  const garments = Array.isArray(items)
+    ? items.filter(g => !['shoes', 'accessory'].includes(g.slot) &&
+        !(hasLayer && g.slot !== 'layer' && (g.slot === 'top' || g.category === 'tops')))
+      .map((garment) => ({
         id: garment.id,
-        category: garment.category || CATEGORY_BY_SLOT[garment.slot],
+        category: CATEGORY_BY_SLOT[garment.slot] || garment.category,
         source: garment.source || 'user',
         imageUrl: garment.imageUrl || garment.imageUri,
         garmentPhotoType: 'flat-lay',
@@ -55,7 +59,8 @@ export function createCloudflareTryonProxy(options = {}) {
       throw error;
     }
 
-    const body = JSON.stringify(
+    const resolve = context.action === 'resolve';
+    const body = JSON.stringify(resolve ? { mannequinBucketId: payload.mannequinBucketId } :
       makeWorkerPayload(payload, {
         idempotencyKey: context.idempotencyKey,
       }),
@@ -64,7 +69,11 @@ export function createCloudflareTryonProxy(options = {}) {
     const nonce = randomUUID();
     let response;
     try {
-      response = await (options.fetchImpl || fetch)(workerUrl, {
+      const endpoint = new URL(resolve ? '/v1/mannequin/resolve' : '/v1/tryon/render', workerUrl);
+      if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password) throw new Error('Invalid Worker URL');
+      response = await (options.fetchImpl || fetch)(endpoint.href, {
+        redirect: 'error',
+        signal: AbortSignal.timeout(resolve ? 12000 : 930000),
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -99,13 +108,15 @@ export function createCloudflareTryonProxy(options = {}) {
       error.code = result?.code || 'TRYON_PROVIDER_FAILED';
       throw error;
     }
-    if (!result?.success || typeof result.resultUrl !== 'string') {
+    if (resolve && result?.mannequinBucketId === payload.mannequinBucketId &&
+        [result.frontUrl, result.left34Url, result.right34Url].every(url => typeof url === 'string')) return result;
+    if (resolve || !result?.success || typeof result.resultUrl !== 'string') {
       const error = new Error('Cloudflare try-on provider returned an invalid result');
       error.statusCode = 502;
       error.code = 'TRYON_PROVIDER_INVALID_RESPONSE';
       throw error;
     }
-    return result;
+    return { ...result, resultImage: result.resultUrl, image: result.resultUrl };
   };
 }
 

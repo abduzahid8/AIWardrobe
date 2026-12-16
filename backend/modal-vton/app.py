@@ -22,6 +22,11 @@ _INFERENCE_LOCK = threading.Lock()
 _REPLAY_WINDOW = ReplayWindow()
 
 
+class PendingRender(Exception):
+    def __init__(self, call_id):
+        self.call_id = call_id
+
+
 class RequestError(ValueError):
     def __init__(self, message, status_code):
         super().__init__(message)
@@ -77,11 +82,12 @@ def get_pipeline():
             volume = globals().get("model_volume")
             if volume is not None:
                 volume.commit()
-            _PIPELINE = create_fashn_pipeline(WEIGHTS_DIR)
-            if str(_PIPELINE.inference_dtype) != "torch.bfloat16":
+            pipeline = create_fashn_pipeline(WEIGHTS_DIR)
+            if str(pipeline.inference_dtype) != "torch.bfloat16":
                 raise RuntimeError("Modal L4 did not enable the required bf16 inference dtype")
             if not getattr(__import__("sys").modules.get("fashn_human_parser"), "__aiwardrobe_stub__", False):
                 raise RuntimeError("FASHN parser stub was not installed before pipeline import")
+            _PIPELINE = pipeline
     return _PIPELINE
 
 
@@ -102,6 +108,7 @@ def process_signed_request(
     inference_fn,
     replay_window=None,
     now=None,
+    poll_fn=None,
 ):
     if len(raw_body) > MAX_REQUEST_BYTES:
         raise RequestError("Request body exceeds the 40 MiB limit", 413)
@@ -118,26 +125,34 @@ def process_signed_request(
     except AuthenticationError as exc:
         raise RequestError(str(exc), 401) from exc
     payload = _json_loads_strict(raw_body)
-    try:
-        validated = validate_payload(payload)
-    except ContractError as exc:
-        raise RequestError(str(exc), exc.status_code) from exc
     started = time.perf_counter()
-    try:
-        image, pass_timings = inference_fn(validated)
-    except Exception as exc:
-        logging.getLogger("aiwardrobe.modal_vton").exception(
-            "FASHN inference failed request_id=%s",
-            validated["requestId"],
-        )
-        raise RequestError("FASHN inference failed", 502) from exc
+    if poll_fn and isinstance(payload, dict) and "callId" in payload:
+        call_id = payload["callId"]
+        if not isinstance(call_id, str) or not call_id.startswith("fc-") or len(call_id) > 100:
+            raise RequestError("Invalid call ID", 400)
+        image, pass_timings, request_id = poll_fn(call_id)
+    else:
+        try:
+            validated = validate_payload(payload)
+        except ContractError as exc:
+            raise RequestError(str(exc), exc.status_code) from exc
+        request_id = validated["requestId"]
+        try:
+            image, pass_timings = inference_fn(validated)
+        except PendingRender:
+            raise
+        except Exception as exc:
+            logging.getLogger("aiwardrobe.modal_vton").exception(
+                "FASHN inference failed request_id=%s", request_id,
+            )
+            raise RequestError("FASHN inference failed", 502) from exc
     output = io.BytesIO()
     try:
         image.save(output, format="WEBP", quality=90, method=4)
     except (OSError, ValueError) as exc:
         raise RequestError("FASHN output could not be encoded as WebP", 502) from exc
     telemetry = {
-        "requestId": validated["requestId"],
+        "requestId": request_id,
         "model": MODEL_ID,
         "modelRevision": MODEL_REVISION,
         "sourceRevision": FASHN_SOURCE_REF,
@@ -169,6 +184,7 @@ if modal is not None:
         create_if_missing=True,
         version=2,
     )
+    source = Path(__file__).parent
     image = (
         modal.Image.debian_slim(python_version="3.11")
         .apt_install("git", "libgl1", "libglib2.0-0")
@@ -201,27 +217,79 @@ if modal is not None:
         .run_commands(
             "python /opt/aiwardrobe/check_licenses.py --policy /opt/aiwardrobe/license_policy.json"
         )
+        # Modal no longer auto-mounts sibling modules. Keep the explicit list
+        # narrow so the image never contains local weights, tests or secrets.
+        .add_local_python_source("contract", "security", "fashn_runtime")
+        .add_local_file(source / "requirements-runtime.txt", "/root/requirements-runtime.txt")
     )
 
+    @app.function(image=image, timeout=60)
+    def audit_runtime():
+        check_runtime_licenses()
+        from fashn_runtime import install_parser_stub
+        install_parser_stub()
+        from fashn_vton.pipeline import TryOnPipeline
+        assert TryOnPipeline and not Path("/model-cache/fashn-human-parser").exists()
+        return "pip-licenses passed, pinned FASHN import passed with parser stub"
+
+    @app.local_entrypoint()
+    def verify():
+        print(audit_runtime.remote())
+
     @app.function(
-        image=image,
-        gpu="L4",
-        timeout=900,
-        max_containers=1,
-        scaledown_window=2,
+        image=image, gpu="L4", cpu=(2, 4), memory=(16384, 24576),
+        timeout=840, startup_timeout=180, retries=0,
+        max_containers=1, scaledown_window=60,
         volumes={WEIGHTS_DIR: model_volume},
+    )
+    def drape(validated):
+        image, passes = _run_inference(validated)
+        return image, passes, validated["requestId"]
+
+    def wait_for_result(call_id):
+        # Bound every HTTP hop below the proxy read timeout. A continuation
+        # fetches this same call and cannot start another paid inference.
+        try:
+            return modal.FunctionCall.from_id(call_id).get(timeout=40)
+        except TimeoutError as exc:
+            raise PendingRender(call_id) from exc
+        except Exception as exc:
+            raise RequestError("Could not retrieve inference result", 502) from exc
+
+    def start_render(validated):
+        call = drape.spawn(validated)
+        image, passes, request_id = wait_for_result(call.object_id)
+        if request_id != validated["requestId"]:
+            raise RuntimeError("Unexpected inference result")
+        return image, passes
+
+    # Reject invalid requests before allocating an L4. The public endpoint
+    # holds the HMAC secret, the GPU worker only sees validated inputs.
+    @app.function(
+        image=image, cpu=(0.25, 1), memory=(512, 2048),
+        timeout=900, startup_timeout=180,
+        max_containers=1, scaledown_window=2,
         secrets=[modal.Secret.from_name("aiwardrobe-modal")],
     )
     @modal.fastapi_endpoint(method="POST", label="fashn-vton")
     async def render_endpoint(request: Request):
-        raw_body = await request.body()
+        from starlette.concurrency import run_in_threadpool
+        raw_body = bytearray()
+        async for chunk in request.stream():
+            if len(chunk) + len(raw_body) > MAX_REQUEST_BYTES:
+                return JSONResponse(status_code=413, content={"error": "Request too large"})
+            raw_body.extend(chunk)
         try:
-            result, telemetry = process_signed_request(
-                raw_body=raw_body,
+            result, telemetry = await run_in_threadpool(
+                process_signed_request,
+                raw_body=bytes(raw_body),
                 headers={key.lower(): value for key, value in request.headers.items()},
                 secret=os.environ.get("MODAL_SHARED_SECRET", ""),
-                inference_fn=_run_inference,
+                inference_fn=start_render,
+                poll_fn=wait_for_result,
             )
+        except PendingRender as pending:
+            return JSONResponse(status_code=202, content={"callId": pending.call_id})
         except RequestError as exc:
             return JSONResponse(status_code=exc.status_code, content={"error": str(exc)})
         return Response(

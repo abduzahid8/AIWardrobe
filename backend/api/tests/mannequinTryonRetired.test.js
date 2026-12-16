@@ -2,7 +2,7 @@ import express from 'express';
 import http from 'node:http';
 import { createMannequinTryonRouter } from '../routes/mannequinTryon.js';
 
-describe('retired mannequin provider routes', () => {
+describe('mannequin neural provider routes', () => {
   let server;
   let baseUrl;
   let tier = 'premium';
@@ -47,7 +47,7 @@ describe('retired mannequin provider routes', () => {
     await new Promise((resolve) => server.close(resolve));
   });
 
-  test('keeps authentication ahead of retired provider responses', async () => {
+  test('keeps authentication ahead of image processing', async () => {
     const response = await fetch(`${baseUrl}/api/mannequin/derive`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -121,6 +121,23 @@ describe('retired mannequin provider routes', () => {
       authorization: 'Bearer forwarded-token',
       idempotencyKey: 'f74e1265-4e31-4f4e-9db3-9bc5a995e72f',
     });
+    proxyEnabled = false;
+  });
+
+  test('legacy requires explicit opt-in and never forwards the person photograph', async () => {
+    const post = body => fetch(baseUrl + '/try-on', {
+      method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer legacy-token'},
+      body: JSON.stringify(body),
+    });
+    const body = {human_image:'private-source-image', garment_image:'https://images.example.com/top.png',
+      garment_type:'layer', mannequinBucketId:'f_h0_sh1_wt1_b1'};
+    expect((await post(body)).status).toBe(400);
+    proxyEnabled = true;
+    const response = await post({...body, photoProcessingConsent:true});
+    expect(response.status).toBe(200);
+    expect((await response.json()).image).toContain('/v1/tryon/results/');
+    expect(JSON.stringify(proxyCall)).not.toContain('private-source-image');
+    expect(proxyCall[1].authorization).toBe('Bearer legacy-token');
     proxyEnabled = false;
   });
 });

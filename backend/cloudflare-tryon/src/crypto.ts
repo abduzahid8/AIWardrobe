@@ -1,3 +1,13 @@
+// The pinned TypeScript predates workerd's native base64 methods.
+declare global {
+  interface Uint8Array {
+    toBase64(): string;
+  }
+  interface Uint8ArrayConstructor {
+    fromBase64(input: string): Uint8Array<ArrayBuffer>;
+  }
+}
+
 const encoder = new TextEncoder();
 
 function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
@@ -7,7 +17,7 @@ function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
 }
 
 function toHex(bytes: Uint8Array): string {
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
 function fromHex(value: string): Uint8Array {
@@ -20,31 +30,31 @@ function fromHex(value: string): Uint8Array {
 }
 
 async function hmacKey(secret: string): Promise<CryptoKey> {
-  return crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, [
-    "sign",
-    "verify",
+  return crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, [
+    'sign',
+    'verify',
   ]);
 }
 
 export async function signHmac(secret: string, message: Uint8Array): Promise<string> {
-  const signature = await crypto.subtle.sign("HMAC", await hmacKey(secret), toArrayBuffer(message));
+  const signature = await crypto.subtle.sign('HMAC', await hmacKey(secret), toArrayBuffer(message));
   return toHex(new Uint8Array(signature));
 }
 
 export async function verifyHmac(secret: string, message: Uint8Array, signature: string): Promise<boolean> {
   const parsed = fromHex(signature);
   if (!secret || parsed.length !== 32) return false;
-  return crypto.subtle.verify("HMAC", await hmacKey(secret), toArrayBuffer(parsed), toArrayBuffer(message));
+  return crypto.subtle.verify('HMAC', await hmacKey(secret), toArrayBuffer(parsed), toArrayBuffer(message));
 }
 
 export async function sha256Hex(value: ArrayBuffer | Uint8Array | string): Promise<string> {
   const data =
-    typeof value === "string"
+    typeof value === 'string'
       ? encoder.encode(value)
       : value instanceof ArrayBuffer
         ? value
         : toArrayBuffer(value);
-  const digest = await crypto.subtle.digest("SHA-256", data);
+  const digest = await crypto.subtle.digest('SHA-256', data);
   return toHex(new Uint8Array(digest));
 }
 
@@ -57,10 +67,5 @@ export function hmacMessage(timestamp: string, nonce: string, body: Uint8Array):
 }
 
 export function bytesToBase64(bytes: Uint8Array): string {
-  let binary = "";
-  const chunkSize = 0x8000;
-  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
-  }
-  return btoa(binary);
+  return bytes.toBase64();
 }

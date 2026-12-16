@@ -215,3 +215,37 @@ def test_license_policy_requires_apache_fashn_and_rejects_parser_or_noncommercia
         policy,
     )
     assert any("non-commercial license" in failure for failure in failures)
+
+
+def test_one_piece_and_invalid_pose_index():
+    data = payload()
+    data["garments"] = [{**data["garments"][0], "category": "one-pieces"}]
+    assert validate_payload(data)["garments"][0][0] == "one-pieces"
+    data["precomputedDwpose"]["pose"]["bodies"]["subset"][0][0] = 99
+    with pytest.raises(ContractError, match="joint index"):
+        validate_payload(data)
+
+
+def test_future_skew_nonce_lives_until_end_of_valid_window():
+    from security import AuthenticationError, verify_request
+    body = b"{}"
+    headers = signed_headers(body)
+    replay = ReplayWindow()
+    def authenticate(now):
+        return verify_request("test-secret", headers["x-modal-timestamp"], headers["x-modal-nonce"],
+                              headers["x-modal-signature"], body, replay, now=now)
+    assert authenticate(1_699_999_710)
+    with pytest.raises(AuthenticationError, match="already been used"):
+        authenticate(1_700_000_200)
+
+
+def test_signed_continuation_never_dispatches_new_inference():
+    raw = b'{"callId":"fc-example"}'
+    def poll(call_id):
+        assert call_id == "fc-example"
+        return Image.new("RGB", (32, 64)), [{"category": "tops", "elapsedMs": 14}], "original"
+    _, telemetry = process_signed_request(
+        raw, signed_headers(raw), "test-secret", lambda _: pytest.fail("must not dispatch"),
+        ReplayWindow(), now=1_700_000_000, poll_fn=poll,
+    )
+    assert telemetry["requestId"] == "original"

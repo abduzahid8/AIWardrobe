@@ -41,7 +41,7 @@ def verify_request(secret, timestamp, nonce, signature, body, replay_window, now
     now = int(time.time()) if now is None else int(now)
     if not secret:
         raise AuthenticationError("Modal shared secret is not configured")
-    if not isinstance(timestamp, str) or not timestamp.isdecimal():
+    if not isinstance(timestamp, str) or not re.fullmatch(r"[0-9]{10}", timestamp):
         raise AuthenticationError("Invalid request timestamp")
     if abs(now - int(timestamp)) > window_seconds:
         raise AuthenticationError("Request timestamp is outside the replay window")
@@ -56,6 +56,6 @@ def verify_request(secret, timestamp, nonce, signature, body, replay_window, now
     expected = signature_for(secret, timestamp, nonce, body)
     if not hmac.compare_digest(expected, signature):
         raise AuthenticationError("Invalid request signature")
-    if not replay_window.accept(nonce, now, window_seconds):
+    if not replay_window.accept(nonce, now, window_seconds + max(0, int(timestamp) - now)):
         raise AuthenticationError("Request nonce has already been used")
     return True

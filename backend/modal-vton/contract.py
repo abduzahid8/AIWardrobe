@@ -37,8 +37,13 @@ def decode_image(value, field):
                 raise ContractError(f"{field} dimensions exceed 4096 pixels")
             image.verify()
         with Image.open(io.BytesIO(raw)) as image:
+            if "A" in image.getbands() or "transparency" in image.info:
+                rgba = image.convert("RGBA")
+                background = Image.new("RGB", image.size, "white")
+                background.paste(rgba, mask=rgba.getchannel("A"))
+                return background
             return image.convert("RGB")
-    except (UnidentifiedImageError, OSError) as exc:
+    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, SyntaxError) as exc:
         raise ContractError(f"{field} is not a readable image") from exc
 
 
@@ -70,6 +75,9 @@ def validate_dwpose(value, bucket_id):
         raise ContractError("precomputedDwpose must contain at least 18 body candidates")
     if not isinstance(subset, list) or not subset or not isinstance(subset[0], list) or len(subset[0]) < 18:
         raise ContractError("precomputedDwpose must contain a body subset with at least 18 joints")
+    if any(isinstance(j, bool) or not isinstance(j, (int, float)) or
+           not -1 <= j < len(candidate) or int(j) != j for j in subset[0][:18]):
+        raise ContractError("precomputedDwpose contains an invalid joint index")
     if sum(1 for joint in subset[0][:18] if isinstance(joint, (int, float)) and joint >= 0) < 13:
         raise ContractError("precomputedDwpose has fewer than 13 visible body joints")
     for point in candidate[:18]:
@@ -113,7 +121,7 @@ def validate_payload(payload):
         if not isinstance(item, dict):
             raise ContractError("each garment must be an object")
         category = item.get("category")
-        if category not in SUPPORTED_CATEGORIES or category in seen:
+        if not isinstance(category, str) or category not in SUPPORTED_CATEGORIES or category in seen:
             raise ContractError("garments must use unique bottoms, tops, or one-pieces categories")
         if item.get("garmentPhotoType") != "flat-lay":
             raise ContractError("garmentPhotoType must be flat-lay")
@@ -151,7 +159,7 @@ def render_outfit(pipeline, validated):
             garment_photo_type="flat-lay",
             num_samples=1,
             num_timesteps=validated["numTimesteps"],
-            seed=validated["seed"] + index,
+            seed=(validated["seed"] + index) % 2**32,
             segmentation_free=True,
         )
         if not getattr(result, "images", None) or len(result.images) != 1:

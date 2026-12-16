@@ -1,0 +1,38 @@
+{
+  "basic_brown_pants": {
+    "category": "bottoms",
+    "sha256": "b89e34d53a70406a3b20558300c75a81119aa5887033b638df9f08175dc1dcf7"
+  },
+  "basic_cardigan": {
+    "category": "tops",
+    "sha256": "8a5dd81fb0eb47c27dab6bb6404f36a4ae73f39eb75231b812d5139065dcb0bf"
+  },
+  "basic_polo_argyle": {
+    "category": "tops",
+    "sha256": "fd68b53f26a6a0fcec31cc4c32bd0b732cf5f09c10d41112672f953bac62fa99"
+  },
+  "basic_polo_brown": {
+    "category": "tops",
+    "sha256": "4ff3ff233ac014a9d7b24c10535ad957d2edb85c11b8098164a37eca3cfcd863"
+  },
+  "basic_polo_navy": {
+    "category": "tops",
+    "sha256": "c6645f52a3c9b3ff6a40dc475cf8dbd8f49209fa742819ae3382f495a8257896"
+  },
+  "basic_sweater": {
+    "category": "tops",
+    "sha256": "900c021b73ec61808c75caf60c93c7c56f605f8d77dfdbb5df0324cc6147790f"
+  },
+  "basic_white_trousers": {
+    "category": "bottoms",
+    "sha256": "7932f7617abac3c15b7aee6ab35f2c59eead8592327b042394ca596b1b26e45f"
+  },
+  "basic_white_tshirt": {
+    "category": "tops",
+    "sha256": "6ab2bb7ae1af1b9e061c747a4bb013706d018d297faab883fc22213d1a75ae2c"
+  },
+  "basic_zip_hoodie": {
+    "category": "tops",
+    "sha256": "b0c9d7128f28255b4fa38ae21b087a7cb7d574d5f111c0b3a359995cb70acd2b"
+  }
+}
