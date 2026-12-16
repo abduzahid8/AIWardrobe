@@ -1,0 +1,44 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "aiwardrobe-cloudflare-tryon",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-16",
+  "workers_dev": true,
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "logs": {
+      "enabled": true,
+      "invocation_logs": true
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1
+    }
+  },
+  "vars": {
+    "SUPABASE_URL": "",
+    "SUPABASE_ANON_KEY": "",
+    "MODAL_RENDER_URL": "",
+    "GARMENT_URL_HOST_ALLOWLIST": "",
+    "MODAL_MONTHLY_CREDIT_CAP_USD": "25",
+    "MODAL_ESTIMATED_USD_PER_SECOND": "0",
+    "MODAL_MAX_RENDER_SECONDS": "900",
+    "MODAL_STARTUP_RESERVE_SECONDS": "180",
+    "TRYON_USER_DAILY_CAP": "5"
+  },
+  "r2_buckets": [
+    {
+      "binding": "MANNEQUIN_BANK",
+      "bucket_name": "aiwardrobe-mannequin-v2"
+    }
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "aiwardrobe-tryon-quota",
+      "database_id": "00000000000000000000000000000000",
+      "migrations_dir": "migrations"
+    }
+  ]
+}

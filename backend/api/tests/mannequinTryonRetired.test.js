@@ -6,6 +6,8 @@ describe('retired mannequin provider routes', () => {
   let server;
   let baseUrl;
   let tier = 'premium';
+  let proxyEnabled = false;
+  let proxyCall;
 
   beforeAll(async () => {
     const app = express();
@@ -19,6 +21,21 @@ describe('retired mannequin provider routes', () => {
         },
         requireTier: () => (req, res, next) =>
           tier === 'premium' ? next() : res.status(403).json({ code: 'UPGRADE_REQUIRED' }),
+        cloudflareTryonProxy: async (...args) => {
+          if (!proxyEnabled) {
+            const error = new Error('Cloudflare try-on provider is not configured');
+            error.statusCode = 503;
+            error.code = 'TRYON_PROVIDER_UNAVAILABLE';
+            throw error;
+          }
+          proxyCall = args;
+          return {
+            success: true,
+            resultUrl: 'https://tryon.example.test/v1/tryon/results/private/m_h1_sh1_wt1_b1/example.webp',
+            cacheHit: false,
+            telemetry: { totalMs: 1200 },
+          };
+        },
       })
     );
     server = http.createServer(app);
@@ -68,5 +85,42 @@ describe('retired mannequin provider routes', () => {
     });
     expect(unavailable.status).toBe(503);
     expect((await unavailable.json()).code).toBe('TRYON_PROVIDER_UNAVAILABLE');
+  });
+
+  test('forwards BodySpec3D bucket, garment URL, JWT, and idempotency key to the Worker proxy', async () => {
+    proxyEnabled = true;
+    const payload = {
+      mannequinBucketId: 'm_h1_sh1_wt1_b1',
+      photoProcessingConsent: true,
+      garments: [
+        {
+          id: 'catalog-1',
+          category: 'tops',
+          imageUrl: 'https://images.example.com/top.png',
+          source: 'user',
+        },
+      ],
+    };
+    const response = await fetch(`${baseUrl}/api/tryon/render`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer forwarded-token',
+        'Idempotency-Key': 'f74e1265-4e31-4f4e-9db3-9bc5a995e72f',
+      },
+      body: JSON.stringify(payload),
+    });
+
+    expect(response.status).toBe(200);
+    expect((await response.json()).resultUrl).toContain('/v1/tryon/results/private/');
+    expect(proxyCall[0]).toMatchObject({
+      mannequinBucketId: 'm_h1_sh1_wt1_b1',
+      photoProcessingConsent: true,
+    });
+    expect(proxyCall[1]).toMatchObject({
+      authorization: 'Bearer forwarded-token',
+      idempotencyKey: 'f74e1265-4e31-4f4e-9db3-9bc5a995e72f',
+    });
+    proxyEnabled = false;
   });
 });

@@ -21,8 +21,9 @@ import { handleValidationErrors } from '../middleware/validators.js';
 import { requireTier as defaultRequireTier } from '../middleware/subscriptionGuard.js';
 import { deriveBodySpec3D } from '../services/stage1Deriver.js';
 import { persistBodySpec3DToProfile } from '../services/bodyProfilePersistence.js';
+import { createCloudflareTryonProxy } from '../services/cloudflareTryonProxy.js';
 import logger from '../utils/logger.js';
-import { VALID_GENDER_MODELS } from '../../mannequin-stage1/bodySpec3d.js';
+import { isBodySpec3D, VALID_GENDER_MODELS } from '../../mannequin-stage1/bodySpec3d.js';
 
 const VALID_SLOTS = ['top', 'layer', 'bottom', 'dress', 'shoes', 'accessory'];
 const VALID_FIT_INTENTS = ['compression', 'slim', 'regular', 'relaxed', 'oversized'];
@@ -149,21 +150,57 @@ const validateDerive = [
 ];
 
 const validateRender = [
-  body('mannequinSpec').isObject().withMessage('mannequinSpec object is required'),
-  body('mannequinSpec.schemaVersion')
-    .equals('mannequin-spec/v1')
-    .withMessage('mannequinSpec.schemaVersion must be mannequin-spec/v1'),
-  body('mannequinSpec.landmarks').isObject().withMessage('mannequinSpec.landmarks is required'),
-  body('mannequinSpec.proportions').isObject().withMessage('mannequinSpec.proportions is required'),
+  body().custom((value) => {
+    const spec = value?.mannequinSpec;
+    const legacySpec =
+      spec?.schemaVersion === 'mannequin-spec/v1' &&
+      spec.landmarks &&
+      typeof spec.landmarks === 'object' &&
+      spec.proportions &&
+      typeof spec.proportions === 'object';
+    const bodySpec = isBodySpec3D(spec);
+    const bucketId =
+      value?.mannequinBucketId ||
+      spec?.mannequinBucketId ||
+      spec?.bucketId;
+    const directBucket = typeof bucketId === 'string' && /^[mf]_h[0-2]_sh[0-2]_wt[0-2]_b[0-3]$/.test(bucketId);
+    if (!legacySpec && !bodySpec && !directBucket) {
+      throw new Error('A valid mannequinSpec or mannequinBucketId is required');
+    }
+    return true;
+  }),
   body('garments')
     .isArray({ min: 1, max: 6 })
     .withMessage('garments must be an array of 1..6 items'),
   body('garments.*.id').isString().notEmpty().withMessage('Each garment must have an id'),
-  body('garments.*.slot').isIn(VALID_SLOTS).withMessage('Invalid garment slot'),
+  body('garments.*.slot').optional().isIn(VALID_SLOTS).withMessage('Invalid garment slot'),
+  body('garments.*.category')
+    .optional()
+    .isIn(['bottoms', 'tops', 'one-pieces'])
+    .withMessage('Invalid garment category'),
   body('garments.*.imageUri')
+    .optional()
     .isString()
     .isLength({ min: 4, max: MAX_PHOTO_STRING_LEN })
     .withMessage('Each garment must have an imageUri'),
+  body('garments.*.imageUrl')
+    .optional()
+    .isString()
+    .isLength({ min: 8, max: 4096 })
+    .withMessage('Each garment must have an imageUrl'),
+  body('garments').custom((garments) => {
+    if (
+      !Array.isArray(garments) ||
+      garments.some(
+        (garment) =>
+          (!garment?.slot && !garment?.category) ||
+          (!garment?.imageUri && !garment?.imageUrl),
+      )
+    ) {
+      throw new Error('Each garment must have a slot or category and an image URL');
+    }
+    return true;
+  }),
   body('garments.*.fitIntent').optional().isIn(VALID_FIT_INTENTS),
   body('garments.*.tuckPolicy').optional().isIn(VALID_TUCK_POLICIES),
   body('outputWidth').optional().isInt({ min: 256, max: 1024 }),
@@ -196,6 +233,7 @@ export function createMannequinTryonRouter(deps = {}) {
   const deriveStage1 = deps.deriveBodySpec3D || deriveBodySpec3D;
   const legacyDerive = deps.deriveMannequinFromPhoto;
   const render = deps.renderMultiGarmentTryOn;
+  const renderViaWorker = deps.cloudflareTryonProxy || createCloudflareTryonProxy(deps);
 
   const mannequinLimiter = deps.mannequinLimiter || createLimiter(20, 'Mannequin derivation rate limit exceeded.');
   const tryonLimiter = deps.tryonLimiter || createLimiter(10, 'Try-on render rate limit exceeded.');
@@ -275,22 +313,16 @@ export function createMannequinTryonRouter(deps = {}) {
     validateRender,
     async (req, res) => {
       try {
-        if (!render) {
-          return res.status(503).json({
-            success: false,
-            error: 'The legacy mannequin renderer has been retired.',
-            code: 'TRYON_PROVIDER_UNAVAILABLE',
-          });
-        }
-        const result = await render(req.body, {
+        const result = await (render || renderViaWorker)(req.body, {
           allowLocalFiles: false,
           fetchImpl: deps.fetchImpl,
           dnsLookup: deps.dnsLookup,
+          authorization: req.headers.authorization,
+          idempotencyKey: req.get('idempotency-key'),
         });
 
-        logger.info(
-          `tryon.render ok items=${req.body.garments.length} elapsedMs=${result.diagnostics.timingsMs.total} slots=${result.zOrder.join(',')}`
-        );
+        const elapsedMs = result.diagnostics?.timingsMs?.total ?? result.telemetry?.totalMs ?? 'unknown';
+        logger.info(`tryon.render ok items=${req.body.garments.length} elapsedMs=${elapsedMs} cacheHit=${Boolean(result.cacheHit)}`);
 
         return res.json(result);
       } catch (err) {

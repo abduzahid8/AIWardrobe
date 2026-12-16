@@ -1,0 +1,217 @@
+import base64
+import json
+import sys
+from io import BytesIO
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from app import RequestError, process_signed_request
+from check_licenses import inspect_licenses
+from contract import ContractError, render_outfit, validate_payload
+from fashn_runtime import install_parser_stub
+from security import ReplayWindow, signature_for
+
+
+def image_b64(color):
+    buffer = BytesIO()
+    Image.new("RGB", (32, 64), color).save(buffer, format="PNG")
+    return base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
+def payload():
+    candidate = [[0.5, 0.02 + index / 20] for index in range(18)]
+    return {
+        "requestId": "f74e1265-4e31-4f4e-9db3-9bc5a995e72f",
+        "mannequinBucketId": "m_h1_sh1_wt1_b1",
+        "photoProcessingConsent": True,
+        "numTimesteps": 20,
+        "personImageBase64": image_b64((128, 128, 128)),
+        "precomputedDwpose": {
+            "schemaVersion": "dwpose-keypoints/v1",
+            "bucketId": "m_h1_sh1_wt1_b1",
+            "coordinateSpace": "normalized_image_xy_0_to_1",
+            "image": {"file": "front_rgb.png", "width": 32, "height": 64},
+            "visibleBodyKeypoints": 18,
+            "pose": {
+                "bodies": {"candidate": candidate, "subset": [[index for index in range(18)]]},
+                "hands": [],
+                "faces": [],
+            },
+        },
+        "garments": [
+            {"category": "tops", "garmentPhotoType": "flat-lay", "imageBase64": image_b64((255, 255, 255))},
+            {"category": "bottoms", "garmentPhotoType": "flat-lay", "imageBase64": image_b64((120, 80, 60))},
+        ],
+    }
+
+
+def signed_headers(body, timestamp="1700000000", nonce="f74e1265-4e31-4f4e-9db3-9bc5a995e72e", secret="test-secret"):
+    return {
+        "x-modal-timestamp": timestamp,
+        "x-modal-nonce": nonce,
+        "x-modal-signature": signature_for(secret, timestamp, nonce, body),
+    }
+
+
+def test_signed_request_returns_webp_and_uses_precomputed_pose_payload():
+    raw = json.dumps(payload(), separators=(",", ":")).encode()
+    calls = []
+
+    def fake_inference(validated):
+        calls.append(validated)
+        return Image.new("RGB", (32, 64), (120, 100, 80)), [
+            {"category": "bottoms", "elapsedMs": 12},
+            {"category": "tops", "elapsedMs": 14},
+        ]
+
+    result, telemetry = process_signed_request(
+        raw,
+        signed_headers(raw),
+        "test-secret",
+        fake_inference,
+        ReplayWindow(),
+        now=1_700_000_000,
+    )
+
+    assert result[:4] == b"RIFF"
+    assert result[8:12] == b"WEBP"
+    assert telemetry["passes"][0]["category"] == "bottoms"
+    assert calls[0]["garments"][0][0] == "bottoms"
+    assert calls[0]["pose"]["bodies"]["candidate"][0] == [0.5, 0.02]
+
+
+@pytest.mark.parametrize(
+    "change, message",
+    [
+        (lambda data: data.update(photoProcessingConsent=False), "photoProcessingConsent"),
+        (lambda data: data.update(numTimesteps=21), "numTimesteps"),
+        (
+            lambda data: data.update(
+                garments=[
+                    {"category": "one-pieces", "garmentPhotoType": "flat-lay", "imageBase64": image_b64((1, 2, 3))},
+                    {"category": "tops", "garmentPhotoType": "flat-lay", "imageBase64": image_b64((1, 2, 3))},
+                ]
+            ),
+            "one-pieces",
+        ),
+    ],
+)
+def test_payload_rejects_contract_violations(change, message):
+    data = payload()
+    change(data)
+    with pytest.raises(ContractError, match=message):
+        validate_payload(data)
+
+
+def test_hmac_rejects_wrong_signature_and_stale_timestamp():
+    raw = json.dumps(payload(), separators=(",", ":")).encode()
+    with pytest.raises(RequestError, match="signature"):
+        process_signed_request(
+            raw,
+            {**signed_headers(raw), "x-modal-signature": "0" * 64},
+            "test-secret",
+            lambda _: pytest.fail("inference must not run"),
+            ReplayWindow(),
+            now=1_700_000_000,
+        )
+    with pytest.raises(RequestError, match="replay window"):
+        process_signed_request(
+            raw,
+            signed_headers(raw),
+            "test-secret",
+            lambda _: pytest.fail("inference must not run"),
+            ReplayWindow(),
+            now=1_700_000_400,
+        )
+
+
+def test_hmac_rejects_nonce_replay():
+    raw = json.dumps(payload(), separators=(",", ":")).encode()
+    replay_window = ReplayWindow()
+    for _ in range(2):
+        headers = signed_headers(raw)
+        if _:
+            with pytest.raises(RequestError, match="already been used"):
+                process_signed_request(
+                    raw,
+                    headers,
+                    "test-secret",
+                    lambda _: (Image.new("RGB", (32, 64)), []),
+                    replay_window,
+                    now=1_700_000_000,
+                )
+        else:
+            process_signed_request(
+                raw,
+                headers,
+                "test-secret",
+                lambda _: (Image.new("RGB", (32, 64)), []),
+                replay_window,
+                now=1_700_000_000,
+            )
+
+
+def test_parser_stub_replaces_upstream_dependency_without_model_weights():
+    stub = install_parser_stub()
+    parser = stub.FashnHumanParser()
+    parsed = parser.predict(type("ImageArray", (), {"shape": (7, 9, 3)})())
+
+    assert sys.modules["fashn_human_parser"].__aiwardrobe_stub__ is True
+    assert sys.modules["fashn_human_parser"].__file__ == "<in-memory-parser-stub>"
+    assert parsed.shape == (7, 9)
+    assert parser.predict_calls == 1
+    requirements = [
+        line.strip().lower()
+        for line in (ROOT / "requirements-runtime.txt").read_text().splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    assert not any("fashn-human-parser" in line for line in requirements)
+
+
+def test_outfit_passes_are_ordered_bottoms_then_tops_and_segmentation_free():
+    validated = validate_payload(payload())
+    calls = []
+
+    class FakePipeline:
+        class Pose:
+            def set_pose(self, value):
+                calls.append(("pose", value))
+
+        pose_model = Pose()
+
+        def __call__(self, **kwargs):
+            calls.append((kwargs["category"], kwargs["segmentation_free"], kwargs["garment_photo_type"]))
+            return type("Output", (), {"images": [Image.new("RGB", (32, 64))]})()
+
+    _, timings = render_outfit(FakePipeline(), validated)
+    assert [call[0] for call in calls if call[0] != "pose"] == ["bottoms", "tops"]
+    assert all(call[1:] == (True, "flat-lay") for call in calls if call[0] != "pose")
+    assert [item["category"] for item in timings] == ["bottoms", "tops"]
+
+
+def test_license_policy_requires_apache_fashn_and_rejects_parser_or_noncommercial():
+    policy = json.loads((ROOT / "license_policy.json").read_text())
+    packages = [
+        {"Name": "fashn-vton", "Version": "1.5.0", "License": "Apache-2.0"},
+        {"Name": "numpy", "Version": "1.26.4", "License": "BSD-3-Clause"},
+    ]
+    assert inspect_licenses(packages, policy) == ([], [])
+    failures, _ = inspect_licenses(
+        packages
+        + [{"Name": "fashn-human-parser", "Version": "0.1.1", "License": "See LICENSE"}],
+        policy,
+    )
+    assert any("forbidden distribution" in failure for failure in failures)
+    failures, _ = inspect_licenses(
+        [
+            {"Name": "fashn-vton", "Version": "1.5.0", "License": "Apache-2.0"},
+            {"Name": "sample-model", "Version": "1.0", "License": "CC BY-NC 4.0"},
+        ],
+        policy,
+    )
+    assert any("non-commercial license" in failure for failure in failures)

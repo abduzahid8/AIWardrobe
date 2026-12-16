@@ -1,0 +1,36 @@
+{
+  "required_packages": {
+    "fashn-vton": "1.5.0"
+  },
+  "forbidden_packages": [
+    "fashn-human-parser",
+    "fashnhumanparser"
+  ],
+  "permissive_license_markers": [
+    "apache-2.0",
+    "apache software license",
+    "mit license",
+    "bsd",
+    "python software foundation",
+    "psf license",
+    "historical permission notice and disclaimer",
+    "isc license",
+    "zlib license",
+    "unlicense",
+    "public domain",
+    "cc0"
+  ],
+  "nvidia_runtime_license_exception": {
+    "package_prefix": "nvidia-",
+    "required_license_marker": "nvidia",
+    "note": "NVIDIA CUDA runtime packages are platform dependencies, not Apache-2.0. Review NVIDIA terms before deployment."
+  },
+  "forbidden_license_markers": [
+    "non-commercial",
+    "noncommercial",
+    "non commercial",
+    "cc by-nc",
+    "creative commons attribution-noncommercial",
+    "no commercial use"
+  ]
+}

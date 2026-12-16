@@ -45,6 +45,7 @@ yarn-error.*
 __pycache__/
 *.py[cod]
 venv/
+backend/modal-vton/.venv/
 .venv-hf-test/
 backend/mannequin-stage1/.venv/
 backend/mannequin-stage1/models/
@@ -73,6 +74,8 @@ test/
 tests/
 !backend/mobile-vton-service/tests/
 !backend/api/tests/
+!backend/modal-vton/tests/
+!backend/modal-vton/tests/**
 !backend/stylist-node/test/
 /dist*/
 
