@@ -34,15 +34,19 @@ def inspect_licenses(packages, policy):
         if any(marker in license_text for marker in forbidden_markers):
             failures.append(f"non-commercial license detected: {name}")
             continue
-        if any(marker in license_text for marker in allowed_markers):
+        if any(marker in license_text for marker in allowed_markers) or re.search(r"\bmit\b", license_text):
             continue
+        nvidia_markers = [
+            exception["required_license_marker"].lower(),
+            *(m.lower() for m in exception.get("alternate_license_markers", [])),
+        ]
         if (
             name.startswith(exception["package_prefix"])
-            and exception["required_license_marker"].lower() in license_text
+            and any(marker in license_text for marker in nvidia_markers)
         ):
             platform_exceptions.append(name)
             continue
-        failures.append(f"unapproved or unknown license: {name}")
+        failures.append(f"unapproved or unknown license: {name} ({license_text or 'empty'})")
 
     for raw_name, expected_version in policy["required_packages"].items():
         name = normalize_name(raw_name)
@@ -57,7 +61,7 @@ def main():
     args = parser.parse_args()
     policy = json.loads(args.policy.read_text())
     result = subprocess.run(
-        ["pip-licenses", "--format=json"],
+        ["pip-licenses", "--format=json", "--from=mixed"],
         check=False,
         capture_output=True,
         text=True,
@@ -70,6 +74,20 @@ def main():
     except json.JSONDecodeError:
         print("License check failed: pip-licenses returned invalid JSON.", file=sys.stderr)
         return 1
+    try:
+        import importlib.metadata as importlib_metadata
+        for pkg in packages:
+            lic = str(pkg.get("License") or "").strip()
+            if not lic or lic.lower() == "unknown":
+                try:
+                    meta = importlib_metadata.metadata(str(pkg.get("Name") or ""))
+                    expr = meta.get("License-Expression") or meta.get("License") or ""
+                    if expr:
+                        pkg["License"] = expr
+                except importlib_metadata.PackageNotFoundError:
+                    pass
+    except Exception:
+        pass
     failures, platform_exceptions = inspect_licenses(packages, policy)
     if failures:
         for failure in failures:

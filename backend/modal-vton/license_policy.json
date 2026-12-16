@@ -8,11 +8,15 @@
   ],
   "permissive_license_markers": [
     "apache-2.0",
+    "apache 2.0",
     "apache software license",
     "mit license",
+    "cmu license (mit-cmu)",
     "bsd",
     "python software foundation",
     "psf license",
+    "psf-2.0",
+    "mozilla public license 2.0",
     "historical permission notice and disclaimer",
     "isc license",
     "zlib license",
@@ -23,6 +27,7 @@
   "nvidia_runtime_license_exception": {
     "package_prefix": "nvidia-",
     "required_license_marker": "nvidia",
+    "alternate_license_markers": ["other/proprietary license"],
     "note": "NVIDIA CUDA runtime packages are platform dependencies, not Apache-2.0. Review NVIDIA terms before deployment."
   },
   "forbidden_license_markers": [

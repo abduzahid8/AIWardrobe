@@ -19,7 +19,7 @@
   "vars": {
     "SUPABASE_URL": "",
     "SUPABASE_ANON_KEY": "",
-    "MODAL_RENDER_URL": "",
+    "MODAL_RENDER_URL": "https://vahijanovzahid1--fashn-vton.us-east.modal.run",
     "GARMENT_URL_HOST_ALLOWLIST": "",
     "MODAL_MONTHLY_CREDIT_CAP_USD": "25",
     "MODAL_ESTIMATED_USD_PER_SECOND": "0",
@@ -37,7 +37,7 @@
     {
       "binding": "DB",
       "database_name": "aiwardrobe-tryon-quota",
-      "database_id": "00000000000000000000000000000000",
+      "database_id": "045f3c3c-7d16-4ef4-a094-27f92443cb88",
       "migrations_dir": "migrations"
     }
   ]

@@ -171,7 +171,7 @@ if modal is not None:
     )
     image = (
         modal.Image.debian_slim(python_version="3.11")
-        .apt_install("libgl1", "libglib2.0-0")
+        .apt_install("git", "libgl1", "libglib2.0-0")
         .pip_install(
             "torch==2.5.1",
             "torchvision==0.20.1",
@@ -191,10 +191,12 @@ if modal is not None:
         .add_local_file(
             Path(__file__).with_name("check_licenses.py"),
             remote_path="/opt/aiwardrobe/check_licenses.py",
+            copy=True,
         )
         .add_local_file(
             Path(__file__).with_name("license_policy.json"),
             remote_path="/opt/aiwardrobe/license_policy.json",
+            copy=True,
         )
         .run_commands(
             "python /opt/aiwardrobe/check_licenses.py --policy /opt/aiwardrobe/license_policy.json"
@@ -206,7 +208,7 @@ if modal is not None:
         gpu="L4",
         timeout=900,
         max_containers=1,
-        scaledown_window=0,
+        scaledown_window=2,
         volumes={WEIGHTS_DIR: model_volume},
         secrets=[modal.Secret.from_name("aiwardrobe-modal")],
     )
