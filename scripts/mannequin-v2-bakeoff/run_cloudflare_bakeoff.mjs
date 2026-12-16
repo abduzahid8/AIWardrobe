@@ -19,6 +19,9 @@
  *     --dry-run             Verify inputs, resizing, Neuron budget estimate, and prompts without calling Cloudflare
  *     --limit=3             Limit number of test cases (default: all 15)
  *     --max-neurons=3500    Hard Neuron budget cap (default: 3500 < 10000/day free cap)
+ *     --model=4b|9b         Select FLUX.2 Klein model (default: 4b)
+ *     --guidance=7          Override model guidance; omitted uses the Cloudflare default
+ *     --prompt-append=TEXT  Append a controlled prompt clause to every pass
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -31,10 +34,17 @@ const MANNEQUIN_MANIFEST = path.join(__dirname, 'output', 'mannequins_3d', 'mani
 const OUT_DIR = path.join(__dirname, 'output', 'cloudflare_bakeoff');
 fs.mkdirSync(OUT_DIR, { recursive: true });
 
-const MODEL_ID = '@cf/black-forest-labs/flux-2-klein-4b';
-// Verified Cloudflare pricing: 26.05 Neurons / 512x512 output tile, 5.37 Neurons / 512x512 input tile
-const NEURONS_OUT_TILE = 26.05;
-const NEURONS_IN_TILE = 5.37;
+const MODEL_IDS = {
+  '4b': '@cf/black-forest-labs/flux-2-klein-4b',
+  '9b': '@cf/black-forest-labs/flux-2-klein-9b',
+};
+// Cloudflare pricing: 4B is tile-based; 9B is megapixel-based.
+const NEURONS_4B_OUT_TILE = 26.05;
+const NEURONS_4B_IN_TILE = 5.37;
+const NEURONS_9B_FIRST_OUTPUT_MP = 1363.64;
+const NEURONS_9B_EXTRA_OUTPUT_MP = 181.82;
+const NEURONS_9B_INPUT_MP = 181.82;
+const MAX_INPUT_MP = (480 * 480) / (1024 * 1024);
 
 const FIRST_PARTY_OUTFITS = [
   {
@@ -98,9 +108,17 @@ const FIRST_PARTY_OUTFITS = [
   },
 ];
 
-function estimatePassNeurons(outW, outH, inputCount) {
-  const outTiles = Math.ceil(outW / 512) * Math.ceil(outH / 512);
-  return Number((outTiles * NEURONS_OUT_TILE + inputCount * NEURONS_IN_TILE).toFixed(2));
+function estimatePassNeurons(outW, outH, inputCount, modelKey) {
+  if (modelKey === '4b') {
+    const outTiles = Math.ceil(outW / 512) * Math.ceil(outH / 512);
+    return Number((outTiles * NEURONS_4B_OUT_TILE + inputCount * NEURONS_4B_IN_TILE).toFixed(2));
+  }
+  const outputMp = (outW * outH) / (1024 * 1024);
+  const outputNeurons =
+    Math.min(outputMp, 1) * NEURONS_9B_FIRST_OUTPUT_MP +
+    Math.max(0, outputMp - 1) * NEURONS_9B_EXTRA_OUTPUT_MP;
+  const inputNeurons = inputCount * MAX_INPUT_MP * NEURONS_9B_INPUT_MP;
+  return Number((outputNeurons + inputNeurons).toFixed(2));
 }
 
 async function prepUnder512(inputPathOrBuf) {
@@ -112,15 +130,16 @@ async function prepUnder512(inputPathOrBuf) {
     .toBuffer();
 }
 
-async function callCloudflareFlux2Klein({ accountId, apiToken, images, prompt, width = 768, height = 1024, seed = 42 }) {
+async function callCloudflareFlux2Klein({ modelId, accountId, apiToken, images, prompt, width = 768, height = 1024, seed = 42, guidance = null }) {
   if (images.length > 4) {
-    throw new Error(`Cloudflare ${MODEL_ID} supports at most 4 input images (got ${images.length})`);
+    throw new Error(`Cloudflare ${modelId} supports at most 4 input images (got ${images.length})`);
   }
   const form = new FormData();
   form.append('prompt', prompt);
   form.append('width', String(width));
   form.append('height', String(height));
   form.append('seed', String(seed));
+  if (guidance !== null) form.append('guidance', String(guidance));
   for (let i = 0; i < images.length; i++) {
     const buf = await prepUnder512(images[i]);
     const meta = await sharp(buf).metadata();
@@ -130,7 +149,7 @@ async function callCloudflareFlux2Klein({ accountId, apiToken, images, prompt, w
     form.append(`input_image_${i}`, new Blob([buf], { type: 'image/png' }), `img_${i}.png`);
   }
 
-  const url = `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${MODEL_ID}`;
+  const url = `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${modelId}`;
   const t0 = Date.now();
   const res = await fetch(url, {
     method: 'POST',
@@ -205,12 +224,12 @@ async function buildContactSheet({ caseId, subject, outfit, dressedPath, stats }
   const svg = `<svg width="${totalW}" height="${totalH}" xmlns="http://www.w3.org/2000/svg">
     <rect width="${totalW}" height="${headerH}" fill="#121215"/>
     <text x="14" y="24" fill="#ffffff" font-family="Helvetica,Arial,sans-serif" font-size="14" font-weight="700">${caseId} | ${subject.id} -> ${outfit.name}</text>
-    <text x="14" y="44" fill="#9fb8d8" font-family="Helvetica,Arial,sans-serif" font-size="11">Model: ${MODEL_ID} | Passes: ${outfit.passes.length} | Latency: ${stats.totalMs}ms | Est. Neurons: ${stats.neurons}</text>
+    <text x="14" y="44" fill="#9fb8d8" font-family="Helvetica,Arial,sans-serif" font-size="11">Model: ${stats.modelId} | Passes: ${outfit.passes.length} | Guidance: ${stats.guidance ?? 'default'} | Latency: ${stats.totalMs}ms | Est. Neurons: ${stats.neurons}</text>
     <text x="14" y="60" fill="#8fd8a8" font-family="Helvetica,Arial,sans-serif" font-size="11">3D Bucket: ${subject.bucketId} (${subject.gender} GLB) | BG Drift: ${stats.bgDriftPct}% | Head Lock Delta: ${stats.headMeanDelta}</text>
     <rect y="${headerH + cellH}" width="${totalW}" height="${footerH}" fill="#1b1b20"/>
     <text x="14" y="${headerH + cellH + 18}" fill="#e2e2e8" font-family="Helvetica,Arial,sans-serif" font-size="11">1. Real Uploaded Photo</text>
     <text x="${cellW + 14}" y="${headerH + cellH + 18}" fill="#e2e2e8" font-family="Helvetica,Arial,sans-serif" font-size="11">2. Derived 3D Mannequin (Pass A)</text>
-    <text x="${cellW * 2 + 14}" y="${headerH + cellH + 18}" fill="#e2e2e8" font-family="Helvetica,Arial,sans-serif" font-size="11">3. Neural Draped Outfit (FLUX.2-klein-4B)</text>
+    <text x="${cellW * 2 + 14}" y="${headerH + cellH + 18}" fill="#e2e2e8" font-family="Helvetica,Arial,sans-serif" font-size="11">3. Neural Draped Outfit</text>
   </svg>`;
 
   const sheetPath = path.join(OUT_DIR, `${caseId}_sheet.png`);
@@ -231,8 +250,21 @@ async function main() {
   const dryRun = args.includes('--dry-run');
   const limitArg = args.find((a) => a.startsWith('--limit='));
   const maxNeuronsArg = args.find((a) => a.startsWith('--max-neurons='));
+  const guidanceArg = args.find((a) => a.startsWith('--guidance='));
+  const modelArg = args.find((a) => a.startsWith('--model='));
+  const promptAppendArg = args.find((a) => a.startsWith('--prompt-append='));
   const limit = limitArg ? Number(limitArg.split('=')[1]) : 15;
   const maxNeurons = maxNeuronsArg ? Number(maxNeuronsArg.split('=')[1]) : 3500;
+  const guidance = guidanceArg ? Number(guidanceArg.split('=')[1]) : null;
+  const modelKey = modelArg ? modelArg.split('=')[1] : '4b';
+  const promptAppend = promptAppendArg ? promptAppendArg.slice('--prompt-append='.length) : '';
+  const modelId = MODEL_IDS[modelKey];
+  if (!modelId) {
+    throw new Error(`Unsupported model key "${modelKey}". Use --model=4b or --model=9b.`);
+  }
+  if (guidanceArg && !Number.isFinite(guidance)) {
+    throw new Error('--guidance must be a finite number');
+  }
 
   if (!fs.existsSync(MANNEQUIN_MANIFEST)) {
     throw new Error(`Missing 3D mannequin manifest. Run: node scripts/mannequin-v2-bakeoff/render_3d_samples.mjs`);
@@ -251,10 +283,10 @@ async function main() {
   let estTotalNeurons = 0;
   for (const c of selected) {
     for (const p of c.outfit.passes) {
-      estTotalNeurons += estimatePassNeurons(768, 1024, 1 + p.garments.length);
+      estTotalNeurons += estimatePassNeurons(768, 1024, 1 + p.garments.length, modelKey);
     }
   }
-  console.log(`Phase 0 Bake-Off Plan: ${selected.length} cases | Est. Total Neurons: ${estTotalNeurons.toFixed(1)} / Cap: ${maxNeurons} (Free Daily Limit: 10,000)`);
+  console.log(`Phase 0 Bake-Off Plan: ${selected.length} cases | Model: ${modelId} | Est. Total Neurons: ${estTotalNeurons.toFixed(1)} / Cap: ${maxNeurons} (Free Daily Limit: 10,000)`);
   if (estTotalNeurons > maxNeurons) {
     throw new Error(`Estimated Neurons (${estTotalNeurons.toFixed(1)}) exceed safety cap (${maxNeurons}). Lower --limit or raise --max-neurons.`);
   }
@@ -271,14 +303,14 @@ async function main() {
         }
       }
     }
-    console.log('DRY RUN OK: All 3D mannequin renders, first-party garments, <512x512 preprocessing, and Neuron budget guard verified.');
+    console.log(`DRY RUN OK: All 3D mannequin renders, first-party garments, <512x512 preprocessing, and ${modelKey} Neuron budget guard verified.`);
     return;
   }
 
   const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
   const apiToken = process.env.CLOUDFLARE_API_TOKEN;
   if (!accountId || !apiToken) {
-    console.error('Missing CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN. Set a scoped Workers AI (Read+Run) token and re-run.');
+    console.error('Missing CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN. Set a scoped Account Workers AI (Read+Edit) token and re-run.');
     process.exit(2);
   }
 
@@ -291,19 +323,21 @@ async function main() {
 
     for (let pi = 0; pi < c.outfit.passes.length; pi++) {
       const pass = c.outfit.passes[pi];
-      const passNeurons = estimatePassNeurons(768, 1024, 1 + pass.garments.length);
+      const passNeurons = estimatePassNeurons(768, 1024, 1 + pass.garments.length, modelKey);
       if (spentNeurons + passNeurons > maxNeurons) {
         throw new Error(`Halting before ${c.caseId} pass ${pi + 1}: would exceed maxNeurons=${maxNeurons}`);
       }
       const images = [currentBuf, ...pass.garments.map((g) => g.file)];
       const res = await callCloudflareFlux2Klein({
+        modelId,
         accountId,
         apiToken,
         images,
-        prompt: pass.prompt,
+        prompt: promptAppend ? `${pass.prompt}\n${promptAppend}` : pass.prompt,
         width: 768,
         height: 1024,
         seed: 42 + pi,
+        guidance,
       });
       currentBuf = res.buffer;
       totalMs += res.elapsedMs;
@@ -319,13 +353,13 @@ async function main() {
     const dressedPath = path.join(OUT_DIR, `${c.caseId}_dressed.png`);
     fs.writeFileSync(dressedPath, lockedBuf);
 
-    const stats = { totalMs, neurons: Number(caseNeurons.toFixed(1)), bgDriftPct, headMeanDelta };
+    const stats = { modelId, totalMs, neurons: Number(caseNeurons.toFixed(1)), bgDriftPct, headMeanDelta, guidance, promptAppend };
     const sheetPath = await buildContactSheet({ caseId: c.caseId, subject: c.subject, outfit: c.outfit, dressedPath, stats });
     console.log(`[OK] ${c.caseId} (${c.subject.id} / ${c.outfit.id}) | ${totalMs}ms | ~${stats.neurons} Neurons | BG drift ${bgDriftPct}% | ${sheetPath}`);
     report.push({ caseId: c.caseId, subjectId: c.subject.id, outfitId: c.outfit.id, dressedPath, sheetPath, ...stats });
   }
 
-  fs.writeFileSync(path.join(OUT_DIR, 'bakeoff_results.json'), JSON.stringify({ model: MODEL_ID, generatedAt: new Date().toISOString(), spentNeurons, cases: report }, null, 2));
+  fs.writeFileSync(path.join(OUT_DIR, 'bakeoff_results.json'), JSON.stringify({ model: modelId, generatedAt: new Date().toISOString(), guidance, promptAppend, spentNeurons, cases: report }, null, 2));
   console.log(`Done! Spent ~${spentNeurons.toFixed(1)} Neurons total. Results saved to ${OUT_DIR}`);
 }
 
