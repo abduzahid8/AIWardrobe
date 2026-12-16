@@ -1,6 +1,6 @@
 # AIWardrobe — Master Plan: 3D Mannequin & Neural Multi-Garment Try-On (Stage A: Cloudflare + Modal Starter)
 
-**Status:** Phase 0 passed for core sequential bottoms + tops draping. Phase 1 built, validated, and uploaded the complete 216-bucket mannequin bank to Cloudflare R2; all app wiring remains pending.
+**Status:** Phase 0 passed for core sequential bottoms + tops draping. Phase 1 built, validated, and uploaded the complete 216-bucket mannequin bank to Cloudflare R2. Phase 2 Stage 1 local CPU derivation and bucket mapping is in progress; mobile UI wiring remains pending.
 
 **Implementation Base:** `feat/mannequin-3d-cloudflare-plan` (`10dc35961e9584facb6ecc84b02344c5a1df530b`)
 
@@ -58,7 +58,7 @@
 
 ## 3. End-to-End Architecture
 
-1. **Photo Upload & Stage 1 Derivation (Runs once per user profile):** With explicit user opt-in, the user uploads a photo → backend runs CPU MediaPipe Pose Landmarker Heavy (~60 ms, 33 3D world landmarks + segmentation mask) + free OpenRouter VLM to estimate visible proportions/build → maps the continuous 3D vector to the nearest `mannequinBucketId` → saves `BodySpec3D` to Supabase `body_profiles` → immediately discards the source photo (`retainSourcePhoto: false`). Mannequin model selection remains user-controlled; do not infer gender identity or other sensitive attributes. Verify the consent, processing, deletion, and storage behavior before implementation claims.
+1. **Photo Upload & Stage 1 Derivation (Runs once per user profile):** With explicit user opt-in, the backend runs Apache-2.0 MediaPipe Pose Landmarker Heavy on CPU to obtain 33 3D world landmarks and an in-memory person segmentation mask, derives only visible proportions, and deterministically maps them against the checked-in parameters exported from the actual Phase 1 manifest. OpenRouter VLM refinement requires both a server-side `STAGE1_ENABLE_OPENROUTER_VLM=true` flag and an explicit per-request opt-in; default processing stays local. Persist `BodySpec3D` only when an authenticated owned `bodyProfileId` is supplied. Image bytes stay in memory and are discarded (`retainSourcePhoto: false`). Mannequin model selection remains user-controlled; do not infer gender identity or other sensitive attributes.
 2. **Instant 3D Mannequin Display (under 15 ms):** Client calls `POST /v1/mannequin/resolve` → Cloudflare Worker verifies Supabase JWT and returns R2 public CDN URLs (`front_rgb.png`, `left34_rgb.png`, `right34_rgb.png`) for the user's bucket.
 3. **Multi-Item Try-On Request (`POST /v1/tryon/render`):**
    * Worker verifies Supabase JWT, subscription/trial tier, user consent, source/provenance, and SSRF-safe garment URLs. Do not fetch arbitrary URLs from Modal; the trusted edge path validates/downloads inputs and forwards bounded content or short-lived object references.
@@ -80,28 +80,28 @@ export type BodyBuildType = 'ectomorph' | 'average' | 'mesomorph' | 'endomorph' 
 
 export interface BodySpec3D {
   version: '3d_v1';
-  source: 'mediapipe_vlm_free' | 'sam_3d_body_modal';
+  source: 'mediapipe_cpu' | 'mediapipe_openrouter_vlm' | 'sam_3d_body_modal';
   genderModel: MannequinGenderModel;
   mannequinBucketId: string; // e.g. "m_h2_sh2_wt0_b2" or "f_h1_sh0_wt1_b3"
   bodyType: BodyBuildType;
   ratios: {
-    shoulderToHip: number;
-    waistToHip: number;
-    torsoToLeg: number;
-    relativeMassIndex: number; // 0.0 (lean) -> 1.0 (heavy)
+    shoulderToHip: number | null;
+    waistToHip: number | null;
+    torsoToLeg: number | null;
+    relativeMassIndex: number | null; // visual silhouette fit signal, not BMI
   };
   estimatedMeasurementsCm: {
     heightCm: number | null;
-    shoulderWidthCm: number;
-    chestCm: number;
-    waistCm: number;
-    hipsCm: number;
-    inseamCm: number;
+    shoulderWidthCm: number | null;
+    chestCm: number | null;
+    waistCm: number | null;
+    hipsCm: number | null;
+    inseamCm: number | null;
   };
   framing: 'full_body' | 'three_quarter_body' | 'upper_body';
   confidence: { overall: number; lowerBody: 'high' | 'medium' | 'low' };
   unknowns: string[];
-  mannequinViews: { frontUrl: string; left34Url: string; right34Url: string };
+  mannequinViews: { frontUrl: string | null; left34Url: string | null; right34Url: string | null };
   retainSourcePhoto: false;
   derivedAt: string;
 }
@@ -151,11 +151,12 @@ export interface BodySpec3D {
 
 ### Phase 2 — Stage 1: Zero-GPU Photo → 3D Body Spec Derivation ($0)
 
-* **Create `backend/mannequin-stage1/deriveBodySpec3d.mjs` (or Python MediaPipe worker):**
-  * With explicit, informed user opt-in, extract 33 true 3D world landmarks + person segmentation mask via Google MediaPipe Pose Landmarker Heavy (Apache 2.0, CPU ~60 ms, $0).
-  * Estimate visible build proportions via existing OpenRouter `:free` VLM (`nvidia/nemotron-3.5-super-vl:free` → fallback `google/gemma-4-31b-it:free` using existing `OPENROUTER_API_KEY`). Do not infer gender identity or other sensitive attributes; mannequin model selection remains user-controlled.
-  * Map continuous 3D vector to closest `mannequinBucketId` in `manifest.json`, store `BodySpec3D` in Supabase `body_profiles`, and discard raw photo immediately (`retainSourcePhoto: false`). Verify external processing disclosure, consent, data retention and deletion behavior before release.
-  * Optional future drop-in: Meta SAM 3D Body on Modal's $30/mo free L4 tier.
+* Use the Apache-2.0 MediaPipe Pose Landmarker Heavy model locally on CPU (33 world landmarks plus segmentation) and read the privacy-safe 216-bucket parameter export derived from the Phase 1 manifest. Keep model assets and Python environment local/ignored.
+* Require explicit photo-processing consent and a user-selected `genderModel`; no gender inference. Without a supplied height, keep `heightCm` and absolute centimeter measurements null. Cropped/occluded lower bodies must produce `upper_body` or `three_quarter_body`, lower-body confidence `low`/`medium`, and explanatory `unknowns`.
+* Optional OpenRouter vision refinement is off by default and requires both `STAGE1_ENABLE_OPENROUTER_VLM=true` and request opt-in. The local path must not invoke a network provider.
+* Persist the versioned spec only to an authenticated body profile owned by the caller. Validate `retainSourcePhoto: false`; never store or log source image bytes. Verify runtime consent, deletion, and data-retention behavior before release.
+* **Local feasibility evidence (2026-12-16):** Ran all 11 CC BY/CC BY-SA manifest subjects through CPU MediaPipe and generated/visually inspected `scripts/mannequin-3d/output/stage1_mapping_overview.png` (gitignored). The final run measured p50 575 ms / p95 605 ms. Framing matched all 11 manifest labels after calibration, including `person_10_endo_m2` as `three_quarter_body` with low lower-body confidence and `person_11_upper_edge` as `upper_body` with low lower-body confidence. No subject height was supplied; absolute measurements remain null.
+* **Quality gate NOT PASSED:** The initial body-type labels matched only 3/11 manifest expectations. Several clothing/pose silhouettes obscure underlying build, and the contact sheet shows category collapse/mismatches (for example, slim and curvy female subjects selected the same bucket). Treat Stage 1 as an engineering prototype, not a validated mapper; do not make a fit-quality or release claim. A larger, consented, independently labeled calibration set and human visual review are still required before accepting the mapper.
 
 ### Phase 3 — Cloudflare Edge + Modal FASHN + D1 Quota + R2 Cache
 
@@ -200,6 +201,14 @@ export interface BodySpec3D {
 ## 7. Local Build & R2 Upload Commands
 
 The Cloudflare Workers AI token and live FLUX bake-off commands are obsolete. To reproduce the mannequin-bank sample, provide a local Python 3.11 environment with FASHN v1.5 and CPU `onnxruntime`, the FASHN/DWPose weights, and the repository's Playwright/Sharp dependencies. Set `FASHN_PYTHON`, `FASHN_VTON_SOURCE`, and `FASHN_DWPOSE_WEIGHTS` if using paths other than the local evaluation setup. For R2 upload, place `R2_ENDPOINT`, `R2_BUCKET_NAME`, `R2_ACCESS_KEY_ID`, and `R2_SECRET_ACCESS_KEY` in the ignored root `.env.local`; never commit or print credentials.
+
+For the local Stage 1 CPU feasibility run, use Python 3.11 and run `node scripts/mannequin-3d/setup_stage1_runtime.mjs` to install the pinned MediaPipe environment and checksum-verify its Apache-2.0 pose model. The real-photo evaluation reads only the CC-licensed ignored dataset, passes each subject's declared mannequin presentation model explicitly, and writes its contact sheet only to ignored output:
+
+```bash
+node scripts/mannequin-3d/export_bucket_parameters.mjs
+node scripts/mannequin-3d/setup_stage1_runtime.mjs
+node scripts/mannequin-3d/run_stage1_evaluation.mjs
+```
 
 ```bash
 # Deterministic representative validation (default is six, not the full bank)

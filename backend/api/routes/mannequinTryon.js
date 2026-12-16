@@ -2,7 +2,7 @@
  * Mannequin Derivation & Multi-Item Try-On Express Routes (R1, R2, R3)
  *
  * Routes:
- *   POST /api/mannequin/derive  — Derive MannequinSpec from user photo
+ *   POST /api/mannequin/derive  — Derive BodySpec3D from a consented user photo
  *   POST /api/tryon/render      — Render multi-garment outfit on MannequinSpec
  *   POST /try-on                — Legacy compatibility endpoint for scanService.virtualTryOn
  *
@@ -16,12 +16,14 @@
 
 import express from 'express';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
-import { body } from 'express-validator';
+import { body, validationResult } from 'express-validator';
 import { handleValidationErrors } from '../middleware/validators.js';
 import { requireTier as defaultRequireTier } from '../middleware/subscriptionGuard.js';
+import { deriveBodySpec3D } from '../services/stage1Deriver.js';
+import { persistBodySpec3DToProfile } from '../services/bodyProfilePersistence.js';
 import logger from '../utils/logger.js';
+import { VALID_GENDER_MODELS } from '../../mannequin-stage1/bodySpec3d.js';
 
-const VALID_GENDERS = ['male', 'female', 'other', 'prefer_not_to_say'];
 const VALID_SLOTS = ['top', 'layer', 'bottom', 'dress', 'shoes', 'accessory'];
 const VALID_FIT_INTENTS = ['compression', 'slim', 'regular', 'relaxed', 'oversized'];
 const VALID_TUCK_POLICIES = ['auto', 'tucked', 'untucked'];
@@ -51,15 +53,6 @@ const defaultAuthMiddleware = async (req, res, next) => {
     return res.status(500).json({ error: 'Authentication unavailable', code: 'AUTH_ERROR' });
   }
 };
-
-async function getDefaultAiRouter() {
-  try {
-    const mod = await import('../services/ai/index.js');
-    return mod.default;
-  } catch {
-    return null;
-  }
-}
 
 function mapLegacyGarmentType(garmentType) {
   switch (String(garmentType || 'upper_body').toLowerCase()) {
@@ -125,21 +118,34 @@ const validateDerive = [
     .optional()
     .isFloat({ min: 80, max: 250 })
     .withMessage('heightCm must be 80-250 cm'),
-  body('gender')
-    .optional()
-    .isIn(VALID_GENDERS)
-    .withMessage('Invalid gender option'),
+  body('genderModel')
+    .isIn(VALID_GENDER_MODELS)
+    .withMessage('genderModel must be explicitly selected as male or female'),
+  body('photoProcessingConsent')
+    .custom((value) => value === true)
+    .withMessage('Explicit photoProcessingConsent is required'),
   body('useVlmRefinement')
     .optional()
-    .isBoolean()
+    .custom((value) => typeof value === 'boolean')
     .withMessage('useVlmRefinement must be boolean'),
+  body('bodyProfileId')
+    .optional()
+    .isUUID()
+    .withMessage('bodyProfileId must be a UUID'),
   body().custom((value) => {
     if (!value?.photoBase64 && !value?.photoUrl) {
       throw new Error('Either photoBase64 or photoUrl is required');
     }
     return true;
   }),
-  handleValidationErrors,
+  (req, res, next) => {
+    const errors = validationResult(req);
+    if (errors.isEmpty()) return next();
+    return res.status(400).json({
+      error: 'Validation failed',
+      details: errors.array().map((error) => ({ field: error.path, message: error.msg })),
+    });
+  },
 ];
 
 const validateRender = [
@@ -187,7 +193,8 @@ export function createMannequinTryonRouter(deps = {}) {
   const router = express.Router();
   const authenticate = deps.authenticateToken || defaultAuthMiddleware;
   const requireTier = deps.requireTier || defaultRequireTier;
-  const derive = deps.deriveMannequinFromPhoto;
+  const deriveStage1 = deps.deriveBodySpec3D || deriveBodySpec3D;
+  const legacyDerive = deps.deriveMannequinFromPhoto;
   const render = deps.renderMultiGarmentTryOn;
 
   const mannequinLimiter = deps.mannequinLimiter || createLimiter(20, 'Mannequin derivation rate limit exceeded.');
@@ -195,7 +202,7 @@ export function createMannequinTryonRouter(deps = {}) {
 
   /**
    * POST /api/mannequin/derive
-   * Derive a MannequinSpec from a user-uploaded photo.
+   * Derive BodySpec3D from a user photo with explicit photo-processing consent.
    */
   router.post(
     '/api/mannequin/derive',
@@ -204,38 +211,50 @@ export function createMannequinTryonRouter(deps = {}) {
     validateDerive,
     async (req, res) => {
       try {
-        if (!derive) {
-          return res.status(503).json({
-            success: false,
-            error: 'The legacy mannequin derivation service has been retired.',
-            code: 'MANNEQUIN_PROVIDER_UNAVAILABLE',
-          });
-        }
-        const { photoBase64, photoUrl, heightCm, gender, useVlmRefinement } = req.body;
-        const aiRouter =
-          useVlmRefinement !== false
-            ? deps.aiRouter || (await getDefaultAiRouter())
-            : null;
-
-        const result = await derive(
+        const { photoBase64, photoUrl, heightCm, genderModel, useVlmRefinement, bodyProfileId } = req.body;
+        const result = await deriveStage1(
           {
             photoBase64,
             photoUrl,
             heightCm: heightCm !== undefined ? Number(heightCm) : undefined,
-            gender,
-            useVlmRefinement,
+            genderModel,
+            useVlmRefinement: useVlmRefinement === true,
           },
           {
             allowLocalFiles: false,
-            aiRouter,
             fetchImpl: deps.fetchImpl,
             dnsLookup: deps.dnsLookup,
+            analyzeImage: deps.analyzeImage,
+            workerOptions: deps.workerOptions,
+            refineWithOpenRouter: deps.refineWithOpenRouter,
+            buckets: deps.buckets,
           }
         );
 
-        logger.info(
-          `mannequin.derive ok cached=${result.cached} elapsedMs=${result.elapsedMs} bodyType=${result.mannequinSpec.bodyType} framing=${result.mannequinSpec.pose.framing}`
-        );
+        if (bodyProfileId) {
+          let persistedProfile;
+          if (deps.persistBodySpec3D) {
+            persistedProfile = await deps.persistBodySpec3D({
+              userId: req.user.id,
+              profileId: bodyProfileId,
+              bodySpec: result.bodySpec,
+            });
+          } else {
+            let client = deps.supabase;
+            if (!client) {
+              const module = await import('../lib/supabase.js');
+              client = module.supabase;
+            }
+            persistedProfile = await persistBodySpec3DToProfile(client, {
+              userId: req.user.id,
+              profileId: bodyProfileId,
+              bodySpec: result.bodySpec,
+            });
+          }
+          result.persistedProfileId = persistedProfile?.id || bodyProfileId;
+        }
+
+        logger.info(`mannequin.derive ok elapsedMs=${result.diagnostics?.elapsedMs ?? 'unknown'} bodyType=${result.bodySpec.bodyType} framing=${result.bodySpec.framing}`);
 
         return res.json(result);
       } catch (err) {
@@ -293,7 +312,7 @@ export function createMannequinTryonRouter(deps = {}) {
     async (req, res) => {
       const t0 = Date.now();
       try {
-        if (!derive || !render) {
+        if (!legacyDerive || !render) {
           return res.status(503).json({
             success: false,
             error: 'The legacy virtual try-on service has been retired.',
@@ -301,7 +320,7 @@ export function createMannequinTryonRouter(deps = {}) {
           });
         }
         const { human_image, garment_image, garment_type, description } = req.body;
-        const derived = await derive(
+        const derived = await legacyDerive(
           { photoBase64: normalizeLegacyImageInput(human_image) },
           {
             allowLocalFiles: false,

@@ -46,6 +46,8 @@ __pycache__/
 *.py[cod]
 venv/
 .venv-hf-test/
+backend/mannequin-stage1/.venv/
+backend/mannequin-stage1/models/
 
 # AI Data & Weights
 alicevision-service/weights/

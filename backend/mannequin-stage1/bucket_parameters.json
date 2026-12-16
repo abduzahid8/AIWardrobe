@@ -1,0 +1,4760 @@
+{
+  "schemaVersion": "mannequin-bucket-parameters/v1",
+  "sourceSchemaVersion": "mannequin-bank/v1",
+  "sourceGeneratedAt": "2026-12-16T16:12:17.701Z",
+  "bucketCount": 216,
+  "buckets": [
+    {
+      "id": "m_h0_sh0_wt0_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5254710029799468,
+        "height": 1.5652000000000001,
+        "depth": 0.25677837018847105
+      }
+    },
+    {
+      "id": "m_h0_sh0_wt0_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.525357472271561,
+        "height": 1.5652,
+        "depth": 0.2567228919030846
+      }
+    },
+    {
+      "id": "m_h0_sh0_wt0_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5252530969293692,
+        "height": 1.5652000000000001,
+        "depth": 0.25667188750873376
+      }
+    },
+    {
+      "id": "m_h0_sh0_wt0_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5249489026942356,
+        "height": 1.5652000000000001,
+        "depth": 0.2738854040936032
+      }
+    },
+    {
+      "id": "m_h0_sh0_wt1_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5254710029799468,
+        "height": 1.5652000000000001,
+        "depth": 0.25677837018847105
+      }
+    },
+    {
+      "id": "m_h0_sh0_wt1_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.525357472271561,
+        "height": 1.5652,
+        "depth": 0.2567228919030846
+      }
+    },
+    {
+      "id": "m_h0_sh0_wt1_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5252530969293692,
+        "height": 1.5652000000000001,
+        "depth": 0.25667188750873376
+      }
+    },
+    {
+      "id": "m_h0_sh0_wt1_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5249489026942356,
+        "height": 1.5652000000000001,
+        "depth": 0.2738854040936032
+      }
+    },
+    {
+      "id": "m_h0_sh0_wt2_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5254710029799468,
+        "height": 1.5652000000000001,
+        "depth": 0.25677837018847105
+      }
+    },
+    {
+      "id": "m_h0_sh0_wt2_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.525357472271561,
+        "height": 1.5652,
+        "depth": 0.2567228919030846
+      }
+    },
+    {
+      "id": "m_h0_sh0_wt2_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5252530969293692,
+        "height": 1.5652000000000001,
+        "depth": 0.25667188750873376
+      }
+    },
+    {
+      "id": "m_h0_sh0_wt2_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5249489026942356,
+        "height": 1.5652000000000001,
+        "depth": 0.2738854040936032
+      }
+    },
+    {
+      "id": "m_h0_sh1_wt0_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5254710029799468,
+        "height": 1.5652000000000001,
+        "depth": 0.25677837018847105
+      }
+    },
+    {
+      "id": "m_h0_sh1_wt0_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.525357472271561,
+        "height": 1.5652,
+        "depth": 0.2567228919030846
+      }
+    },
+    {
+      "id": "m_h0_sh1_wt0_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5252530969293692,
+        "height": 1.5652000000000001,
+        "depth": 0.25667188750873376
+      }
+    },
+    {
+      "id": "m_h0_sh1_wt0_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5249489026942356,
+        "height": 1.5652000000000001,
+        "depth": 0.2738854040936032
+      }
+    },
+    {
+      "id": "m_h0_sh1_wt1_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5254710029799468,
+        "height": 1.5652000000000001,
+        "depth": 0.25677837018847105
+      }
+    },
+    {
+      "id": "m_h0_sh1_wt1_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.525357472271561,
+        "height": 1.5652,
+        "depth": 0.2567228919030846
+      }
+    },
+    {
+      "id": "m_h0_sh1_wt1_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5252530969293692,
+        "height": 1.5652000000000001,
+        "depth": 0.25667188750873376
+      }
+    },
+    {
+      "id": "m_h0_sh1_wt1_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5249489026942356,
+        "height": 1.5652000000000001,
+        "depth": 0.2738854040936032
+      }
+    },
+    {
+      "id": "m_h0_sh1_wt2_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5254710029799468,
+        "height": 1.5652000000000001,
+        "depth": 0.25677837018847105
+      }
+    },
+    {
+      "id": "m_h0_sh1_wt2_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.525357472271561,
+        "height": 1.5652,
+        "depth": 0.2567228919030846
+      }
+    },
+    {
+      "id": "m_h0_sh1_wt2_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5252530969293692,
+        "height": 1.5652000000000001,
+        "depth": 0.25667188750873376
+      }
+    },
+    {
+      "id": "m_h0_sh1_wt2_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5249489026942356,
+        "height": 1.5652000000000001,
+        "depth": 0.2738854040936032
+      }
+    },
+    {
+      "id": "m_h0_sh2_wt0_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5254710029799468,
+        "height": 1.5652000000000001,
+        "depth": 0.25677837018847105
+      }
+    },
+    {
+      "id": "m_h0_sh2_wt0_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.525357472271561,
+        "height": 1.5652,
+        "depth": 0.2567228919030846
+      }
+    },
+    {
+      "id": "m_h0_sh2_wt0_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5252530969293692,
+        "height": 1.5652000000000001,
+        "depth": 0.25667188750873376
+      }
+    },
+    {
+      "id": "m_h0_sh2_wt0_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5249489026942356,
+        "height": 1.5652000000000001,
+        "depth": 0.2738854040936032
+      }
+    },
+    {
+      "id": "m_h0_sh2_wt1_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5254710029799468,
+        "height": 1.5652000000000001,
+        "depth": 0.25677837018847105
+      }
+    },
+    {
+      "id": "m_h0_sh2_wt1_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.525357472271561,
+        "height": 1.5652,
+        "depth": 0.2567228919030846
+      }
+    },
+    {
+      "id": "m_h0_sh2_wt1_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5252530969293692,
+        "height": 1.5652000000000001,
+        "depth": 0.25667188750873376
+      }
+    },
+    {
+      "id": "m_h0_sh2_wt1_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5249489026942356,
+        "height": 1.5652000000000001,
+        "depth": 0.2738854040936032
+      }
+    },
+    {
+      "id": "m_h0_sh2_wt2_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5254710029799468,
+        "height": 1.5652000000000001,
+        "depth": 0.25677837018847105
+      }
+    },
+    {
+      "id": "m_h0_sh2_wt2_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.525357472271561,
+        "height": 1.5652,
+        "depth": 0.2567228919030846
+      }
+    },
+    {
+      "id": "m_h0_sh2_wt2_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5252530969293692,
+        "height": 1.5652000000000001,
+        "depth": 0.25667188750873376
+      }
+    },
+    {
+      "id": "m_h0_sh2_wt2_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5249489026942356,
+        "height": 1.5652000000000001,
+        "depth": 0.2738854040936032
+      }
+    },
+    {
+      "id": "m_h1_sh0_wt0_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5774406626153261,
+        "height": 1.7200000000000002,
+        "depth": 0.28217403317414397
+      }
+    },
+    {
+      "id": "m_h1_sh0_wt0_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.5773159035951221,
+        "height": 1.72,
+        "depth": 0.28211306802536773
+      }
+    },
+    {
+      "id": "m_h1_sh0_wt0_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5772012054168891,
+        "height": 1.7200000000000004,
+        "depth": 0.2820570192403668
+      }
+    },
+    {
+      "id": "m_h1_sh0_wt0_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5768669260376214,
+        "height": 1.72,
+        "depth": 0.300972971531432
+      }
+    },
+    {
+      "id": "m_h1_sh0_wt1_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5774406626153261,
+        "height": 1.7200000000000002,
+        "depth": 0.28217403317414397
+      }
+    },
+    {
+      "id": "m_h1_sh0_wt1_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.5773159035951221,
+        "height": 1.72,
+        "depth": 0.28211306802536773
+      }
+    },
+    {
+      "id": "m_h1_sh0_wt1_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5772012054168891,
+        "height": 1.7200000000000004,
+        "depth": 0.2820570192403668
+      }
+    },
+    {
+      "id": "m_h1_sh0_wt1_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5768669260376214,
+        "height": 1.72,
+        "depth": 0.300972971531432
+      }
+    },
+    {
+      "id": "m_h1_sh0_wt2_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5774406626153261,
+        "height": 1.7200000000000002,
+        "depth": 0.28217403317414397
+      }
+    },
+    {
+      "id": "m_h1_sh0_wt2_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.5773159035951221,
+        "height": 1.72,
+        "depth": 0.28211306802536773
+      }
+    },
+    {
+      "id": "m_h1_sh0_wt2_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5772012054168891,
+        "height": 1.7200000000000004,
+        "depth": 0.2820570192403668
+      }
+    },
+    {
+      "id": "m_h1_sh0_wt2_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5768669260376214,
+        "height": 1.72,
+        "depth": 0.300972971531432
+      }
+    },
+    {
+      "id": "m_h1_sh1_wt0_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5774406626153261,
+        "height": 1.7200000000000002,
+        "depth": 0.28217403317414397
+      }
+    },
+    {
+      "id": "m_h1_sh1_wt0_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.5773159035951221,
+        "height": 1.72,
+        "depth": 0.28211306802536773
+      }
+    },
+    {
+      "id": "m_h1_sh1_wt0_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5772012054168891,
+        "height": 1.7200000000000004,
+        "depth": 0.2820570192403668
+      }
+    },
+    {
+      "id": "m_h1_sh1_wt0_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5768669260376214,
+        "height": 1.72,
+        "depth": 0.300972971531432
+      }
+    },
+    {
+      "id": "m_h1_sh1_wt1_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5774406626153261,
+        "height": 1.7200000000000002,
+        "depth": 0.28217403317414397
+      }
+    },
+    {
+      "id": "m_h1_sh1_wt1_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.5773159035951221,
+        "height": 1.72,
+        "depth": 0.28211306802536773
+      }
+    },
+    {
+      "id": "m_h1_sh1_wt1_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5772012054168891,
+        "height": 1.7200000000000004,
+        "depth": 0.2820570192403668
+      }
+    },
+    {
+      "id": "m_h1_sh1_wt1_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5768669260376214,
+        "height": 1.72,
+        "depth": 0.300972971531432
+      }
+    },
+    {
+      "id": "m_h1_sh1_wt2_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5774406626153261,
+        "height": 1.7200000000000002,
+        "depth": 0.28217403317414397
+      }
+    },
+    {
+      "id": "m_h1_sh1_wt2_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.5773159035951221,
+        "height": 1.72,
+        "depth": 0.28211306802536773
+      }
+    },
+    {
+      "id": "m_h1_sh1_wt2_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5772012054168891,
+        "height": 1.7200000000000004,
+        "depth": 0.2820570192403668
+      }
+    },
+    {
+      "id": "m_h1_sh1_wt2_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5768669260376214,
+        "height": 1.72,
+        "depth": 0.300972971531432
+      }
+    },
+    {
+      "id": "m_h1_sh2_wt0_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5774406626153261,
+        "height": 1.7200000000000002,
+        "depth": 0.28217403317414397
+      }
+    },
+    {
+      "id": "m_h1_sh2_wt0_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.5773159035951221,
+        "height": 1.72,
+        "depth": 0.28211306802536773
+      }
+    },
+    {
+      "id": "m_h1_sh2_wt0_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5772012054168891,
+        "height": 1.7200000000000004,
+        "depth": 0.2820570192403668
+      }
+    },
+    {
+      "id": "m_h1_sh2_wt0_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5768669260376214,
+        "height": 1.72,
+        "depth": 0.300972971531432
+      }
+    },
+    {
+      "id": "m_h1_sh2_wt1_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5774406626153261,
+        "height": 1.7200000000000002,
+        "depth": 0.28217403317414397
+      }
+    },
+    {
+      "id": "m_h1_sh2_wt1_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.5773159035951221,
+        "height": 1.72,
+        "depth": 0.28211306802536773
+      }
+    },
+    {
+      "id": "m_h1_sh2_wt1_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5772012054168891,
+        "height": 1.7200000000000004,
+        "depth": 0.2820570192403668
+      }
+    },
+    {
+      "id": "m_h1_sh2_wt1_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5768669260376214,
+        "height": 1.72,
+        "depth": 0.300972971531432
+      }
+    },
+    {
+      "id": "m_h1_sh2_wt2_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5774406626153261,
+        "height": 1.7200000000000002,
+        "depth": 0.28217403317414397
+      }
+    },
+    {
+      "id": "m_h1_sh2_wt2_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.5773159035951221,
+        "height": 1.72,
+        "depth": 0.28211306802536773
+      }
+    },
+    {
+      "id": "m_h1_sh2_wt2_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5772012054168891,
+        "height": 1.7200000000000004,
+        "depth": 0.2820570192403668
+      }
+    },
+    {
+      "id": "m_h1_sh2_wt2_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5768669260376214,
+        "height": 1.72,
+        "depth": 0.300972971531432
+      }
+    },
+    {
+      "id": "m_h2_sh0_wt0_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.6236359156245522,
+        "height": 1.8576000000000004,
+        "depth": 0.30474795582807557
+      }
+    },
+    {
+      "id": "m_h2_sh0_wt0_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.623501175882732,
+        "height": 1.8576000000000004,
+        "depth": 0.30468211346739715
+      }
+    },
+    {
+      "id": "m_h2_sh0_wt0_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.6233773018502403,
+        "height": 1.8576000000000004,
+        "depth": 0.30462158077959617
+      }
+    },
+    {
+      "id": "m_h2_sh0_wt0_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.6230162801206313,
+        "height": 1.8576000000000004,
+        "depth": 0.3250508092539467
+      }
+    },
+    {
+      "id": "m_h2_sh0_wt1_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.6236359156245522,
+        "height": 1.8576000000000004,
+        "depth": 0.30474795582807557
+      }
+    },
+    {
+      "id": "m_h2_sh0_wt1_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.623501175882732,
+        "height": 1.8576000000000004,
+        "depth": 0.30468211346739715
+      }
+    },
+    {
+      "id": "m_h2_sh0_wt1_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.6233773018502403,
+        "height": 1.8576000000000004,
+        "depth": 0.30462158077959617
+      }
+    },
+    {
+      "id": "m_h2_sh0_wt1_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.6230162801206313,
+        "height": 1.8576000000000004,
+        "depth": 0.3250508092539467
+      }
+    },
+    {
+      "id": "m_h2_sh0_wt2_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.6236359156245522,
+        "height": 1.8576000000000004,
+        "depth": 0.30474795582807557
+      }
+    },
+    {
+      "id": "m_h2_sh0_wt2_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.623501175882732,
+        "height": 1.8576000000000004,
+        "depth": 0.30468211346739715
+      }
+    },
+    {
+      "id": "m_h2_sh0_wt2_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.6233773018502403,
+        "height": 1.8576000000000004,
+        "depth": 0.30462158077959617
+      }
+    },
+    {
+      "id": "m_h2_sh0_wt2_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.6230162801206313,
+        "height": 1.8576000000000004,
+        "depth": 0.3250508092539467
+      }
+    },
+    {
+      "id": "m_h2_sh1_wt0_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.6236359156245522,
+        "height": 1.8576000000000004,
+        "depth": 0.30474795582807557
+      }
+    },
+    {
+      "id": "m_h2_sh1_wt0_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.623501175882732,
+        "height": 1.8576000000000004,
+        "depth": 0.30468211346739715
+      }
+    },
+    {
+      "id": "m_h2_sh1_wt0_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.6233773018502403,
+        "height": 1.8576000000000004,
+        "depth": 0.30462158077959617
+      }
+    },
+    {
+      "id": "m_h2_sh1_wt0_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.6230162801206313,
+        "height": 1.8576000000000004,
+        "depth": 0.3250508092539467
+      }
+    },
+    {
+      "id": "m_h2_sh1_wt1_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.6236359156245522,
+        "height": 1.8576000000000004,
+        "depth": 0.30474795582807557
+      }
+    },
+    {
+      "id": "m_h2_sh1_wt1_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.623501175882732,
+        "height": 1.8576000000000004,
+        "depth": 0.30468211346739715
+      }
+    },
+    {
+      "id": "m_h2_sh1_wt1_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.6233773018502403,
+        "height": 1.8576000000000004,
+        "depth": 0.30462158077959617
+      }
+    },
+    {
+      "id": "m_h2_sh1_wt1_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.6230162801206313,
+        "height": 1.8576000000000004,
+        "depth": 0.3250508092539467
+      }
+    },
+    {
+      "id": "m_h2_sh1_wt2_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.6236359156245522,
+        "height": 1.8576000000000004,
+        "depth": 0.30474795582807557
+      }
+    },
+    {
+      "id": "m_h2_sh1_wt2_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.623501175882732,
+        "height": 1.8576000000000004,
+        "depth": 0.30468211346739715
+      }
+    },
+    {
+      "id": "m_h2_sh1_wt2_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.6233773018502403,
+        "height": 1.8576000000000004,
+        "depth": 0.30462158077959617
+      }
+    },
+    {
+      "id": "m_h2_sh1_wt2_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.6230162801206313,
+        "height": 1.8576000000000004,
+        "depth": 0.3250508092539467
+      }
+    },
+    {
+      "id": "m_h2_sh2_wt0_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.6236359156245522,
+        "height": 1.8576000000000004,
+        "depth": 0.30474795582807557
+      }
+    },
+    {
+      "id": "m_h2_sh2_wt0_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.623501175882732,
+        "height": 1.8576000000000004,
+        "depth": 0.30468211346739715
+      }
+    },
+    {
+      "id": "m_h2_sh2_wt0_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.6233773018502403,
+        "height": 1.8576000000000004,
+        "depth": 0.30462158077959617
+      }
+    },
+    {
+      "id": "m_h2_sh2_wt0_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.6230162801206313,
+        "height": 1.8576000000000004,
+        "depth": 0.3250508092539467
+      }
+    },
+    {
+      "id": "m_h2_sh2_wt1_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.6236359156245522,
+        "height": 1.8576000000000004,
+        "depth": 0.30474795582807557
+      }
+    },
+    {
+      "id": "m_h2_sh2_wt1_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.623501175882732,
+        "height": 1.8576000000000004,
+        "depth": 0.30468211346739715
+      }
+    },
+    {
+      "id": "m_h2_sh2_wt1_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.6233773018502403,
+        "height": 1.8576000000000004,
+        "depth": 0.30462158077959617
+      }
+    },
+    {
+      "id": "m_h2_sh2_wt1_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.6230162801206313,
+        "height": 1.8576000000000004,
+        "depth": 0.3250508092539467
+      }
+    },
+    {
+      "id": "m_h2_sh2_wt2_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.6236359156245522,
+        "height": 1.8576000000000004,
+        "depth": 0.30474795582807557
+      }
+    },
+    {
+      "id": "m_h2_sh2_wt2_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.623501175882732,
+        "height": 1.8576000000000004,
+        "depth": 0.30468211346739715
+      }
+    },
+    {
+      "id": "m_h2_sh2_wt2_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.6233773018502403,
+        "height": 1.8576000000000004,
+        "depth": 0.30462158077959617
+      }
+    },
+    {
+      "id": "m_h2_sh2_wt2_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.6230162801206313,
+        "height": 1.8576000000000004,
+        "depth": 0.3250508092539467
+      }
+    },
+    {
+      "id": "f_h0_sh0_wt0_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 0.76,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5254710029799468,
+        "height": 1.5652000000000001,
+        "depth": 0.25677837018847105
+      }
+    },
+    {
+      "id": "f_h0_sh0_wt0_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 0.76,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.525357472271561,
+        "height": 1.5652,
+        "depth": 0.2567228919030846
+      }
+    },
+    {
+      "id": "f_h0_sh0_wt0_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 0.76,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5252366274187936,
+        "height": 1.5651999999999997,
+        "depth": 0.25666383946410454
+      }
+    },
+    {
+      "id": "f_h0_sh0_wt0_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 0.76,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5249487649979937,
+        "height": 1.5652000000000001,
+        "depth": 0.27389711841483905
+      }
+    },
+    {
+      "id": "f_h0_sh0_wt1_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 1,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5254710029799468,
+        "height": 1.5652000000000001,
+        "depth": 0.25677837018847105
+      }
+    },
+    {
+      "id": "f_h0_sh0_wt1_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 1,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.525357472271561,
+        "height": 1.5652,
+        "depth": 0.2567228919030846
+      }
+    },
+    {
+      "id": "f_h0_sh0_wt1_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 1,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5252366274187936,
+        "height": 1.5651999999999997,
+        "depth": 0.25666383946410454
+      }
+    },
+    {
+      "id": "f_h0_sh0_wt1_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 1,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5249487649979937,
+        "height": 1.5652000000000001,
+        "depth": 0.27389711841483905
+      }
+    },
+    {
+      "id": "f_h0_sh0_wt2_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 1.28,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5254710029799468,
+        "height": 1.5652000000000001,
+        "depth": 0.25677837018847105
+      }
+    },
+    {
+      "id": "f_h0_sh0_wt2_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 1.28,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.525357472271561,
+        "height": 1.5652,
+        "depth": 0.2567228919030846
+      }
+    },
+    {
+      "id": "f_h0_sh0_wt2_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 1.28,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5252366274187936,
+        "height": 1.5651999999999997,
+        "depth": 0.25666383946410454
+      }
+    },
+    {
+      "id": "f_h0_sh0_wt2_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 1.28,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5249487649979937,
+        "height": 1.5652000000000001,
+        "depth": 0.27389711841483905
+      }
+    },
+    {
+      "id": "f_h0_sh1_wt0_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 0.76,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5254710029799468,
+        "height": 1.5652000000000001,
+        "depth": 0.25677837018847105
+      }
+    },
+    {
+      "id": "f_h0_sh1_wt0_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 0.76,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.525357472271561,
+        "height": 1.5652,
+        "depth": 0.2567228919030846
+      }
+    },
+    {
+      "id": "f_h0_sh1_wt0_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 0.76,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5252366274187936,
+        "height": 1.5651999999999997,
+        "depth": 0.25666383946410454
+      }
+    },
+    {
+      "id": "f_h0_sh1_wt0_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 0.76,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5249487649979937,
+        "height": 1.5652000000000001,
+        "depth": 0.27389711841483905
+      }
+    },
+    {
+      "id": "f_h0_sh1_wt1_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 1,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5254710029799468,
+        "height": 1.5652000000000001,
+        "depth": 0.25677837018847105
+      }
+    },
+    {
+      "id": "f_h0_sh1_wt1_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 1,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.525357472271561,
+        "height": 1.5652,
+        "depth": 0.2567228919030846
+      }
+    },
+    {
+      "id": "f_h0_sh1_wt1_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 1,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5252366274187936,
+        "height": 1.5651999999999997,
+        "depth": 0.25666383946410454
+      }
+    },
+    {
+      "id": "f_h0_sh1_wt1_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 1,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5249487649979937,
+        "height": 1.5652000000000001,
+        "depth": 0.27389711841483905
+      }
+    },
+    {
+      "id": "f_h0_sh1_wt2_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 1.28,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5254710029799468,
+        "height": 1.5652000000000001,
+        "depth": 0.25677837018847105
+      }
+    },
+    {
+      "id": "f_h0_sh1_wt2_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 1.28,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.525357472271561,
+        "height": 1.5652,
+        "depth": 0.2567228919030846
+      }
+    },
+    {
+      "id": "f_h0_sh1_wt2_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 1.28,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5252366274187936,
+        "height": 1.5651999999999997,
+        "depth": 0.25666383946410454
+      }
+    },
+    {
+      "id": "f_h0_sh1_wt2_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 1.28,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5249487649979937,
+        "height": 1.5652000000000001,
+        "depth": 0.27389711841483905
+      }
+    },
+    {
+      "id": "f_h0_sh2_wt0_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 0.76,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5254710029799468,
+        "height": 1.5652000000000001,
+        "depth": 0.25677837018847105
+      }
+    },
+    {
+      "id": "f_h0_sh2_wt0_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 0.76,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.525357472271561,
+        "height": 1.5652,
+        "depth": 0.2567228919030846
+      }
+    },
+    {
+      "id": "f_h0_sh2_wt0_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 0.76,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5252366274187936,
+        "height": 1.5651999999999997,
+        "depth": 0.25666383946410454
+      }
+    },
+    {
+      "id": "f_h0_sh2_wt0_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 0.76,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5249487649979937,
+        "height": 1.5652000000000001,
+        "depth": 0.27389711841483905
+      }
+    },
+    {
+      "id": "f_h0_sh2_wt1_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 1,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5254710029799468,
+        "height": 1.5652000000000001,
+        "depth": 0.25677837018847105
+      }
+    },
+    {
+      "id": "f_h0_sh2_wt1_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 1,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.525357472271561,
+        "height": 1.5652,
+        "depth": 0.2567228919030846
+      }
+    },
+    {
+      "id": "f_h0_sh2_wt1_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 1,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5252366274187936,
+        "height": 1.5651999999999997,
+        "depth": 0.25666383946410454
+      }
+    },
+    {
+      "id": "f_h0_sh2_wt1_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 1,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5249487649979937,
+        "height": 1.5652000000000001,
+        "depth": 0.27389711841483905
+      }
+    },
+    {
+      "id": "f_h0_sh2_wt2_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 1.28,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5254710029799468,
+        "height": 1.5652000000000001,
+        "depth": 0.25677837018847105
+      }
+    },
+    {
+      "id": "f_h0_sh2_wt2_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 1.28,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.525357472271561,
+        "height": 1.5652,
+        "depth": 0.2567228919030846
+      }
+    },
+    {
+      "id": "f_h0_sh2_wt2_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 1.28,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5252366274187936,
+        "height": 1.5651999999999997,
+        "depth": 0.25666383946410454
+      }
+    },
+    {
+      "id": "f_h0_sh2_wt2_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 1.28,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5249487649979937,
+        "height": 1.5652000000000001,
+        "depth": 0.27389711841483905
+      }
+    },
+    {
+      "id": "f_h1_sh0_wt0_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 0.76,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5774406626153261,
+        "height": 1.7200000000000002,
+        "depth": 0.28217403317414397
+      }
+    },
+    {
+      "id": "f_h1_sh0_wt0_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 0.76,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.5773159035951221,
+        "height": 1.72,
+        "depth": 0.28211306802536773
+      }
+    },
+    {
+      "id": "f_h1_sh0_wt0_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 0.76,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5771831070536195,
+        "height": 1.72,
+        "depth": 0.2820481752352797
+      }
+    },
+    {
+      "id": "f_h1_sh0_wt0_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 0.76,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5768667747230698,
+        "height": 1.72,
+        "depth": 0.300985844411911
+      }
+    },
+    {
+      "id": "f_h1_sh0_wt1_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 1,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5774406626153261,
+        "height": 1.7200000000000002,
+        "depth": 0.28217403317414397
+      }
+    },
+    {
+      "id": "f_h1_sh0_wt1_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 1,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.5773159035951221,
+        "height": 1.72,
+        "depth": 0.28211306802536773
+      }
+    },
+    {
+      "id": "f_h1_sh0_wt1_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 1,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5771831070536195,
+        "height": 1.72,
+        "depth": 0.2820481752352797
+      }
+    },
+    {
+      "id": "f_h1_sh0_wt1_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 1,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5768667747230698,
+        "height": 1.72,
+        "depth": 0.300985844411911
+      }
+    },
+    {
+      "id": "f_h1_sh0_wt2_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 1.28,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5774406626153261,
+        "height": 1.7200000000000002,
+        "depth": 0.28217403317414397
+      }
+    },
+    {
+      "id": "f_h1_sh0_wt2_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 1.28,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.5773159035951221,
+        "height": 1.72,
+        "depth": 0.28211306802536773
+      }
+    },
+    {
+      "id": "f_h1_sh0_wt2_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 1.28,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5771831070536195,
+        "height": 1.72,
+        "depth": 0.2820481752352797
+      }
+    },
+    {
+      "id": "f_h1_sh0_wt2_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 1.28,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5768667747230698,
+        "height": 1.72,
+        "depth": 0.300985844411911
+      }
+    },
+    {
+      "id": "f_h1_sh1_wt0_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 0.76,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5774406626153261,
+        "height": 1.7200000000000002,
+        "depth": 0.28217403317414397
+      }
+    },
+    {
+      "id": "f_h1_sh1_wt0_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 0.76,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.5773159035951221,
+        "height": 1.72,
+        "depth": 0.28211306802536773
+      }
+    },
+    {
+      "id": "f_h1_sh1_wt0_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 0.76,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5771831070536195,
+        "height": 1.72,
+        "depth": 0.2820481752352797
+      }
+    },
+    {
+      "id": "f_h1_sh1_wt0_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 0.76,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5768667747230698,
+        "height": 1.72,
+        "depth": 0.300985844411911
+      }
+    },
+    {
+      "id": "f_h1_sh1_wt1_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 1,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5774406626153261,
+        "height": 1.7200000000000002,
+        "depth": 0.28217403317414397
+      }
+    },
+    {
+      "id": "f_h1_sh1_wt1_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 1,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.5773159035951221,
+        "height": 1.72,
+        "depth": 0.28211306802536773
+      }
+    },
+    {
+      "id": "f_h1_sh1_wt1_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 1,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5771831070536195,
+        "height": 1.72,
+        "depth": 0.2820481752352797
+      }
+    },
+    {
+      "id": "f_h1_sh1_wt1_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 1,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5768667747230698,
+        "height": 1.72,
+        "depth": 0.300985844411911
+      }
+    },
+    {
+      "id": "f_h1_sh1_wt2_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 1.28,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5774406626153261,
+        "height": 1.7200000000000002,
+        "depth": 0.28217403317414397
+      }
+    },
+    {
+      "id": "f_h1_sh1_wt2_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 1.28,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.5773159035951221,
+        "height": 1.72,
+        "depth": 0.28211306802536773
+      }
+    },
+    {
+      "id": "f_h1_sh1_wt2_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 1.28,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5771831070536195,
+        "height": 1.72,
+        "depth": 0.2820481752352797
+      }
+    },
+    {
+      "id": "f_h1_sh1_wt2_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 1.28,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5768667747230698,
+        "height": 1.72,
+        "depth": 0.300985844411911
+      }
+    },
+    {
+      "id": "f_h1_sh2_wt0_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 0.76,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5774406626153261,
+        "height": 1.7200000000000002,
+        "depth": 0.28217403317414397
+      }
+    },
+    {
+      "id": "f_h1_sh2_wt0_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 0.76,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.5773159035951221,
+        "height": 1.72,
+        "depth": 0.28211306802536773
+      }
+    },
+    {
+      "id": "f_h1_sh2_wt0_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 0.76,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5771831070536195,
+        "height": 1.72,
+        "depth": 0.2820481752352797
+      }
+    },
+    {
+      "id": "f_h1_sh2_wt0_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 0.76,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5768667747230698,
+        "height": 1.72,
+        "depth": 0.300985844411911
+      }
+    },
+    {
+      "id": "f_h1_sh2_wt1_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 1,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5774406626153261,
+        "height": 1.7200000000000002,
+        "depth": 0.28217403317414397
+      }
+    },
+    {
+      "id": "f_h1_sh2_wt1_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 1,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.5773159035951221,
+        "height": 1.72,
+        "depth": 0.28211306802536773
+      }
+    },
+    {
+      "id": "f_h1_sh2_wt1_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 1,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5771831070536195,
+        "height": 1.72,
+        "depth": 0.2820481752352797
+      }
+    },
+    {
+      "id": "f_h1_sh2_wt1_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 1,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5768667747230698,
+        "height": 1.72,
+        "depth": 0.300985844411911
+      }
+    },
+    {
+      "id": "f_h1_sh2_wt2_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 1.28,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5774406626153261,
+        "height": 1.7200000000000002,
+        "depth": 0.28217403317414397
+      }
+    },
+    {
+      "id": "f_h1_sh2_wt2_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 1.28,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.5773159035951221,
+        "height": 1.72,
+        "depth": 0.28211306802536773
+      }
+    },
+    {
+      "id": "f_h1_sh2_wt2_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 1.28,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5771831070536195,
+        "height": 1.72,
+        "depth": 0.2820481752352797
+      }
+    },
+    {
+      "id": "f_h1_sh2_wt2_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 1.28,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5768667747230698,
+        "height": 1.72,
+        "depth": 0.300985844411911
+      }
+    },
+    {
+      "id": "f_h2_sh0_wt0_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 0.76,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.6236359156245522,
+        "height": 1.8576000000000004,
+        "depth": 0.30474795582807557
+      }
+    },
+    {
+      "id": "f_h2_sh0_wt0_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 0.76,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.623501175882732,
+        "height": 1.8576000000000004,
+        "depth": 0.30468211346739715
+      }
+    },
+    {
+      "id": "f_h2_sh0_wt0_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 0.76,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.6233577556179091,
+        "height": 1.8576000000000004,
+        "depth": 0.30461202925410213
+      }
+    },
+    {
+      "id": "f_h2_sh0_wt0_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 0.76,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.6230161167009156,
+        "height": 1.8576000000000001,
+        "depth": 0.325064711964864
+      }
+    },
+    {
+      "id": "f_h2_sh0_wt1_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 1,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.6236359156245522,
+        "height": 1.8576000000000004,
+        "depth": 0.30474795582807557
+      }
+    },
+    {
+      "id": "f_h2_sh0_wt1_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 1,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.623501175882732,
+        "height": 1.8576000000000004,
+        "depth": 0.30468211346739715
+      }
+    },
+    {
+      "id": "f_h2_sh0_wt1_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 1,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.6233577556179091,
+        "height": 1.8576000000000004,
+        "depth": 0.30461202925410213
+      }
+    },
+    {
+      "id": "f_h2_sh0_wt1_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 1,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.6230161167009156,
+        "height": 1.8576000000000001,
+        "depth": 0.325064711964864
+      }
+    },
+    {
+      "id": "f_h2_sh0_wt2_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 1.28,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.6236359156245522,
+        "height": 1.8576000000000004,
+        "depth": 0.30474795582807557
+      }
+    },
+    {
+      "id": "f_h2_sh0_wt2_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 1.28,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.623501175882732,
+        "height": 1.8576000000000004,
+        "depth": 0.30468211346739715
+      }
+    },
+    {
+      "id": "f_h2_sh0_wt2_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 1.28,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.6233577556179091,
+        "height": 1.8576000000000004,
+        "depth": 0.30461202925410213
+      }
+    },
+    {
+      "id": "f_h2_sh0_wt2_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 1.28,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.6230161167009156,
+        "height": 1.8576000000000001,
+        "depth": 0.325064711964864
+      }
+    },
+    {
+      "id": "f_h2_sh1_wt0_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 0.76,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.6236359156245522,
+        "height": 1.8576000000000004,
+        "depth": 0.30474795582807557
+      }
+    },
+    {
+      "id": "f_h2_sh1_wt0_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 0.76,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.623501175882732,
+        "height": 1.8576000000000004,
+        "depth": 0.30468211346739715
+      }
+    },
+    {
+      "id": "f_h2_sh1_wt0_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 0.76,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.6233577556179091,
+        "height": 1.8576000000000004,
+        "depth": 0.30461202925410213
+      }
+    },
+    {
+      "id": "f_h2_sh1_wt0_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 0.76,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.6230161167009156,
+        "height": 1.8576000000000001,
+        "depth": 0.325064711964864
+      }
+    },
+    {
+      "id": "f_h2_sh1_wt1_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 1,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.6236359156245522,
+        "height": 1.8576000000000004,
+        "depth": 0.30474795582807557
+      }
+    },
+    {
+      "id": "f_h2_sh1_wt1_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 1,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.623501175882732,
+        "height": 1.8576000000000004,
+        "depth": 0.30468211346739715
+      }
+    },
+    {
+      "id": "f_h2_sh1_wt1_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 1,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.6233577556179091,
+        "height": 1.8576000000000004,
+        "depth": 0.30461202925410213
+      }
+    },
+    {
+      "id": "f_h2_sh1_wt1_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 1,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.6230161167009156,
+        "height": 1.8576000000000001,
+        "depth": 0.325064711964864
+      }
+    },
+    {
+      "id": "f_h2_sh1_wt2_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 1.28,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.6236359156245522,
+        "height": 1.8576000000000004,
+        "depth": 0.30474795582807557
+      }
+    },
+    {
+      "id": "f_h2_sh1_wt2_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 1.28,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.623501175882732,
+        "height": 1.8576000000000004,
+        "depth": 0.30468211346739715
+      }
+    },
+    {
+      "id": "f_h2_sh1_wt2_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 1.28,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.6233577556179091,
+        "height": 1.8576000000000004,
+        "depth": 0.30461202925410213
+      }
+    },
+    {
+      "id": "f_h2_sh1_wt2_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 1.28,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.6230161167009156,
+        "height": 1.8576000000000001,
+        "depth": 0.325064711964864
+      }
+    },
+    {
+      "id": "f_h2_sh2_wt0_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 0.76,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.6236359156245522,
+        "height": 1.8576000000000004,
+        "depth": 0.30474795582807557
+      }
+    },
+    {
+      "id": "f_h2_sh2_wt0_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 0.76,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.623501175882732,
+        "height": 1.8576000000000004,
+        "depth": 0.30468211346739715
+      }
+    },
+    {
+      "id": "f_h2_sh2_wt0_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 0.76,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.6233577556179091,
+        "height": 1.8576000000000004,
+        "depth": 0.30461202925410213
+      }
+    },
+    {
+      "id": "f_h2_sh2_wt0_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 0.76,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.6230161167009156,
+        "height": 1.8576000000000001,
+        "depth": 0.325064711964864
+      }
+    },
+    {
+      "id": "f_h2_sh2_wt1_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 1,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.6236359156245522,
+        "height": 1.8576000000000004,
+        "depth": 0.30474795582807557
+      }
+    },
+    {
+      "id": "f_h2_sh2_wt1_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 1,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.623501175882732,
+        "height": 1.8576000000000004,
+        "depth": 0.30468211346739715
+      }
+    },
+    {
+      "id": "f_h2_sh2_wt1_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 1,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.6233577556179091,
+        "height": 1.8576000000000004,
+        "depth": 0.30461202925410213
+      }
+    },
+    {
+      "id": "f_h2_sh2_wt1_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 1,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.6230161167009156,
+        "height": 1.8576000000000001,
+        "depth": 0.325064711964864
+      }
+    },
+    {
+      "id": "f_h2_sh2_wt2_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 1.28,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.6236359156245522,
+        "height": 1.8576000000000004,
+        "depth": 0.30474795582807557
+      }
+    },
+    {
+      "id": "f_h2_sh2_wt2_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 1.28,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.623501175882732,
+        "height": 1.8576000000000004,
+        "depth": 0.30468211346739715
+      }
+    },
+    {
+      "id": "f_h2_sh2_wt2_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 1.28,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.6233577556179091,
+        "height": 1.8576000000000004,
+        "depth": 0.30461202925410213
+      }
+    },
+    {
+      "id": "f_h2_sh2_wt2_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 1.28,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.6230161167009156,
+        "height": 1.8576000000000001,
+        "depth": 0.325064711964864
+      }
+    }
+  ]
+}
