@@ -1,6 +1,6 @@
 # AIWardrobe — Master Plan: 3D Mannequin & Neural Multi-Garment Try-On (Stage A: Cloudflare + Modal Starter)
 
-**Status:** Phase 0 passed for core sequential bottoms + tops draping. Phase 1 built and validated the complete 216-bucket bank locally; R2 upload and all app wiring remain pending.
+**Status:** Phase 0 passed for core sequential bottoms + tops draping. Phase 1 built, validated, and uploaded the complete 216-bucket mannequin bank to Cloudflare R2; all app wiring remains pending.
 
 **Implementation Base:** `feat/mannequin-3d-cloudflare-plan` (`10dc35961e9584facb6ecc84b02344c5a1df530b`)
 
@@ -146,7 +146,8 @@ export interface BodySpec3D {
 * **Completed locally:** Added `scripts/mannequin-3d/build_mannequin_bank.mjs` and `precompute_dwpose.py`. The builder defines 216 unique buckets (2 mannequin-model choices × 3 heights × 3 shoulder widths × 3 waist widths × 4 builds), renders front/left34/right34 RGB plus front semantic masks, and computes matching `front_dwpose.json` files. Default is a six-bucket representative sample; `--all` explicitly generates the full bank.
 * **Six-bucket validation (passed locally 2026-12-16):** `--limit 6` rendered six unique buckets across user-selected male/female presentation profiles, height/build extremes and neutral cases. Both profiles currently deform the available male GLB base; there is no separate female GLB asset in this repository. All RGB views and semantic masks are 768×1024; all six DWPose outputs include 18/18 body joints; the manifest correctly reports `6/216` and `complete:false`. Inspected `sample_contact_sheet.png`: the body width/height changes are visible and the foreground/background semantic colors track the model.
 * **Full bank validation (passed locally):** After the six-bucket contact-sheet and keypoint checks passed, `node scripts/mannequin-3d/build_mannequin_bank.mjs --all` produced 216/216 unique buckets across the two user-selected presentation profiles, all based on the available male GLB. Every front/left34/right34 render and front semantic mask is 768×1024; all 216 DWPose files parse and detect 18/18 body joints. The ignored local output is about 124 MB under `scripts/mannequin-3d/output/bank/`; no R2 upload or public exposure has occurred.
-* **Remaining Phase 1 work:** Add and verify `upload_bank_to_r2.mjs` with bounded retries, checksum/manifest verification, and no public access for private try-on results. Confirm account limits and object privacy before upload.
+* **R2 bank upload (verified):** `scripts/mannequin-3d/upload_bank_to_r2.mjs` uploaded the allowlisted bank to `aiwardrobe-mannequin-v2` under `mannequins/v1/`. Final listing confirmed exactly 1,297 objects (216 buckets × 6 files + manifest), totaling 127,654,668 source bytes. `HEAD` checks and downloaded SHA-256 round trips passed for five diverse slim/curvy/athletic/endomorph presentation buckets. This contains only mannequin-bank assets and generated metadata; no personal photos or private try-on renders were uploaded.
+* **Remaining Phase 1 work:** Verify the public-read policy for mannequin assets is intentional, confirm account limits, and add release-time upload/deployment checks. Private try-on outputs must remain user-scoped and must not be made public.
 
 ### Phase 2 — Stage 1: Zero-GPU Photo → 3D Body Spec Derivation ($0)
 
@@ -196,9 +197,9 @@ export interface BodySpec3D {
 
 ---
 
-## 7. Local Build & Phase 0 Evidence Commands
+## 7. Local Build & R2 Upload Commands
 
-The Cloudflare Workers AI token and live FLUX bake-off commands are obsolete. To reproduce the mannequin-bank sample, provide a local Python 3.11 environment with FASHN v1.5 and CPU `onnxruntime`, the FASHN/DWPose weights, and the repository's Playwright/Sharp dependencies. Set `FASHN_PYTHON`, `FASHN_VTON_SOURCE`, and `FASHN_DWPOSE_WEIGHTS` if using paths other than the local evaluation setup:
+The Cloudflare Workers AI token and live FLUX bake-off commands are obsolete. To reproduce the mannequin-bank sample, provide a local Python 3.11 environment with FASHN v1.5 and CPU `onnxruntime`, the FASHN/DWPose weights, and the repository's Playwright/Sharp dependencies. Set `FASHN_PYTHON`, `FASHN_VTON_SOURCE`, and `FASHN_DWPOSE_WEIGHTS` if using paths other than the local evaluation setup. For R2 upload, place `R2_ENDPOINT`, `R2_BUCKET_NAME`, `R2_ACCESS_KEY_ID`, and `R2_SECRET_ACCESS_KEY` in the ignored root `.env.local`; never commit or print credentials.
 
 ```bash
 # Deterministic representative validation (default is six, not the full bank)
@@ -206,4 +207,10 @@ node scripts/mannequin-3d/build_mannequin_bank.mjs --limit 6
 
 # After visual and keypoint validation, explicit full generation:
 node scripts/mannequin-3d/build_mannequin_bank.mjs --all
+
+# Inventory all allowlisted objects and bytes without network access:
+node scripts/mannequin-3d/upload_bank_to_r2.mjs --dry-run
+
+# Upload idempotently and verify remote inventory plus sample SHA-256 round trips:
+node scripts/mannequin-3d/upload_bank_to_r2.mjs
 ```
