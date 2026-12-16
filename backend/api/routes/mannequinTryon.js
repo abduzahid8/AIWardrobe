@@ -19,12 +19,6 @@ import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { body } from 'express-validator';
 import { handleValidationErrors } from '../middleware/validators.js';
 import { requireTier as defaultRequireTier } from '../middleware/subscriptionGuard.js';
-import {
-  deriveMannequinFromPhoto as defaultDerive,
-} from '../services/mannequinDeriver.js';
-import {
-  renderMultiGarmentTryOn as defaultRender,
-} from '../services/mannequinRenderer.js';
 import logger from '../utils/logger.js';
 
 const VALID_GENDERS = ['male', 'female', 'other', 'prefer_not_to_say'];
@@ -193,8 +187,8 @@ export function createMannequinTryonRouter(deps = {}) {
   const router = express.Router();
   const authenticate = deps.authenticateToken || defaultAuthMiddleware;
   const requireTier = deps.requireTier || defaultRequireTier;
-  const derive = deps.deriveMannequinFromPhoto || defaultDerive;
-  const render = deps.renderMultiGarmentTryOn || defaultRender;
+  const derive = deps.deriveMannequinFromPhoto;
+  const render = deps.renderMultiGarmentTryOn;
 
   const mannequinLimiter = deps.mannequinLimiter || createLimiter(20, 'Mannequin derivation rate limit exceeded.');
   const tryonLimiter = deps.tryonLimiter || createLimiter(10, 'Try-on render rate limit exceeded.');
@@ -210,6 +204,13 @@ export function createMannequinTryonRouter(deps = {}) {
     validateDerive,
     async (req, res) => {
       try {
+        if (!derive) {
+          return res.status(503).json({
+            success: false,
+            error: 'The legacy mannequin derivation service has been retired.',
+            code: 'MANNEQUIN_PROVIDER_UNAVAILABLE',
+          });
+        }
         const { photoBase64, photoUrl, heightCm, gender, useVlmRefinement } = req.body;
         const aiRouter =
           useVlmRefinement !== false
@@ -255,6 +256,13 @@ export function createMannequinTryonRouter(deps = {}) {
     validateRender,
     async (req, res) => {
       try {
+        if (!render) {
+          return res.status(503).json({
+            success: false,
+            error: 'The legacy mannequin renderer has been retired.',
+            code: 'TRYON_PROVIDER_UNAVAILABLE',
+          });
+        }
         const result = await render(req.body, {
           allowLocalFiles: false,
           fetchImpl: deps.fetchImpl,
@@ -285,6 +293,13 @@ export function createMannequinTryonRouter(deps = {}) {
     async (req, res) => {
       const t0 = Date.now();
       try {
+        if (!derive || !render) {
+          return res.status(503).json({
+            success: false,
+            error: 'The legacy virtual try-on service has been retired.',
+            code: 'TRYON_PROVIDER_UNAVAILABLE',
+          });
+        }
         const { human_image, garment_image, garment_type, description } = req.body;
         const derived = await derive(
           { photoBase64: normalizeLegacyImageInput(human_image) },

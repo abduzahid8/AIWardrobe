@@ -2,9 +2,9 @@
 /**
  * Phase 0 — Deterministic 3D Studio Mannequin Renderer (Pass A RGB + Pass B 3D Semantic Mask)
  *
- * Loads real rigged 3D GLB mannequins:
- *   - Male:   assets/models/mannequin_male.glb (Metarig, 159 joints)
- *   - Female: assets/models/mannequin_female.glb (CC0 1.0, 19 humanoid joints)
+ * Loads the available rigged 3D GLB base:
+ *   - assets/models/mannequin_male.glb (Metarig, 159 joints)
+ * The selected gender profile changes smooth body proportions; it does not select a separate GLB.
  *
  * Applies regional 3D bone deformation matching 5 diverse real-person subjects from
  * scripts/mannequin-eval/dataset/people/ and renders:
@@ -78,10 +78,8 @@ function startAssetServer() {
         res.end(SCENE_HTML);
         return;
       }
-      if (urlPath === '/models/male.glb' || urlPath === '/models/female.glb') {
-        const file = urlPath.includes('female')
-          ? path.join(ROOT, 'assets/models/mannequin_female.glb')
-          : path.join(ROOT, 'assets/models/mannequin_male.glb');
+      if (urlPath === '/models/male.glb') {
+        const file = path.join(ROOT, 'assets/models/mannequin_male.glb');
         if (!fs.existsSync(file)) {
           res.writeHead(404);
           res.end('Model not found');
@@ -124,6 +122,14 @@ const SCENE_HTML = `<!DOCTYPE html>
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+
+const HEAD_LOCK_BONE_NAMES = new Set(['spine.005', 'spine.006', 'face']);
+function getAttributeComponent(attribute, vertex, component) {
+  if (attribute.isInterleavedBufferAttribute) {
+    return attribute.data.array[vertex * attribute.data.stride + attribute.offset + component];
+  }
+  return attribute.array[vertex * attribute.itemSize + component];
+}
 
 const W = 768, H = 1024;
 const scene = new THREE.Scene();
@@ -256,11 +262,40 @@ async function loadBase() {
   // Cache original vertex positions & exact SKINNED world extents so yn=0 is exact feet and yn=1 is exact crown
   gltf.scene.updateMatrixWorld(true);
   const tmpV = new THREE.Vector3();
+  let headBoneVertexCount = 0;
   gltf.scene.traverse((obj) => {
     if (obj.isMesh && obj.geometry) {
       const orig = new Float32Array(obj.geometry.attributes.position.array);
       obj.userData.origPos = orig;
       const count = orig.length / 3;
+      if (obj.isSkinnedMesh) {
+        const skinIndex = obj.geometry.getAttribute('skinIndex');
+        const skinWeight = obj.geometry.getAttribute('skinWeight');
+        const headBoneIndices = new Set(
+          (obj.skeleton?.bones || [])
+            .map((bone, index) => HEAD_LOCK_BONE_NAMES.has(bone.name.toLowerCase()) ? index : -1)
+            .filter((index) => index >= 0)
+        );
+        if (headBoneIndices.size > 0) {
+          if (!skinIndex || !skinWeight) {
+            throw new Error('Skinned mesh ' + obj.name + ' is missing skinIndex or skinWeight attributes');
+          }
+          const headBoneVertexMask = new Uint8Array(count);
+          const influenceCount = Math.min(skinIndex.itemSize, skinWeight.itemSize);
+          for (let i = 0; i < count; i++) {
+            for (let influence = 0; influence < influenceCount; influence++) {
+              const boneIndex = getAttributeComponent(skinIndex, i, influence);
+              const weight = getAttributeComponent(skinWeight, i, influence);
+              if (weight > 0 && headBoneIndices.has(boneIndex)) {
+                headBoneVertexMask[i] = 1;
+                headBoneVertexCount++;
+                break;
+              }
+            }
+          }
+          obj.userData.headBoneVertexMask = headBoneVertexMask;
+        }
+      }
       const skinnedY = new Float32Array(count);
       const skinnedX = new Float32Array(count);
       let minY = Infinity, maxY = -Infinity, minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
@@ -288,6 +323,10 @@ async function loadBase() {
       obj.userData.baseCz = (minZ + maxZ) * 0.5;
     }
   });
+  if (headBoneVertexCount === 0) {
+    throw new Error('No vertices were found with skin weights for ' + [...HEAD_LOCK_BONE_NAMES].join(', '));
+  }
+  console.log('Head-bone lock: ' + headBoneVertexCount + ' weighted vertices protected from body deformation');
   loadedCache.sculpted = gltf;
   return gltf;
 }
@@ -315,6 +354,7 @@ function applySmoothAnatomicalDeform(root, gender, d) {
     if (nm === 'sphere') return;
 
     const orig = obj.userData.origPos;
+    const headBoneVertexMask = obj.userData.headBoneVertexMask;
     const skinnedY = obj.userData.skinnedY;
     const skinnedX = obj.userData.skinnedX;
     const pos = obj.geometry.attributes.position;
@@ -326,6 +366,7 @@ function applySmoothAnatomicalDeform(root, gender, d) {
     const cz = obj.userData.baseCz;
     const invWorld = new THREE.Matrix4().copy(obj.matrixWorld).invert();
     const v = new THREE.Vector3();
+    arr.set(orig);
 
     const smoothstep = (e0, e1, x) => {
       const t = Math.max(0, Math.min(1, (x - e0) / Math.max(e1 - e0, 1e-6)));
@@ -333,6 +374,7 @@ function applySmoothAnatomicalDeform(root, gender, d) {
     };
 
     for (let i = 0; i < pos.count; i++) {
+      if (headBoneVertexMask?.[i]) continue;
       v.set(orig[i * 3], orig[i * 3 + 1], orig[i * 3 + 2]).applyMatrix4(obj.matrixWorld);
       const yn = (skinnedY[i] - minY) / Math.max(sizeY, 1e-4);
       const dx = v.x - cx;
@@ -524,7 +566,12 @@ async function buildOverviewSheet(results) {
   return overviewPath;
 }
 
-async function main() {
+export async function renderMannequinSubjects(subjects, outputDir, { directoryKey = 'id' } = {}) {
+  if (!Array.isArray(subjects) || subjects.length === 0) {
+    throw new Error('At least one mannequin subject is required');
+  }
+  fs.mkdirSync(outputDir, { recursive: true });
+
   const { server, port } = await startAssetServer();
   const chromePath = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
   const browser = await chromium.launch({
@@ -539,9 +586,13 @@ async function main() {
     await page.waitForFunction(() => window.__SCENE_READY__ === true, { timeout: 20000 });
 
     const manifest = [];
-    for (const s of BAKEOFF_SUBJECTS) {
+    for (const s of subjects) {
+      const directoryName = s[directoryKey];
+      if (typeof directoryName !== 'string' || !/^[a-z0-9_-]+$/i.test(directoryName)) {
+        throw new Error(`Invalid output directory key ${directoryKey} for subject ${s.id || 'unknown'}`);
+      }
       const t0 = Date.now();
-      const subDir = path.join(OUT_DIR, s.id);
+      const subDir = path.join(outputDir, directoryName);
       fs.mkdirSync(subDir, { recursive: true });
 
       const front = await page.evaluate((arg) => window.renderMannequin(arg), { gender: s.gender, deform: s.deform, yawDeg: 0, mode: 'rgb' });
@@ -560,17 +611,22 @@ async function main() {
       await saveDataUrl(mask.dataUrl, maskPath);
 
       const elapsedMs = Date.now() - t0;
-      console.log(`Rendered ${s.id} (${s.gender} GLB, ${s.bucketId}) in ${elapsedMs}ms | bounds=${JSON.stringify(front.bounds)}`);
+      console.log(`Rendered ${s.id} (${s.gender} profile on male GLB, ${s.bucketId}) in ${elapsedMs}ms | bounds=${JSON.stringify(front.bounds)}`);
       manifest.push({ ...s, frontPath, leftPath, rightPath, maskPath, bounds: front.bounds, elapsedMs });
     }
 
-    const overviewPath = await buildOverviewSheet(manifest);
-    fs.writeFileSync(path.join(OUT_DIR, 'manifest.json'), JSON.stringify({ generatedAt: new Date().toISOString(), subjects: manifest }, null, 2));
-    console.log(`Overview sheet saved: ${overviewPath}`);
+    return manifest;
   } finally {
     await browser.close();
     server.close();
   }
+}
+
+async function main() {
+  const manifest = await renderMannequinSubjects(BAKEOFF_SUBJECTS, OUT_DIR);
+  const overviewPath = await buildOverviewSheet(manifest);
+  fs.writeFileSync(path.join(OUT_DIR, 'manifest.json'), JSON.stringify({ generatedAt: new Date().toISOString(), subjects: manifest }, null, 2));
+  console.log(`Overview sheet saved: ${overviewPath}`);
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

@@ -175,3 +175,4 @@ style_references_private/
 scripts/mannequin-eval/dataset/
 scripts/mannequin-eval/output/
 scripts/mannequin-v2-bakeoff/output/
+scripts/mannequin-3d/output/
