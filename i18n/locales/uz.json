@@ -176,7 +176,8 @@
     "dressWarm": "Iliq kiyiling",
     "itemAddedToWardrobe": "{{itemName}} shkafga qo'shildi",
     "addItemToWardrobe": "{{itemName}} ni shkafga qo'shish",
-    "createOutfitFromWardrobe": "Garderobdan obraz yaratish"
+    "createOutfitFromWardrobe": "Garderobdan obraz yaratish",
+    "tryOnMannequin": "Manekenda kiyib ko‘rish"
   },
   "weeklyPlanner": {
     "days": [
@@ -567,7 +568,9 @@
     "developerTools": "Dasturchi vositalari",
     "proBadge": "PRO",
     "priceFrom": "dan",
-    "goProSubtitle": "Cheksiz obrazlar va premium imkoniyatlar uchun Pro rejaga o‘ting"
+    "goProSubtitle": "Cheksiz obrazlar va premium imkoniyatlar uchun Pro rejaga o‘ting",
+    "myBodyMannequin": "Tanam va maneken",
+    "tryOnMannequin": "Manekenda kiyib ko‘rish"
   },
   "addOutfit": {
     "title": "Libos qo'shish",
@@ -900,14 +903,30 @@
     "whyItFlattersYou": "Nega bu sizga yarashadi",
     "tryOnLook": "Obrazni kiyib ko‘rish",
     "concepts": {
-      "clean-lines": {"title": "Sodda chiziqlar"},
-      "textured-knit": {"title": "Sokin trikotaj fakturasi"},
-      "modern-tailoring": {"title": "Uyg‘un ranglardagi zamonaviy obraz"},
-      "tailored": {"title": "Rasmiy obraz"},
-      "active": {"title": "Faol harakat uchun obraz"},
-      "ivy-knit": {"title": "Nafis trikotaj qatlamlari"},
-      "soft-tailoring": {"title": "Yumshoq bichim"},
-      "relaxed-layers": {"title": "Erkin qatlamlar"},
+      "clean-lines": {
+        "title": "Sodda chiziqlar"
+      },
+      "textured-knit": {
+        "title": "Sokin trikotaj fakturasi"
+      },
+      "modern-tailoring": {
+        "title": "Uyg‘un ranglardagi zamonaviy obraz"
+      },
+      "tailored": {
+        "title": "Rasmiy obraz"
+      },
+      "active": {
+        "title": "Faol harakat uchun obraz"
+      },
+      "ivy-knit": {
+        "title": "Nafis trikotaj qatlamlari"
+      },
+      "soft-tailoring": {
+        "title": "Yumshoq bichim"
+      },
+      "relaxed-layers": {
+        "title": "Erkin qatlamlar"
+      },
       "refined-ivy": {
         "title": "Nafis Ivy",
         "story": "Aniq ko‘ylak chizig‘i, yengil qatlamlar va vazmin charm poyabzal."
@@ -1024,7 +1043,8 @@
     "viewProductAtStore": "Do‘konda tekshirish",
     "offerCaveatPriceOutdated": "Narx eskirgan · do‘konda tekshiring",
     "offerCaveatCheckSizeStock": "O‘lcham va mavjudligini do‘konda tekshiring",
-    "offerCaveatVerifyAvailability": "Mavjudligini do‘konda tekshiring"
+    "offerCaveatVerifyAvailability": "Mavjudligini do‘konda tekshiring",
+    "tryOnMannequin": "Manekenda kiyib ko‘rish"
   },
   "paywall": {
     "verifyingPurchase": "Xarid tekshirilmoqda",
@@ -1678,7 +1698,8 @@
     "guideLooksTagline": "Brend obrazlarini kashf eting. Do‘konda brendni ko‘rish uchun bosing.",
     "guideShopTagline": "Do‘kondagi kiyimlarni kashf eting.",
     "guideTagline": "Obrazni bosing va uni darhol xarid qiling.",
-    "featuredLook": "Tavsiya etilgan obraz"
+    "featuredLook": "Tavsiya etilgan obraz",
+    "tryOnMannequin": "Manekenda kiyib ko‘rish"
   },
   "camera": {
     "permissionNeeded": "Kamera ruxsat kerak",
@@ -1724,7 +1745,9 @@
     "underweight": "Vazn yetishmovchiligi",
     "normalWeight": "Normal vazn",
     "overweight": "Ortiqcha vazn",
-    "obese": "Semizlik"
+    "obese": "Semizlik",
+    "uploadPhotoDerive": "Maneken uchun rasm yuklash",
+    "openTryOn": "Kiyib ko‘rish"
   },
   "emailOnboarding": {
     "gmailConnected": "Gmail muvaffaqiyatli ulandi (Simulyatsiya)",
@@ -2367,7 +2390,9 @@
     "previewMissing": "Ko‘rib chiqishni yaxshilash uchun ko‘proq o‘lcham qo‘shing.",
     "selectSize": "O‘lchamni tanlang",
     "fitPanelTitle": "O‘tirish",
-    "fitPanelEmpty": "O‘lcham bahosini ko‘rish uchun o‘lchamni tanlang."
+    "fitPanelEmpty": "O‘lcham bahosini ko‘rish uchun o‘lchamni tanlang.",
+    "heightSourcePhoto": "Rasmdan aniqlangan",
+    "autoDerivePhoto": "Rasmdan avtomatik aniqlash"
   },
   "homeHeader": {
     "openCalendar": "Open calendar"
@@ -2434,7 +2459,8 @@
       "wardrobe": "Garderob uchun eng foydali",
       "lowest-duplicate": "Kamroq takrorlanish",
       "missing-piece": "Yetishmayotgan kiyim"
-    }
+    },
+    "tryOnMannequin": "Manekenda kiyib ko‘rish"
   },
   "beta": {
     "report": "Natija haqida xabar berish",
@@ -2485,5 +2511,33 @@
       "product_family": "Mahsulot oilasi",
       "price_match": "Narx mosligi"
     }
+  },
+  "mannequinTryOn": {
+    "title": "Maneken studiyasi",
+    "subtitle": "Rasmdan olingan tana va ko‘p qatlamli kiyim sinovi",
+    "photoSectionTitle": "Rasmingiz asosidagi maneken",
+    "photoSectionHint": "To‘liq bo‘yli rasm yuklang — nisbatlar qo‘lda kiritmasdan avtomatik aniqlanadi.",
+    "uploadPhoto": "Rasm yuklash",
+    "takePhoto": "Kamera",
+    "analyzingPhoto": "Aniqlanmoqda...",
+    "offlineFallbackNotice": "Tahlil serveri oflayn — tana profilingiz asosida taxminiy nisbat ishlatilmoqda.",
+    "deriveSuccessNotice": "Maneken rasmdan avtomatik yaratildi ({{elapsed}} ms).",
+    "deriveFailed": "Bu rasmdan maneken aniqlanmadi. Aniqroq rasm yuklab ko‘ring.",
+    "privacyRetainOn": "Maxfiylik: asl rasmni saqlash tana profilida yoqilgan.",
+    "privacyRetainOff": "Maxfiylik: asl rasm tahlildan so‘ng darhol o‘chiriladi.",
+    "landmarks": "Nuqtalar",
+    "viewingComposite": "HD natija",
+    "viewingLive": "Jonli maneken",
+    "unknownsTitle": "Tahlil eslatmalari",
+    "renderingComposite": "HD obraz yaratilmoqda...",
+    "renderComposite": "HD obrazni manekenda ko‘rish",
+    "compositeLatency": "{{ms}} ms da tayyor · Qatlamlar: {{z}}",
+    "outfitSlotsTitle": "Kiyim qatlamlari",
+    "selectedCount": "{{count}} ta tanlangan",
+    "selectAtLeastOne": "Manekenda ko‘rish uchun kamida bitta kiyim tanlang.",
+    "noRemoteGarments": "Namuna buyumlar jonli ko‘rish uchun; HD server natijasi uchun garderob yoki katalogdan tanlang.",
+    "renderFailed": "HD server tasviri vaqtincha mavjud emas; jonli maneken faol.",
+    "fitEmpty": "Tana profilingizga moslikni ko‘rish uchun yuqoridan kiyim tanlang.",
+    "seedProxyNote": "Toifa bo‘yicha standart o‘lcham asosida baholandi (brend jadvali noma’lum)."
   }
 }

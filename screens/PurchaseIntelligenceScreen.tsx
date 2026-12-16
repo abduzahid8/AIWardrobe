@@ -795,6 +795,20 @@ export default function PurchaseIntelligenceScreen() {
               />
             </View>
             {button(t('purchase.runCheck', 'Run BuyCheck'), check)}
+            {button(t('purchase.tryOnMannequin', 'Try on mannequin'), () => {
+              navigation.navigate('MannequinTryOn', {
+                initialItems: [{
+                  id: candidate.id,
+                  name: candidate.name,
+                  brand: candidate.brand,
+                  imageUrl: candidate.imageUrl,
+                  garmentType: candidate.garmentType,
+                  category: candidate.category,
+                  sizeLabel: size || undefined,
+                }],
+                sourceScreen: 'PurchaseIntelligence',
+              });
+            }, 'try-on-mannequin')}
             {button(t('purchase.save', 'Save this product locally'), () =>
               run(() => privateStore.saveCandidate(candidate))
             )}

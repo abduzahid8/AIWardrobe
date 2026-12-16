@@ -685,6 +685,24 @@ const DailyOutfitSection = React.memo(({
           >
             <Ionicons name="paper-plane-outline" size={22} color={colors.text.primary} />
           </TouchableOpacity>
+          <TouchableOpacity
+            testID="homeDailyTryOnMannequinBtn"
+            style={styles.actionIconButton}
+            hitSlop={ACTION_ICON_HIT_SLOP}
+            disabled={!hasTopCard}
+            onPress={() => {
+              if (!hasTopCard) return;
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+              navigation.navigate('MannequinTryOn', {
+                initialItems: topCollageItems,
+                sourceScreen: 'Home',
+              });
+            }}
+            accessibilityLabel={t('home.tryOnMannequin', 'Try on mannequin')}
+            accessibilityRole="button"
+          >
+            <Ionicons name="body-outline" size={21} color={hasTopCard ? colors.text.primary : colors.text.tertiary} />
+          </TouchableOpacity>
         </View>
         <TouchableOpacity
           style={[buyButtonStyle, !hasTopCard && styles.createAvatarButtonDisabled]}
@@ -1356,6 +1374,24 @@ const HomeScreen = () => {
                     )}
                     <ScaledText style={[styles.addButtonText, isAdded && styles.addedButtonText]}>
                       {isAdding ? t('home.addingToWardrobe') : isAdded ? t('common.added') : t('home.addToCloset')}
+                    </ScaledText>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    testID={`homeEssentialTryOn-${item.id}`}
+                    style={styles.essentialTryOnButton}
+                    onPress={() => {
+                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                      navigation.navigate('MannequinTryOn', {
+                        initialItems: [item],
+                        sourceScreen: 'Home',
+                      });
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('home.tryOnMannequin', 'Try on mannequin')}
+                  >
+                    <Ionicons name="body-outline" size={14} color="#173A65" />
+                    <ScaledText style={styles.essentialTryOnText}>
+                      {t('home.tryOnMannequin', 'Try on mannequin')}
                     </ScaledText>
                   </TouchableOpacity>
                 </LiquidGlassCard>
@@ -2225,6 +2261,22 @@ const styles = StyleSheet.create({
   },
   addedButtonText: {
     color: '#FFF',
+  },
+  essentialTryOnButton: {
+    marginTop: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 7,
+    paddingHorizontal: 10,
+    borderRadius: 12,
+    backgroundColor: '#EEF4FF',
+  },
+  essentialTryOnText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#173A65',
   },
   essentialsLoadingBlock: {
     alignItems: 'center',

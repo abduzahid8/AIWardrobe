@@ -32,6 +32,7 @@ import accountRoutes from "./routes/account.js";
 import adminRoutes from "./routes/admin.js";
 import bodyProfileRoutes from "./routes/bodyProfiles.js";
 import fitRoutes from "./routes/fit.js";
+import mannequinTryonRoutes from "./routes/mannequinTryon.js";
 // Import middleware
 import { apiLimiter, aiLimiter } from "./middleware/rateLimit.js";
 import { auditLogger } from "./middleware/security.js";
@@ -111,6 +112,9 @@ app.use(auditLogger);
 
 // Authentication routes (has its own rate limiting)
 app.use("/", authRoutes);
+
+// Mannequin derivation & multi-item virtual try-on (/api/mannequin/derive, /api/tryon/render, /try-on)
+app.use("/", mannequinTryonRoutes);
 
 // Clothing item management
 app.use("/clothing-items", clothingRoutes);

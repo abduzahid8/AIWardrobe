@@ -22,7 +22,7 @@
  *     from the try-on screen ("Set up body profile" CTA in Month 2).
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -37,18 +37,23 @@ import {
 import { useTranslation } from 'react-i18next';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import * as ImagePicker from 'expo-image-picker';
 
 import { useBodyProfileStore, selectActiveProfile } from '../store/bodyProfileStore';
 import { BODY_TYPES, BodyTypeId } from '../src/types/bodyTypes';
 import type { BodyProfile, GenderOption, BodyProfileSource } from '../src/types/bodyProfile';
+import type { MannequinSpec } from '../src/types/mannequin';
 import type { RootStackParamList } from '../navigation/types';
 import useAuthStore from '../store/auth';
+import MannequinCanvas from '../src/components/MannequinCanvas';
+import { buildOfflineFallbackMannequinSpec, deriveMannequinFromPhoto } from '../src/services/mannequinService';
 import { colors as themeColors } from '../src/theme';
 
 const GENDERS: GenderOption[] = ['male', 'female', 'other', 'prefer_not_to_say'];
 const HEIGHT_SOURCES: { id: BodyProfileSource; key: string }[] = [
   { id: 'apple_measure', key: 'heightSourceApple' },
   { id: 'manual', key: 'heightSourceManual' },
+  { id: 'photo_mannequin_v1', key: 'heightSourcePhoto' },
 ];
 
 const MEASUREMENT_FIELDS = [
@@ -76,12 +81,15 @@ const BodyProfileScreen: React.FC = () => {
   const setBodyType = useBodyProfileStore((s: ReturnType<typeof useBodyProfileStore.getState>) => s.setBodyType);
   const setGender = useBodyProfileStore((s: ReturnType<typeof useBodyProfileStore.getState>) => s.setGender);
   const setMeasurement = useBodyProfileStore((s: ReturnType<typeof useBodyProfileStore.getState>) => s.setMeasurement);
+  const setMannequinSpec = useBodyProfileStore((s: ReturnType<typeof useBodyProfileStore.getState>) => s.setMannequinSpec);
 
   const [heightCm, setHeightCmLocal] = useState('175');
   const [weight, setWeightLocal] = useState('70');
   const [bodyType, setBodyTypeLocal] = useState<BodyTypeId>('average');
   const [gender, setGenderLocal] = useState<GenderOption>('male');
   const [heightSource, setHeightSourceLocal] = useState<BodyProfileSource>('manual');
+  const [derivedSpec, setDerivedSpec] = useState<MannequinSpec | null>(null);
+  const [derivingPhoto, setDerivingPhoto] = useState(false);
   const [measurements, setMeasurements] = useState<Record<MeasurementKey, string>>({
     shoulderWidth: '',
     chest: '',
@@ -103,6 +111,7 @@ const BodyProfileScreen: React.FC = () => {
     setBodyTypeLocal((activeProfile.bodyType ?? 'average') as BodyTypeId);
     setGenderLocal((activeProfile.gender ?? 'male') as GenderOption);
     setHeightSourceLocal(activeProfile.height.source);
+    setDerivedSpec(activeProfile.mannequinSpec ?? null);
     const m = activeProfile.measurements || {};
     setMeasurements({
       shoulderWidth: m.shoulderWidth ? String(m.shoulderWidth.valueCm) : '',
@@ -116,6 +125,80 @@ const BodyProfileScreen: React.FC = () => {
     setRetainPhoto(activeProfile.privacy?.retainSourcePhoto ?? false);
     setRetainMesh(activeProfile.privacy?.retainMesh ?? true);
   }, [activeProfile?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const previewSpec = useMemo<MannequinSpec>(() => {
+    if (derivedSpec) return derivedSpec;
+    return buildOfflineFallbackMannequinSpec({
+      heightCm: parseFloat(heightCm) || 175,
+      weightKg: parseFloat(weight) || 70,
+      bodyType,
+      gender,
+    });
+  }, [derivedSpec, heightCm, weight, bodyType, gender]);
+
+  const onAutoDeriveFromPhoto = useCallback(async () => {
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (perm.status !== 'granted') {
+        Alert.alert(
+          t('profile.permissionNeeded', { defaultValue: 'Permission Needed' }),
+          t('profile.allowPhotoLibrary', { defaultValue: 'Allow photo library access to select a photo.' }),
+        );
+        return;
+      }
+      const picked = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        quality: 0.9,
+      });
+      if (picked.canceled || !picked.assets?.[0]?.uri) return;
+
+      setDerivingPhoto(true);
+      const res = await deriveMannequinFromPhoto(
+        {
+          photoUri: picked.assets[0].uri,
+          heightCm: parseFloat(heightCm) || undefined,
+          weightKg: parseFloat(weight) || undefined,
+          bodyType,
+          gender,
+          useVlmRefinement: true,
+        },
+        { allowOfflineFallback: true, fallbackToEdgeProxy: true },
+      );
+
+      const spec = res.mannequinSpec;
+      setDerivedSpec(spec);
+      const est = spec.estimatedMeasurementsCm;
+      if (est?.heightCm) setHeightCmLocal(String(Math.round(est.heightCm)));
+      if (spec.bodyType) setBodyTypeLocal(spec.bodyType as BodyTypeId);
+      if (spec.genderPresentation === 'male' || spec.genderPresentation === 'female') {
+        setGenderLocal(spec.genderPresentation);
+      }
+      if (spec.derivationMethod !== 'fallback_default') {
+        setHeightSourceLocal('photo_mannequin_v1');
+      }
+      setMeasurements((prev) => ({
+        ...prev,
+        shoulderWidth: est?.shoulderWidthCm ? String(est.shoulderWidthCm) : prev.shoulderWidth,
+        chest: est?.chestCm ? String(est.chestCm) : prev.chest,
+        waist: est?.waistCm ? String(est.waistCm) : prev.waist,
+        hips: est?.hipsCm ? String(est.hipsCm) : prev.hips,
+        armLength: est?.armLengthCm ? String(est.armLengthCm) : prev.armLength,
+        inseam: est?.inseamCm ? String(est.inseamCm) : prev.inseam,
+      }));
+
+      let profileId = activeProfile?.id;
+      if (!profileId && user?.id) {
+        profileId = createProfile(user.id).id;
+      }
+      if (profileId) {
+        setMannequinSpec(profileId, spec);
+      }
+    } catch (err: any) {
+      Alert.alert(t('common.error'), err?.message ?? 'Photo derivation failed');
+    } finally {
+      setDerivingPhoto(false);
+    }
+  }, [activeProfile?.id, bodyType, createProfile, gender, heightCm, setMannequinSpec, t, user?.id, weight]);
 
   const onSave = useCallback(async () => {
     if (!user?.id) {
@@ -151,7 +234,12 @@ const BodyProfileScreen: React.FC = () => {
       }
       updateProfile(profile.id, {
         privacy: { retainSourcePhoto: retainPhoto, retainMesh },
+        ...(derivedSpec ? { mannequinSpec: derivedSpec } : {}),
       });
+
+      const updatedProfile = useBodyProfileStore.getState().profiles[profile.id];
+      const syncedMeasurements = updatedProfile?.measurements ?? {};
+      const syncedSpec = derivedSpec ?? updatedProfile?.mannequinSpec;
 
       // Mirror to the server (best-effort, don't block the user).
       // Served by the `body-profiles` Edge Function (replaces Express
@@ -166,6 +254,8 @@ const BodyProfileScreen: React.FC = () => {
               weightKg: w,
               bodyType,
               gender,
+              measurements: syncedMeasurements,
+              ...(syncedSpec ? { mannequinSpec: syncedSpec } : {}),
               privacy: { retainSourcePhoto: retainPhoto, retainMesh },
             },
           },
@@ -184,7 +274,7 @@ const BodyProfileScreen: React.FC = () => {
     }
   }, [
     user, activeProfile, heightCm, weight, heightSource, bodyType, gender,
-    measurements, retainPhoto, retainMesh, t, nav,
+    measurements, retainPhoto, retainMesh, derivedSpec, t, nav,
     createProfile, setHeight, setWeight, setBodyType, setGender, setMeasurement, updateProfile,
   ]);
 
@@ -192,6 +282,52 @@ const BodyProfileScreen: React.FC = () => {
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       <Text style={styles.title}>{t('bodyProfile.title')}</Text>
       <Text style={styles.subtitle}>{t('bodyProfile.subtitle')}</Text>
+
+      {/* ── Live Mannequin Preview + Auto-Derive from Photo ───────────── */}
+      <View style={styles.mannequinCard}>
+        <MannequinCanvas
+          testID="bodyProfileMannequinCanvas"
+          mannequinSpec={previewSpec}
+          width={210}
+          height={280}
+          emptyLabel=""
+        />
+        <View style={styles.mannequinMeta}>
+          <Text style={styles.mannequinMetaText}>
+            {previewSpec.bodyType} · {previewSpec.confidence.overall} ({Math.round(previewSpec.confidence.score * 100)}%)
+          </Text>
+          {previewSpec.unknowns.length > 0 ? (
+            <Text style={styles.hint}>{previewSpec.unknowns.join(' · ')}</Text>
+          ) : null}
+        </View>
+        <View style={styles.mannequinActions}>
+          <Pressable
+            testID="bodyProfileDerivePhotoBtn"
+            style={[styles.deriveBtn, derivingPhoto && styles.saveBtnDisabled]}
+            onPress={() => void onAutoDeriveFromPhoto()}
+            disabled={derivingPhoto}
+            accessibilityRole="button"
+          >
+            {derivingPhoto ? (
+              <ActivityIndicator color="#fff" size="small" />
+            ) : (
+              <Text style={styles.deriveBtnLabel}>
+                {t('bodyProfile.autoDerivePhoto', { defaultValue: 'Auto-Derive from Photo' })}
+              </Text>
+            )}
+          </Pressable>
+          <Pressable
+            testID="bodyProfileTryOnBtn"
+            style={styles.tryOnBtn}
+            onPress={() => nav.navigate('MannequinTryOn', { sourceScreen: 'BodyProfile' })}
+            accessibilityRole="button"
+          >
+            <Text style={styles.tryOnBtnLabel}>
+              {t('profile.tryOnMannequin', { defaultValue: 'Try on mannequin' })}
+            </Text>
+          </Pressable>
+        </View>
+      </View>
 
       {/* ── Height ────────────────────────────────────────────────────── */}
       <Text style={styles.sectionLabel}>{t('bodyProfile.height')}</Text>
@@ -406,6 +542,38 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginTop: 28,
   },
+  mannequinCard: {
+    alignItems: 'center',
+    backgroundColor: '#F5F7FC',
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 20,
+    gap: 10,
+  },
+  mannequinMeta: { alignItems: 'center' },
+  mannequinMetaText: { fontSize: 13, fontWeight: '600', color: '#0A1931', textTransform: 'capitalize' },
+  mannequinActions: { flexDirection: 'row', gap: 10, width: '100%' },
+  deriveBtn: {
+    flex: 1,
+    backgroundColor: '#0A1931',
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  deriveBtnLabel: { color: '#fff', fontSize: 13, fontWeight: '600' },
+  tryOnBtn: {
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#0055FF',
+    backgroundColor: '#fff',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tryOnBtnLabel: { color: '#0055FF', fontSize: 13, fontWeight: '600' },
   saveBtnDisabled: { opacity: 0.6 },
   saveLabel: { color: '#fff', fontSize: 16, fontWeight: '600' },
 });

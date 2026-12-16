@@ -1,17 +1,13 @@
 // =============================================================================
-// Virtual Try-On — Deterministic mannequin renderer
+// Mannequin Try-On Edge Proxy
 // =============================================================================
-// The mannequin never changes pose, so garment geometry is rendered
-// deterministically with mannequin-specific anchor boxes and layering rules.
-// This produces stable outfit combinations without regenerating the mannequin.
-//
-// Pipeline per garment step:
-//   1) Remove garment background and crop to garment silhouette.
-//   2) Place it into a category-specific anchor box on the fixed mannequin.
-//   3) Apply deterministic category shaping, shadows, and occlusion rules.
+// Enforces Supabase Auth + per-minute rate limit + authoritative try-on quota
+// (027_authoritative_usage.sql via feature: 'try-on'), then forwards authenticated
+// derive/render requests to the configured Node compute backend.
 // =============================================================================
 
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
+import { enforceRateLimit } from '../_shared/rateLimit.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -19,7 +15,9 @@ const corsHeaders = {
 }
 
 serve(async (req: Request) => {
-  if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
+  if (req.method === 'OPTIONS') {
+    return new Response('ok', { headers: corsHeaders })
+  }
 
   const respond = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), {
@@ -27,9 +25,73 @@ serve(async (req: Request) => {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     })
 
-  return respond({
-    success: false,
-    error: 'This edge function no longer performs deterministic rendering. Use the Node API POST /api/tryon/render which runs mannequin-locked FLUX.1-Kontext-dev via poseAnchoredRender (single-call per outfit).',
-    migration: '/api/tryon/render',
-  }, 410)
+  if (req.method !== 'POST') {
+    return respond({ success: false, error: 'Method not allowed' }, 405)
+  }
+
+  const denied = await enforceRateLimit(req, {
+    feature: 'try-on',
+    limit: 10,
+    headers: corsHeaders,
+  })
+  if (denied) return denied
+
+  const upstreamBase = (
+    Deno.env.get('RENDER_API_URL') ||
+    Deno.env.get('EXPRESS_API_URL') ||
+    ''
+  ).trim().replace(/\/+$/, '')
+
+  if (!upstreamBase) {
+    return respond({
+      success: false,
+      error: 'Mannequin try-on backend is not configured',
+    }, 503)
+  }
+
+  let body: Record<string, unknown>
+  try {
+    body = await req.json()
+  } catch {
+    return respond({ success: false, error: 'Invalid JSON body' }, 400)
+  }
+
+  if (!body || typeof body !== 'object') {
+    return respond({ success: false, error: 'Request body must be a JSON object' }, 400)
+  }
+
+  const action = typeof body.action === 'string' ? body.action.toLowerCase() : ''
+  let targetPath = '/api/tryon/render'
+  if (action === 'derive') {
+    targetPath = '/api/mannequin/derive'
+  } else if (action === 'legacy' || (typeof body.human_image === 'string' && typeof body.garment_image === 'string')) {
+    targetPath = '/try-on'
+  }
+
+  const forwardPayload = { ...body }
+  delete forwardPayload.action
+
+  try {
+    const authHeader = req.headers.get('authorization') || ''
+    const upstreamRes = await fetch(`${upstreamBase}${targetPath}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(authHeader ? { Authorization: authHeader } : {}),
+      },
+      body: JSON.stringify(forwardPayload),
+      signal: AbortSignal.timeout(25000),
+    })
+
+    const text = await upstreamRes.text()
+    return new Response(text, {
+      status: upstreamRes.status,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    })
+  } catch {
+    return respond({
+      success: false,
+      error: 'Upstream mannequin try-on service unavailable',
+    }, 502)
+  }
 })

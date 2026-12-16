@@ -1,5 +1,25 @@
 
 import { NavigatorScreenParams } from '@react-navigation/native';
+import type { GarmentFitIntent, GarmentTryOnInput, TryOnGarmentSlot } from '../src/types/mannequin';
+
+export type MannequinTryOnInputItem = {
+    id?: string;
+    name?: string;
+    image?: string | number;
+    imageUrl?: string;
+    thumbnailUrl?: string;
+    category?: string;
+    subCategory?: string;
+    macroCategory?: string;
+    type?: string;
+    garmentType?: string;
+    slot?: TryOnGarmentSlot;
+    fitIntent?: GarmentFitIntent;
+    tuckPolicy?: 'auto' | 'tucked' | 'untucked';
+    sizeLabel?: string;
+    brand?: string;
+    color?: string;
+};
 
 export type ScannedItem = {
     id?: string;
@@ -73,6 +93,12 @@ export type RootStackParamList = {
     } | undefined;
     OutfitInspo: undefined;
     CreateAvatar: undefined;
+    MannequinTryOn: {
+        initialItems?: MannequinTryOnInputItem[];
+        initialGarments?: GarmentTryOnInput[];
+        sourceScreen?: string;
+        autoOpenPhotoPicker?: boolean;
+    } | undefined;
 
     // Calendar
     Calendar: { initialDate?: string } | undefined;

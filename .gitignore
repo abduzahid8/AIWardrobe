@@ -170,3 +170,8 @@ style_references_private/
 
 # Private staging evidence, probe credentials, env snapshots & cached images
 .private/
+
+# Mannequin try-on evaluation dataset & generated outputs (downloaded/generated locally)
+scripts/mannequin-eval/dataset/
+scripts/mannequin-eval/output/
+scripts/mannequin-v2-bakeoff/output/

@@ -62,39 +62,144 @@ export function generateLocalAnalysis(): AIAnalysisResult[] {
     ];
 }
 
+const NON_RETRYABLE_TRYON_STATUSES = new Set([400, 401, 403, 422, 429]);
+
+function extractStatusAndDetails(error: unknown): {
+    status?: number;
+    message?: string;
+    code?: string;
+} {
+    const errObj = error as {
+        status?: number;
+        code?: string;
+        message?: string;
+        response?: {
+            status?: number;
+            data?: { error?: string; message?: string; code?: string };
+        };
+    } | null;
+    const status = errObj?.response?.status ?? errObj?.status;
+    const data = errObj?.response?.data;
+    return {
+        status: typeof status === 'number' ? status : undefined,
+        message:
+            (typeof data?.error === 'string' && data.error) ||
+            (typeof data?.message === 'string' && data.message) ||
+            (errObj instanceof Error ? errObj.message : undefined),
+        code:
+            (typeof data?.code === 'string' && data.code) ||
+            (typeof errObj?.code === 'string' ? errObj.code : undefined),
+    };
+}
+
+function buildStructuredHttpError(status: number, message?: string, code?: string): Error & {
+    status: number;
+    code?: string;
+    nonRetryable: boolean;
+} {
+    const err = new Error(message || `Virtual try-on failed (HTTP ${status})`) as Error & {
+        status: number;
+        code?: string;
+        nonRetryable: boolean;
+    };
+    err.status = status;
+    if (code) err.code = code;
+    err.nonRetryable = true;
+    return err;
+}
+
 export async function virtualTryOn(
     humanImageBase64: string,
-    garmentImageBase64: string
+    garmentImageBase64: string,
+    options?: {
+        garmentType?: 'upper_body' | 'lower_body' | 'dresses' | 'shoes' | 'top' | 'bottom' | 'dress' | 'layer';
+        description?: string;
+    }
 ): Promise<VirtualTryOnResult> {
     const startTime = Date.now();
+    const payload = {
+        human_image: humanImageBase64,
+        garment_image: garmentImageBase64,
+        description: options?.description ?? 'clothing',
+        ...(options?.garmentType ? { garment_type: options.garmentType } : {}),
+    };
 
-    return withRetry(async () => {
+    const maxRetries = 3;
+    let delayMs = 2000;
+
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+        const headers = await getAuthHeaders();
         try {
             const response = await axios.post(
                 `${API_URL}/try-on`,
+                payload,
                 {
-                    human_image: humanImageBase64,
-                    garment_image: garmentImageBase64,
-                    description: 'clothing',
-                },
-                {
-                    headers: await getAuthHeaders(),
-                    timeout: 120000,
+                    headers,
+                    timeout: 45000,
                 }
             );
 
-            if (response.data.image) {
+            const imageUrl = response.data?.image || response.data?.resultUrl;
+            if (imageUrl) {
                 return {
                     success: true,
-                    imageUrl: response.data.image,
-                    processingTime: Date.now() - startTime,
+                    imageUrl,
+                    processingTime:
+                        typeof response.data?.processingTimeMs === 'number'
+                            ? response.data.processingTimeMs
+                            : Date.now() - startTime,
                 };
             }
             throw new Error('No image returned');
         } catch (error) {
+            const { status, message, code } = extractStatusAndDetails(error);
+
+            if (status && NON_RETRYABLE_TRYON_STATUSES.has(status)) {
+                throw buildStructuredHttpError(status, message, code);
+            }
+
+            const supabaseUrl = Config.supabase?.url || '';
+            const canUseEdgeFallback =
+                Boolean(supabaseUrl) &&
+                !supabaseUrl.includes('placeholder.supabase.co') &&
+                (!status || status >= 500 || status === 404 || status === 410);
+
+            if (canUseEdgeFallback) {
+                try {
+                    const edgeRes = await axios.post(
+                        `${supabaseUrl}/functions/v1/mannequin-tryon`,
+                        { action: 'legacy', ...payload },
+                        { headers, timeout: 45000 }
+                    );
+                    const edgeImageUrl = edgeRes.data?.image || edgeRes.data?.resultUrl;
+                    if (edgeImageUrl) {
+                        return {
+                            success: true,
+                            imageUrl: edgeImageUrl,
+                            processingTime:
+                                typeof edgeRes.data?.processingTimeMs === 'number'
+                                    ? edgeRes.data.processingTimeMs
+                                    : Date.now() - startTime,
+                        };
+                    }
+                } catch (edgeErr) {
+                    const edgeInfo = extractStatusAndDetails(edgeErr);
+                    if (edgeInfo.status && NON_RETRYABLE_TRYON_STATUSES.has(edgeInfo.status)) {
+                        throw buildStructuredHttpError(edgeInfo.status, edgeInfo.message, edgeInfo.code);
+                    }
+                }
+            }
+
+            if (attempt < maxRetries) {
+                await new Promise(resolve => setTimeout(resolve, delayMs));
+                delayMs *= 1.5;
+                continue;
+            }
             handleAPIError(error, 'Virtual try-on');
         }
-    });
+    }
+
+    throw new Error('Virtual try-on failed. Please try again.');
 }
 
 export async function analyzeVideoFrames(

@@ -24,6 +24,7 @@ import {
   createEmptyBodyProfile,
 } from '../src/types/bodyProfile';
 import { GarmentPhysicalProfile } from '../src/types/garment';
+import type { MannequinSpec } from '../src/types/mannequin';
 
 const STORAGE_KEY = 'body-profile-storage-v1';
 const FIT_ENGINE_VERSION = 'fit-engine/v1';
@@ -51,6 +52,7 @@ interface BodyProfileState {
     zone: keyof BodyProfile['measurements'],
     valueCm: number,
   ) => void;
+  setMannequinSpec: (id: string, spec: MannequinSpec) => void;
   setStatus: (id: string, status: BodyProfileStatus) => void;
   deleteProfile: (id: string) => void;
 
@@ -163,6 +165,66 @@ export const useBodyProfileStore = create<BodyProfileState>()(
         get().updateProfile(id, { status });
       },
 
+      setMannequinSpec: (id, spec) => {
+        set((state) => {
+          const existing = state.profiles[id];
+          if (!existing) return state;
+          const now = new Date().toISOString();
+          const est = spec.estimatedMeasurementsCm;
+          const zoneConf = spec.confidence?.perZone;
+          const heightCm = Number.isFinite(est?.heightCm) ? est.heightCm : existing.height.valueCm;
+          const nextGender: GenderOption | undefined =
+            spec.genderPresentation === 'male'
+              ? 'male'
+              : spec.genderPresentation === 'female'
+                ? 'female'
+                : existing.gender;
+          const mkMeasurement = (
+            valueCm: number | undefined,
+            confidence: 'low' | 'medium' | 'high' | undefined,
+            prev?: BodyProfile['measurements'][keyof BodyProfile['measurements']],
+          ) =>
+            Number.isFinite(valueCm) && (valueCm as number) > 0
+              ? {
+                  valueCm: valueCm as number,
+                  confidence: confidence ?? spec.confidence?.overall ?? 'medium',
+                  source: 'photo_mannequin_v1' as const,
+                  updatedAt: now,
+                }
+              : prev;
+
+          return {
+            profiles: {
+              ...state.profiles,
+              [id]: bumpVersion({
+                ...existing,
+                status: 'ready',
+                gender: nextGender,
+                bodyType: spec.bodyType ?? existing.bodyType,
+                height: {
+                  valueCm: heightCm,
+                  confidence: spec.confidence?.overall ?? existing.height.confidence,
+                  source: spec.derivationMethod === 'fallback_default' ? existing.height.source : 'photo_mannequin_v1',
+                  updatedAt: now,
+                },
+                measurements: {
+                  ...existing.measurements,
+                  shoulderWidth: mkMeasurement(est?.shoulderWidthCm, zoneConf?.shoulders, existing.measurements.shoulderWidth),
+                  chest: mkMeasurement(est?.chestCm, zoneConf?.torso, existing.measurements.chest),
+                  waist: mkMeasurement(est?.waistCm, zoneConf?.waistHips, existing.measurements.waist),
+                  hips: mkMeasurement(est?.hipsCm, zoneConf?.waistHips, existing.measurements.hips),
+                  torsoLength: mkMeasurement(est?.torsoLengthCm, zoneConf?.torso, existing.measurements.torsoLength),
+                  armLength: mkMeasurement(est?.armLengthCm, zoneConf?.shoulders, existing.measurements.armLength),
+                  inseam: mkMeasurement(est?.inseamCm, zoneConf?.legs, existing.measurements.inseam),
+                  thigh: mkMeasurement(est?.thighCm, zoneConf?.legs, existing.measurements.thigh),
+                },
+                mannequinSpec: spec,
+              }),
+            },
+          };
+        });
+      },
+
       deleteProfile: (id) => {
         set((state) => {
           const { [id]: _removed, ...rest } = state.profiles;
@@ -204,6 +266,11 @@ export const useBodyProfileStore = create<BodyProfileState>()(
 export function selectActiveProfile(state: BodyProfileState): BodyProfile | undefined {
   if (!state.activeProfileId) return undefined;
   return state.profiles[state.activeProfileId];
+}
+
+/** Return the active body profile's derived MannequinSpec (or undefined). */
+export function selectActiveMannequinSpec(state: BodyProfileState): MannequinSpec | undefined {
+  return selectActiveProfile(state)?.mannequinSpec;
 }
 
 /**

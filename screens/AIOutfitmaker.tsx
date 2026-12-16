@@ -2981,6 +2981,24 @@ const AIOutfitGenerator = () => {
                     </ScaledText>
                   </TouchableOpacity>
                 </View>
+
+                <TouchableOpacity
+                  testID={`stylistMannequinTryOn-${index}`}
+                  activeOpacity={0.85}
+                  style={styles.mannequinTryOnAction}
+                  accessibilityRole="button"
+                  onPress={() =>
+                    navigation.navigate('MannequinTryOn', {
+                      initialItems: outfit.items,
+                      sourceScreen: 'AIOutfit',
+                    })
+                  }
+                >
+                  <Ionicons name="body-outline" size={17} color="#173A65" />
+                  <ScaledText style={styles.mannequinTryOnActionText} minScale={0.7}>
+                    {t('outfitMaker.tryOnMannequin', { defaultValue: 'Try on mannequin' })}
+                  </ScaledText>
+                </TouchableOpacity>
               </View>
             ))}
             {__DEV__ && process.env.EXPO_PUBLIC_STYLIST_DIAGNOSTICS === 'true' ? (() => {
@@ -4321,6 +4339,24 @@ const styles = StyleSheet.create({
     color: '#0A1931',
     fontSize: 13.5,
     fontWeight: '600',
+  },
+  mannequinTryOnAction: {
+    marginTop: 10,
+    height: 42,
+    borderRadius: 14,
+    backgroundColor: '#EEF4FF',
+    borderWidth: 1,
+    borderColor: 'rgba(23,58,101,0.16)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingHorizontal: 14,
+  },
+  mannequinTryOnActionText: {
+    color: '#173A65',
+    fontSize: 13.5,
+    fontWeight: '700',
   },
 
   // ── Calendar Modal Styles ──────────────────────────────────────

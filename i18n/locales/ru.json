@@ -176,7 +176,8 @@
     "dressWarm": "Одевайтесь тепло",
     "itemAddedToWardrobe": "{{itemName}} добавлен в гардероб",
     "addItemToWardrobe": "Добавить {{itemName}} в гардероб",
-    "createOutfitFromWardrobe": "Создать образ из гардероба"
+    "createOutfitFromWardrobe": "Создать образ из гардероба",
+    "tryOnMannequin": "Примерить на манекене"
   },
   "weeklyPlanner": {
     "days": [
@@ -567,7 +568,9 @@
     "developerTools": "Инструменты разработчика",
     "proBadge": "PRO",
     "priceFrom": "от",
-    "goProSubtitle": "Перейдите на Pro: безлимитные образы и премиум-функции"
+    "goProSubtitle": "Перейдите на Pro: безлимитные образы и премиум-функции",
+    "myBodyMannequin": "Моё тело и манекен",
+    "tryOnMannequin": "Примерить на манекене"
   },
   "addOutfit": {
     "title": "Добавить образ",
@@ -900,14 +903,30 @@
     "whyItFlattersYou": "Почему вам это идёт",
     "tryOnLook": "Примерить образ",
     "concepts": {
-      "clean-lines": {"title": "Чистые линии"},
-      "textured-knit": {"title": "Сдержанная фактура трикотажа"},
-      "modern-tailoring": {"title": "Современный тональный образ"},
-      "tailored": {"title": "Строгий образ"},
-      "active": {"title": "Образ для активности"},
-      "ivy-knit": {"title": "Элегантные трикотажные слои"},
-      "soft-tailoring": {"title": "Мягкий силуэт"},
-      "relaxed-layers": {"title": "Свободные слои"},
+      "clean-lines": {
+        "title": "Чистые линии"
+      },
+      "textured-knit": {
+        "title": "Сдержанная фактура трикотажа"
+      },
+      "modern-tailoring": {
+        "title": "Современный тональный образ"
+      },
+      "tailored": {
+        "title": "Строгий образ"
+      },
+      "active": {
+        "title": "Образ для активности"
+      },
+      "ivy-knit": {
+        "title": "Элегантные трикотажные слои"
+      },
+      "soft-tailoring": {
+        "title": "Мягкий силуэт"
+      },
+      "relaxed-layers": {
+        "title": "Свободные слои"
+      },
       "refined-ivy": {
         "title": "Утончённый Ivy",
         "story": "Чёткая линия рубашки, мягкие слои и сдержанная кожаная обувь."
@@ -1024,7 +1043,8 @@
     "viewProductAtStore": "Проверить в магазине",
     "offerCaveatPriceOutdated": "Цена устарела · уточните в магазине",
     "offerCaveatCheckSizeStock": "Уточните размер и наличие в магазине",
-    "offerCaveatVerifyAvailability": "Проверьте наличие в магазине"
+    "offerCaveatVerifyAvailability": "Проверьте наличие в магазине",
+    "tryOnMannequin": "Примерить на манекене"
   },
   "paywall": {
     "verifyingPurchase": "Проверяем покупку",
@@ -1678,7 +1698,8 @@
     "guideLooksTagline": "Откройте образы брендов. Нажмите, чтобы посмотреть бренд в магазине.",
     "guideShopTagline": "Откройте для себя вещи из магазина.",
     "guideTagline": "Нажмите на образ, чтобы купить его.",
-    "featuredLook": "Рекомендуемый образ"
+    "featuredLook": "Рекомендуемый образ",
+    "tryOnMannequin": "Примерить на манекене"
   },
   "camera": {
     "permissionNeeded": "Необходимо разрешение камеры",
@@ -1724,7 +1745,9 @@
     "underweight": "Недостаточный вес",
     "normalWeight": "Нормальный вес",
     "overweight": "Избыточный вес",
-    "obese": "Ожирение"
+    "obese": "Ожирение",
+    "uploadPhotoDerive": "Загрузить фото для манекена",
+    "openTryOn": "Примерка"
   },
   "emailOnboarding": {
     "failedScanReceipts": "Не удалось сканировать чеки. Попробуйте еще раз.",
@@ -2367,7 +2390,9 @@
     "previewMissing": "Добавьте больше мерок для лучшего превью.",
     "selectSize": "Выберите размер",
     "fitPanelTitle": "Посадка",
-    "fitPanelEmpty": "Выберите размер, чтобы увидеть оценку посадки."
+    "fitPanelEmpty": "Выберите размер, чтобы увидеть оценку посадки.",
+    "heightSourcePhoto": "Определён по фото",
+    "autoDerivePhoto": "Определить по фото"
   },
   "homeHeader": {
     "openCalendar": "Open calendar"
@@ -2434,7 +2459,8 @@
       "wardrobe": "Польза для гардероба",
       "lowest-duplicate": "Меньше повторов",
       "missing-piece": "Закрыть пробел"
-    }
+    },
+    "tryOnMannequin": "Примерить на манекене"
   },
   "beta": {
     "report": "Сообщить о результате",
@@ -2485,5 +2511,33 @@
       "product_family": "Семейство товаров",
       "price_match": "Соответствие цены"
     }
+  },
+  "mannequinTryOn": {
+    "title": "Студия манекена",
+    "subtitle": "Пропорции по фото и многослойная примерка",
+    "photoSectionTitle": "Ваш манекен по фото",
+    "photoSectionHint": "Загрузите фото в полный рост — пропорции определятся автоматически без ручного ввода.",
+    "uploadPhoto": "Загрузить фото",
+    "takePhoto": "Камера",
+    "analyzingPhoto": "Анализ...",
+    "offlineFallbackNotice": "Сервер анализа недоступен — используется ориентировочная оценка по профилю тела.",
+    "deriveSuccessNotice": "Манекен построен по фото ({{elapsed}} мс).",
+    "deriveFailed": "Не удалось построить манекен по этому фото. Попробуйте более чёткое фото.",
+    "privacyRetainOn": "Конфиденциальность: сохранение исходного фото включено в профиле тела.",
+    "privacyRetainOff": "Конфиденциальность: исходное фото удаляется сразу после анализа.",
+    "landmarks": "Точки",
+    "viewingComposite": "HD рендер",
+    "viewingLive": "Живой манекен",
+    "unknownsTitle": "Ограничения анализа",
+    "renderingComposite": "Рендеринг образа...",
+    "renderComposite": "Создать HD-образ на манекене",
+    "compositeLatency": "Готово за {{ms}} мс · Слои: {{z}}",
+    "outfitSlotsTitle": "Слои образа",
+    "selectedCount": "Выбрано: {{count}}",
+    "selectAtLeastOne": "Выберите хотя бы один предмет одежды для примерки.",
+    "noRemoteGarments": "Примеры из набора поддерживают живой предпросмотр; выберите вещи из гардероба или каталога для HD-рендера.",
+    "renderFailed": "HD-рендер временно недоступен; живой манекен продолжает работать.",
+    "fitEmpty": "Добавьте вещи выше, чтобы увидеть оценку посадки по вашему профилю тела.",
+    "seedProxyNote": "Оценка по стандартной размерной сетке категории (таблица бренда неизвестна)."
   }
 }

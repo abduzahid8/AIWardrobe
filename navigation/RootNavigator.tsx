@@ -43,6 +43,7 @@ const OutfitCalendarScreen = lazyScreen(() => import("../screens/OutfitCalendarS
 const PaywallScreen = lazyScreen(() => import("../screens/PaywallScreen"));
 const OutfitInspoScreen = lazyScreen(() => import("../screens/OutfitInspoScreen"));
 const CreateAvatarScreen = lazyScreen(() => import("../screens/CreateAvatarScreen"));
+const MannequinTryOnScreen = lazyScreen(() => import("../screens/MannequinTryOnScreen"));
 const MyClosetScreen = lazyScreen(() => import("../screens/MyClosetScreen"));
 const PrivacyPolicyScreen = lazyScreen(() => import("../screens/PrivacyPolicyScreen"));
 const TermsOfServiceScreen = lazyScreen(() => import("../screens/TermsOfServiceScreen"));
@@ -375,6 +376,11 @@ const RootNavigator = () => {
             <Stack.Screen
               name="CreateAvatar"
               component={CreateAvatarScreen}
+              options={{ ...LiquidPresets.rise }}
+            />
+            <Stack.Screen
+              name="MannequinTryOn"
+              component={MannequinTryOnScreen}
               options={{ ...LiquidPresets.rise }}
             />
             <Stack.Screen

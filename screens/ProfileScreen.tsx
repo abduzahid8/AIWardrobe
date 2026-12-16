@@ -1758,6 +1758,12 @@ const ProfileScreen = () => {
           <ScaledText style={styles.groupHeading}>{t('profile.preferencesHeading')}</ScaledText>
           <GlassPanel radius={28}>
             <MenuRow
+              icon="body-outline"
+              label={t('profile.myBodyMannequin', { defaultValue: 'My Body & Mannequin' })}
+              onPress={() => navigation.navigate('BodyProfile')}
+            />
+            <View style={styles.menuSeparator} />
+            <MenuRow
               icon="bag-check-outline"
               label={t('purchase.hubTitle','Shopping & fit intelligence')}
               onPress={() => navigation.navigate('PurchaseIntelligence')}
@@ -2085,6 +2091,38 @@ const ProfileScreen = () => {
                 ) : null}
 
                 <View style={styles.previewActions}>
+                  <PrimaryGradientButton
+                    label={t('profile.tryOnMannequin', { defaultValue: 'Try on mannequin' })}
+                    icon="body-outline"
+                    onPress={() => {
+                      const items = previewLook.isShop
+                        ? [{
+                            id: previewLook.shopItemId || previewLook._id,
+                            name: previewLook.shopName || previewLook.occasion,
+                            image: typeof previewLook.image === 'string' ? previewLook.image : undefined,
+                            brand: previewLook.shopBrand,
+                          }]
+                        : previewLook.isWardrobe
+                          ? [{
+                              id: previewLook.wardrobeItemId || previewLook._id,
+                              name: previewLook.wardrobeName || previewLook.occasion,
+                              image: typeof previewLook.image === 'string' ? previewLook.image : undefined,
+                              category: previewLook.wardrobeCategory,
+                            }]
+                          : previewPieces.map((p, idx) => ({
+                              id: String((p as { id?: unknown }).id ?? `piece-${idx}`),
+                              name: (p as { name?: string }).name,
+                              image: p.image,
+                              category: (p as { category?: string }).category,
+                            }));
+                      setPreviewLook(null);
+                      navigation.navigate('MannequinTryOn', {
+                        initialItems: items,
+                        sourceScreen: 'Profile',
+                      });
+                    }}
+                    style={styles.previewActionButton}
+                  />
                   {previewLook.isShop ? (
                     <SecondaryGlassButton
                       label={t('profile.viewInShop', { defaultValue: 'View in Shop' })}

@@ -71,20 +71,35 @@ export interface ImageGenerationResponse {
     success: boolean;
 }
 
+import type {
+    GarmentPlacement,
+    GarmentTryOnInput,
+    MannequinSpec,
+} from './mannequin';
+
 /**
- * Virtual try-on request
+ * Virtual try-on request (supports legacy single-garment and multi-garment mannequin payloads)
  */
 export interface TryOnRequest {
     human_image: string;
     garment_image: string;
     description?: string;
+    garment_type?: 'upper_body' | 'lower_body' | 'dresses' | 'shoes' | 'top' | 'bottom' | 'dress' | 'layer';
+    mannequinSpec?: MannequinSpec;
+    garments?: GarmentTryOnInput[];
 }
 
 /**
- * Virtual try-on response
+ * Virtual try-on response (preserves legacy `image` field alongside mannequin composite fields)
  */
 export interface TryOnResponse {
     image: string;
+    success?: boolean;
+    resultUrl?: string;
+    mannequinSpec?: MannequinSpec;
+    methodUsed?: string;
+    processingTimeMs?: number;
+    placements?: GarmentPlacement[];
 }
 
 /**

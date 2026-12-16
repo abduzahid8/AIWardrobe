@@ -24,11 +24,14 @@
  * with size-variant support.
  */
 
+import type { MannequinSpec } from './mannequin';
+
 /** Where a measurement came from. */
 export type BodyProfileSource =
   | 'manual'
   | 'apple_measure'
   | 'photo_sam_3d_body'
+  | 'photo_mannequin_v1'
   | 'arkit_height'
   | 'hybrid';
 
@@ -100,6 +103,9 @@ export interface BodyProfile {
     rawOutputUrl?: string;
     version: string;
   };
+
+  // ── Derived Parametric Mannequin Spec (mannequin-spec/v1) ────────────────
+  mannequinSpec?: MannequinSpec;
 
   // ── Privacy ─────────────────────────────────────────────────────────────
   privacy: {

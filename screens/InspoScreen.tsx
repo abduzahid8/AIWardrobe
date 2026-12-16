@@ -327,6 +327,28 @@ const ProductCard = React.memo(({
         <TouchableOpacity accessibilityRole="button" style={{paddingVertical:8}} onPress={()=>purchaseNavigation.navigate('PurchaseIntelligence',{candidateId:item.id,candidate:item.catalogVariants?.find(variant=>variant.id===item.id) || {id:item.id,name:item.name,brand:item.brand,price:item.price,currency:item.currency,imageUrl:item.imageUrl,garmentType:item.garmentType,sourceUrl:item.sourceUrl,source:item.source},intent:'check'})}>
             <ScaledText>{t('purchase.checkBeforeBuy')}</ScaledText>
         </TouchableOpacity>
+        <TouchableOpacity
+            testID={`inspoProductTryOn-${item.id}`}
+            accessibilityRole="button"
+            style={{paddingVertical:6, flexDirection:'row', alignItems:'center', gap:5}}
+            onPress={()=>{
+                const chosen = item.catalogVariants?.find(variant=>variant.id===item.id) || item;
+                purchaseNavigation.navigate('MannequinTryOn',{
+                    initialItems:[{
+                        id: chosen.id,
+                        name: chosen.name,
+                        brand: chosen.brand,
+                        imageUrl: chosen.imageUrl,
+                        garmentType: chosen.garmentType,
+                        category: chosen.category,
+                    }],
+                    sourceScreen:'Inspo',
+                });
+            }}
+        >
+            <Ionicons name="body-outline" size={13} color="#173A65" />
+            <ScaledText style={{fontSize:12, fontWeight:'600', color:'#173A65'}}>{t('inspo.tryOnMannequin')}</ScaledText>
+        </TouchableOpacity>
         {item.catalogVariants && (
             <CatalogVariantPicker variants={item.catalogVariants} selectedId={item.id}
                 onSelect={id => item.familyKey && item.onVariantSelect?.(item.familyKey, id)} />
@@ -1243,6 +1265,37 @@ const InspoScreen = () => {
                         {selectedLook.brand === 'Canali' && selectedLook.products.length > 0 && (
                             <ScaledText style={styles.lookDetailNote}>Canali’s Spring/Summer 2027 preview does not link exact product SKUs to runway looks. These cards use current Canali products matched by type and color. The runway hat is a bucket hat; the current white listing is a baseball cap.</ScaledText>
                         )}
+                        <TouchableOpacity
+                            testID="inspoLookTryOnBtn"
+                            style={[styles.lookDetailLink, { backgroundColor: '#EEF4FF', marginTop: 18 }]}
+                            onPress={() => {
+                                const lookProducts = selectedLook.products.length > 0
+                                    ? selectedLook.products.map((p) => ({
+                                        id: p.id,
+                                        name: p.name,
+                                        imageUrl: p.image_url,
+                                        category: p.category,
+                                    }))
+                                    : selectedLook.image
+                                        ? [{
+                                            id: selectedLook.id,
+                                            name: selectedLook.subtitle || selectedLook.title,
+                                            imageUrl: selectedLook.image,
+                                        }]
+                                        : [];
+                                setSelectedLook(null);
+                                navigation.navigate('MannequinTryOn', {
+                                    initialItems: lookProducts,
+                                    sourceScreen: 'Inspo',
+                                });
+                            }}
+                            accessibilityRole="button"
+                        >
+                            <ScaledText style={[styles.lookDetailLinkText, { color: '#173A65' }]}>
+                                {t('inspo.tryOnMannequin', { defaultValue: 'Try on mannequin' })}
+                            </ScaledText>
+                            <Ionicons name="body-outline" size={18} color="#173A65" />
+                        </TouchableOpacity>
                         <TouchableOpacity style={styles.lookDetailLink} onPress={() => Linking.openURL(selectedLook.linkUrl).catch(() => {})} accessibilityRole="link">
                             <ScaledText style={styles.lookDetailLinkText}>View the brand collection</ScaledText><Ionicons name="arrow-forward" size={18} color="#FFF" />
                         </TouchableOpacity>
