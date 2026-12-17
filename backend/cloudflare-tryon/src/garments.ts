@@ -2,16 +2,18 @@ import basics from './basics.json';
 import { sha256Hex } from './crypto';
 import { InputError, validateGarmentUrl, allowedGarmentHosts } from './ssrf';
 
-const MAX_GARMENT_BYTES = 2 * 1024 * 1024;
+const MAX_GARMENT_BYTES = 8 * 1024 * 1024;
 const APPROVED_CATALOG_PREFIX = 'catalog-tryon/approved/v1/';
 
 export type GarmentCategory = 'bottoms' | 'tops' | 'one-pieces';
+export type GarmentPhotoType = 'flat-lay' | 'model' | 'auto';
 
 export interface RequestedGarment {
   id: string;
   category: GarmentCategory;
   source: 'catalog' | 'user';
   imageUrl: string;
+  garmentPhotoType?: GarmentPhotoType;
 }
 
 export interface ResolvedGarment extends RequestedGarment {
@@ -190,12 +192,20 @@ export async function resolveGarments(
           return verified(garment, digest, () => download(url, headers));
         }
         const path = url.pathname.match(
-          /^\/storage\/v1\/object\/(?:authenticated|sign)\/wardrobe-images\/([^/]+)\/(.+)$/
+          /^\/storage\/v1\/(?:object|render\/image)\/(?:authenticated|sign|public)\/wardrobe-images\/([^/]+)\/(.+)$/
         );
+        let pathOwner = '';
+        if (path) {
+          try {
+            pathOwner = decodeURIComponent(path[1]);
+          } catch {
+            pathOwner = '';
+          }
+        }
         if (
           url.origin !== new URL(env.SUPABASE_URL).origin ||
           !path ||
-          path[1] !== userId ||
+          pathOwner !== userId ||
           /%(?:2f|5c|25|00)/i.test(path[2])
         ) {
           throw new InputError('Expected your own wardrobe photo', 403, 'GARMENT_NOT_OWNED');

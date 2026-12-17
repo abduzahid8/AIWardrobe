@@ -61,14 +61,16 @@ function makeWorkerRenderPayload(body: Record<string, unknown>, idempotencyKey: 
           category: CATEGORY_BY_SLOT[String(garment.slot || '')] || garment.category,
           source: garment.source || 'user',
           imageUrl: garment.imageUrl || garment.imageUri,
-          garmentPhotoType: 'flat-lay',
+          garmentPhotoType: garment.garmentPhotoType || 'flat-lay',
         }))
     : body.garments
   return {
     requestId: body.requestId || idempotencyKey || crypto.randomUUID(),
     mannequinBucketId: bucketId,
+    mode: body.mode === 'personal' ? 'personal' : 'studio',
+    ...(typeof body.personPhotoBase64 === 'string' ? { personPhotoBase64: body.personPhotoBase64 } : {}),
     photoProcessingConsent: body.photoProcessingConsent === true,
-    numTimesteps: body.numTimesteps ?? 20,
+    numTimesteps: body.numTimesteps ?? 16,
     garments,
   }
 }
@@ -156,7 +158,7 @@ serve(async (req: Request) => {
 
   const useDirectWorker =
     Boolean(cloudflareTryonUrl && apiProxySecret) &&
-    (action === 'resolve' || action === 'render' || action === '')
+    (action === 'resolve' || action === 'render' || action === 'derive' || action === '')
 
   if (!useDirectWorker && !upstreamBase) {
     return respond({
@@ -166,20 +168,33 @@ serve(async (req: Request) => {
   }
 
   const readOnly = action === 'resolve'
+  const isDerive = action === 'derive'
   const denied = await enforceRateLimit(req, {
     feature: readOnly ? 'mannequin-resolve' : 'try-on',
     limit: readOnly ? 60 : 10,
-    meterPaidWork: !readOnly,
+    meterPaidWork: false,
     headers: corsHeaders,
   })
   if (denied) return denied
 
   const authHeader = req.headers.get('authorization') || ''
   if (useDirectWorker) {
-    const workerPath = readOnly ? '/v1/mannequin/resolve' : '/v1/tryon/render'
+    const workerPath = readOnly
+      ? '/v1/mannequin/resolve'
+      : isDerive
+        ? '/v1/mannequin/derive'
+        : '/v1/tryon/render'
     const workerPayload = readOnly
       ? { mannequinBucketId: body.mannequinBucketId }
-      : makeWorkerRenderPayload(body, req.headers.get('idempotency-key'))
+      : isDerive
+        ? {
+            genderModel: body.genderModel,
+            photoProcessingConsent: body.photoProcessingConsent === true,
+            photoBase64: body.photoBase64,
+            ...(body.heightCm !== undefined ? { heightCm: body.heightCm } : {}),
+            ...(body.bodyProfileId !== undefined ? { bodyProfileId: body.bodyProfileId } : {}),
+          }
+        : makeWorkerRenderPayload(body, req.headers.get('idempotency-key'))
     const bodyText = JSON.stringify(workerPayload)
     const timestamp = String(Math.floor(Date.now() / 1000))
     const nonce = crypto.randomUUID()

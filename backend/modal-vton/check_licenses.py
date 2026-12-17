@@ -11,7 +11,7 @@ def normalize_name(value):
     return re.sub(r"[-_.]+", "-", value.strip().lower())
 
 
-def inspect_licenses(packages, policy):
+def inspect_licenses(packages, policy, check_required=True):
     failures = []
     platform_exceptions = []
     found = {}
@@ -48,16 +48,18 @@ def inspect_licenses(packages, policy):
             continue
         failures.append(f"unapproved or unknown license: {name} ({license_text or 'empty'})")
 
-    for raw_name, expected_version in policy["required_packages"].items():
-        name = normalize_name(raw_name)
-        if found.get(name) != expected_version:
-            failures.append(f"required distribution {name}=={expected_version} is absent or mismatched")
+    if check_required:
+        for raw_name, expected_version in policy["required_packages"].items():
+            name = normalize_name(raw_name)
+            if found.get(name) != expected_version:
+                failures.append(f"required distribution {name}=={expected_version} is absent or mismatched")
     return failures, sorted(set(platform_exceptions))
 
 
 def main():
     parser = argparse.ArgumentParser(description="Fail closed on unreviewed Modal runtime licenses.")
     parser.add_argument("--policy", type=Path, default=Path(__file__).with_name("license_policy.json"))
+    parser.add_argument("--skip-required", action="store_true", help="Skip required_packages check (for CPU pose image)")
     args = parser.parse_args()
     policy = json.loads(args.policy.read_text())
     result = subprocess.run(
@@ -88,7 +90,7 @@ def main():
                     pass
     except Exception:
         pass
-    failures, platform_exceptions = inspect_licenses(packages, policy)
+    failures, platform_exceptions = inspect_licenses(packages, policy, check_required=not args.skip_required)
     if failures:
         for failure in failures:
             print(f"FAIL: {failure}", file=sys.stderr)

@@ -33,16 +33,30 @@ def install_parser_stub():
 
 
 class PrecomputedPoseModel:
-    def __init__(self):
-        self._pose = None
+    """Provides precomputed person DWPose (and optional garment DWPose for model photos)."""
 
-    def set_pose(self, pose):
-        self._pose = pose
+    def __init__(self):
+        self._person_pose = None
+        self._garment_pose = None
+        self._call_index = 0
+
+    def set_pose(self, person_pose, garment_pose=None):
+        self._person_pose = person_pose
+        self._garment_pose = garment_pose
+        self._call_index = 0
 
     def __call__(self, _image):
-        if self._pose is None:
+        if self._person_pose is None:
             raise RuntimeError("Precomputed DWPose data was not set for this request")
-        return self._pose
+        idx = self._call_index
+        self._call_index += 1
+        if idx == 0:
+            return self._person_pose
+        if self._garment_pose is not None:
+            return self._garment_pose
+        from fashn_vton.dwpose import get_dummy_dw_keypoints
+
+        return get_dummy_dw_keypoints()
 
 
 def create_fashn_pipeline(weights_dir):
