@@ -1108,7 +1108,7 @@ const InspoScreen = () => {
             />
             <View pointerEvents="none" style={styles.backgroundOrbTop} />
             <View pointerEvents="none" style={styles.backgroundOrbBottom} />
-            <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+            <StatusBar barStyle="dark-content" />
             <SafeAreaView style={styles.safeArea} edges={['top']}>
                 {/* Header */}
                 <View style={styles.header}>
@@ -1204,7 +1204,7 @@ const InspoScreen = () => {
                                 keyExtractor={shopListKeyExtractor}
                                 renderItem={renderShopRow}
                                 ListHeaderComponent={shopHeaderElement}
-                                ListFooterComponent={shopFooterElement}
+                                ListFooterComponent={shopFooterElement ?? undefined}
                                 contentContainerStyle={[styles.scrollContent, styles.productsGrid]}
                                 showsVerticalScrollIndicator={false}
                                 keyboardShouldPersistTaps="handled"

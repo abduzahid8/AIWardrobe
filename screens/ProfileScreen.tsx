@@ -1429,8 +1429,6 @@ const ProfileScreen = () => {
   return (
     <View style={styles.container}>
       <StatusBar
-        translucent
-        backgroundColor="transparent"
         barStyle={D.isDark ? 'light-content' : 'dark-content'}
       />
 

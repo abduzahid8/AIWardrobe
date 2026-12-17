@@ -19,7 +19,7 @@ export function recordStartupVisible(): void {
     console.warn('[STARTUP_VISIBLE]', JSON.stringify(result));
     // Benchmark tooling reads this from the simulator container after reveal.
     void import('expo-file-system').then(({ File, Paths }) => {
-      new File(Paths.document, 'startup-timing.json').write(JSON.stringify(result));
+      new File(Paths.document, 'startup-timing.json').writeSync(JSON.stringify(result));
     }).catch(() => undefined);
   }
 }

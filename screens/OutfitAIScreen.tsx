@@ -2,7 +2,7 @@ import { OutfitGenerationFailure } from '../src/services/outfitGenerationFailure
 import { useStylePreferenceStore } from '../store/stylePreferenceStore';
 import { generateOutfitsFromDB } from '../src/services/outfitGenerationService';
 import React, { useState, useRef, useEffect } from 'react';
-import { View, TextInput, TouchableOpacity, StyleSheet, Dimensions, KeyboardAvoidingView, Platform, ScrollView, ActivityIndicator } from 'react-native';
+import { View, TextInput, TouchableOpacity, StyleSheet, Dimensions, KeyboardAvoidingView, Platform, ScrollView, ScrollViewInstance, ActivityIndicator } from 'react-native';
 import { ScaledText } from '../components/ui/ScaledText';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -285,7 +285,7 @@ const OutfitAIScreen = () => {
     const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
     // Soft gate: page stays open — Send redirects to Paywall when trial expired.
     const { requireFeature } = useSubscriptionGate();
-    const scrollViewRef = useRef<ScrollView>(null);
+    const scrollViewRef = useRef<ScrollViewInstance>(null);
     const scrollTimeoutRef = useRef<NodeJS.Timeout | null>(null);
     const [message, setMessage] = useState('');
     const [messages, setMessages] = useState<ChatMessage[]>([

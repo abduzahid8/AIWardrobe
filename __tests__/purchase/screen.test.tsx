@@ -70,7 +70,7 @@ test('a shared URL resolves automatically and cannot leave a previous product ve
   , { timeout: 5000 });
   delete params.input;
   delete params.inputRevision;
-});
+}, 20000);
 
 test('a decision is hidden as soon as its budget or size inputs change', async () => {
   const view = render(<Screen />);

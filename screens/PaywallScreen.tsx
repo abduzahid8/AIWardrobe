@@ -259,7 +259,7 @@ const PaywallScreen = () => {
 
     return (
         <View style={styles.screen}>
-            <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
+            <StatusBar barStyle="light-content" />
             {/* PERF: basic_outfit_1.png is 2.8MB — decode scaled, no fade (avoids
                 full-res GPU upload jank on Paywall open). TODO: compress to
                 WebP <300KB via expo-optimize/sharp. */}

@@ -10,7 +10,7 @@ jest.mock('expo-constants', () => ({
   default: { expoConfig: { version: '3.0.2' } },
 }));
 test('feedback requires an explicit helpful choice, reviews before sharing, and discards on account change', () => {
-  const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: Share.sharedAction });
+  const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: Share.sharedAction, activityType: undefined });
   const view = render(
     <BetaFeedbackButton feature="buycheck" diagnostics={{ requestId: 'req-safe' }} />
   );

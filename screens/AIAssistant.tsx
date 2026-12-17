@@ -1,6 +1,6 @@
 import { getBudgetRates } from '../src/services/budgetRates';
 import { budgetFxContext } from '../backend/supabase/functions/_shared/budgetFx';
-import { ActivityIndicator, Linking, ScrollView, StyleSheet, TextInput, TouchableOpacity, View, Alert, KeyboardAvoidingView, Platform,  } from 'react-native'
+import { ActivityIndicator, Linking, ScrollView, ScrollViewInstance, StyleSheet, TextInput, TouchableOpacity, View, Alert, KeyboardAvoidingView, Platform,  } from 'react-native'
 import { ScaledText } from '../components/ui/ScaledText';
 import { SafeAreaView } from "react-native-safe-area-context";
 import React, { useState, useEffect, useRef } from "react";
@@ -39,7 +39,7 @@ const AIAssistant = () => {
   const { requireFeature } = useSubscriptionGate();
   const wardrobeItems = useWardrobeStore((s) => s.items);
   const shopItems = useShopCatalogStore((s) => s.items);
-  const scrollViewRef = useRef<ScrollView>(null);
+  const scrollViewRef = useRef<ScrollViewInstance>(null);
   const [query, setQuery] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [selectedStyleId, setSelectedStyleId] = useState<string | null>(null);
