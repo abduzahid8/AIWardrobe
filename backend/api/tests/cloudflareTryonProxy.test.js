@@ -51,7 +51,7 @@ describe('Cloudflare try-on proxy', () => {
     expect(
       makeWorkerPayload(
         {
-          mannequinSpec: { version: '3d_v1', mannequinBucketId: 'f_h1_sh1_wt1_b1' },
+          mannequinSpec: { version: '3d_v1', mannequinBucketId: 'm_h1_sh1_wt1_b1' },
           garments: [
             {
               id: 'outerwear',
@@ -64,8 +64,8 @@ describe('Cloudflare try-on proxy', () => {
         {},
       ),
     ).toMatchObject({
-      mannequinBucketId: 'f_h1_sh1_wt1_b1',
-      garments: [{ id: 'outerwear', category: 'tops', imageUrl: 'https://images.example.com/cardigan.png' }],
+      mannequinBucketId: 'm_h1_sh1_wt1_b1',
+      garments: [{ id: 'outerwear', category: 'layer', imageUrl: 'https://images.example.com/cardigan.png' }],
     });
     expect(
       makeWorkerPayload(
@@ -84,14 +84,20 @@ describe('Cloudflare try-on proxy', () => {
   });
 });
 
-test('one active outerwear top replaces a shirt and studio shoes remain fixed', () => {
+test('forwards all 4 slots (top, bottom, layer, shoes) without dropping top or shoes', () => {
   const slots = ['top','bottom','shoes','layer'];
   const payload = makeWorkerPayload({ garments: slots.map(slot => ({ slot, id: slot, imageUri: 'https://images.example.com/item.png' })) });
-  expect(payload.garments.map(g => [g.id, g.category])).toEqual([['bottom','bottoms'],['layer','tops']]);
+  expect(payload.numTimesteps).toBe(12);
+  expect(payload.garments.map(g => [g.id, g.category])).toEqual([
+    ['top', 'tops'],
+    ['bottom', 'bottoms'],
+    ['shoes', 'shoes'],
+    ['layer', 'layer'],
+  ]);
 });
 
 test('canonicalizes base URLs, resolves views and preserves 429 reason codes', async () => {
-  const bucket = 'f_h0_sh1_wt1_b1';
+  const bucket = 'm_h0_sh1_wt1_b1';
   const proxy = createCloudflareTryonProxy({
     workerUrl:'https://tryon.example.test', proxySecret:'proxy-secret',
     fetchImpl: async (url, {body}) => {

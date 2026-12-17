@@ -248,4 +248,61 @@ def test_signed_continuation_never_dispatches_new_inference():
         raw, signed_headers(raw), "test-secret", lambda _: pytest.fail("must not dispatch"),
         ReplayWindow(), now=1_700_000_000, poll_fn=poll,
     )
+    assert telemetry["passes"][0]["category"] == "tops"
     assert telemetry["requestId"] == "original"
+
+
+def test_four_slot_outfit_ordering_and_layer_shoes_execution():
+    data = payload()
+    data.pop("numTimesteps", None)
+    data["garments"] = [
+        {"category": "shoes", "garmentPhotoType": "flat-lay", "imageBase64": image_b64((90, 60, 40))},
+        {"category": "layer", "garmentPhotoType": "flat-lay", "imageBase64": image_b64((20, 30, 50))},
+        {"category": "tops", "garmentPhotoType": "flat-lay", "imageBase64": image_b64((245, 245, 245))},
+        {"category": "bottoms", "garmentPhotoType": "flat-lay", "imageBase64": image_b64((110, 80, 60))},
+    ]
+    validated = validate_payload(data)
+    assert validated["numTimesteps"] == 12
+    assert [g[0] for g in validated["garments"]] == ["bottoms", "tops", "layer", "shoes"]
+
+    calls = []
+
+    class FakePipeline:
+        class Pose:
+            def set_pose(self, value):
+                calls.append(("pose", value))
+
+        pose_model = Pose()
+
+        def __call__(self, **kwargs):
+            calls.append((kwargs["category"], kwargs["segmentation_free"], kwargs["garment_photo_type"]))
+            return type("Output", (), {"images": [Image.new("RGB", (32, 64), (100, 100, 100))]})()
+
+    out_img, timings = render_outfit(FakePipeline(), validated)
+    assert out_img.size == (32, 64)
+    assert [c[0] for c in calls if c[0] != "pose"] == ["bottoms", "tops", "tops"]
+    assert [t["category"] for t in timings] == ["bottoms", "tops", "layer", "shoes"]
+
+
+def test_rejects_removed_female_and_personal_with_410():
+    for mutator in [
+        lambda d: d.update(mannequinBucketId="f_h1_sh1_wt1_b1"),
+        lambda d: d.update(mode="personal"),
+        lambda d: d.update(action="derive"),
+    ]:
+        data = payload()
+        mutator(data)
+        with pytest.raises(ContractError) as exc_info:
+            validate_payload(data)
+        assert exc_info.value.status_code == 410
+
+
+def test_one_piece_allows_layer_and_shoes():
+    data = payload()
+    data["garments"] = [
+        {"category": "one-pieces", "garmentPhotoType": "flat-lay", "imageBase64": image_b64((10, 20, 30))},
+        {"category": "layer", "garmentPhotoType": "flat-lay", "imageBase64": image_b64((20, 30, 40))},
+        {"category": "shoes", "garmentPhotoType": "flat-lay", "imageBase64": image_b64((50, 40, 30))},
+    ]
+    validated = validate_payload(data)
+    assert [g[0] for g in validated["garments"]] == ["one-pieces", "layer", "shoes"]

@@ -1,11 +1,23 @@
 {
+  "basic_brown_loafers": {
+    "category": "shoes",
+    "sha256": "6420d406db4ff155ec6d3283e24da6ab77a206f0a08e592218c46609e7b8a2a8"
+  },
   "basic_brown_pants": {
     "category": "bottoms",
     "sha256": "b89e34d53a70406a3b20558300c75a81119aa5887033b638df9f08175dc1dcf7"
   },
   "basic_cardigan": {
-    "category": "tops",
+    "category": "layer",
     "sha256": "8a5dd81fb0eb47c27dab6bb6404f36a4ae73f39eb75231b812d5139065dcb0bf"
+  },
+  "basic_grey_loafers": {
+    "category": "shoes",
+    "sha256": "602480d2ecb71529134157c0e0b1b76314c9dc16f49e975a809285e7ac5136f6"
+  },
+  "basic_navy_jacket": {
+    "category": "layer",
+    "sha256": "31b94590e9009d3f731d3f7a60d4cc35e5a7792660500e983e40d48e933e54b4"
   },
   "basic_polo_argyle": {
     "category": "tops",
@@ -23,6 +35,10 @@
     "category": "tops",
     "sha256": "900c021b73ec61808c75caf60c93c7c56f605f8d77dfdbb5df0324cc6147790f"
   },
+  "basic_white_sneakers": {
+    "category": "shoes",
+    "sha256": "dde1b6aab1b16f993e6706b8a37361f6ae624402889047ce5839b093ef2701c9"
+  },
   "basic_white_trousers": {
     "category": "bottoms",
     "sha256": "7932f7617abac3c15b7aee6ab35f2c59eead8592327b042394ca596b1b26e45f"
@@ -32,7 +48,7 @@
     "sha256": "6ab2bb7ae1af1b9e061c747a4bb013706d018d297faab883fc22213d1a75ae2c"
   },
   "basic_zip_hoodie": {
-    "category": "tops",
+    "category": "layer",
     "sha256": "b0c9d7128f28255b4fa38ae21b087a7cb7d574d5f111c0b3a359995cb70acd2b"
   }
 }

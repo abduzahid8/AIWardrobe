@@ -34,14 +34,13 @@ function request(action) {
   return new Request('https://project.example.test/functions/v1/mannequin-tryon', {
     method: 'POST',
     headers: { authorization: 'Bearer fixture', 'idempotency-key': 'one-request' },
-    body: JSON.stringify({ action, mannequinBucketId: 'f_h1_sh1_wt1_b1' }),
+    body: JSON.stringify({ action, mannequinBucketId: 'm_h1_sh1_wt1_b1' }),
   });
 }
 test.each([
   ['resolve', '/api/mannequin/resolve', false],
-  ['derive', '/api/mannequin/derive', true],
-  ['legacy', '/try-on', true],
-  ['render', '/api/tryon/render', true],
+  ['legacy', '/try-on', false],
+  ['render', '/api/tryon/render', false],
 ])(
   'Edge %s forwards the caller, metering choice, request ID and upstream status once',
   async (action, path, meterPaidWork) => {
@@ -51,7 +50,7 @@ test.each([
     expect(enforceRateLimit).toHaveBeenCalledWith(
       input,
       expect.objectContaining({
-        feature: meterPaidWork ? 'try-on' : 'mannequin-resolve',
+        feature: action === 'resolve' ? 'mannequin-resolve' : 'try-on',
         meterPaidWork,
       })
     );
@@ -62,7 +61,7 @@ test.each([
       Authorization: 'Bearer fixture',
       'Idempotency-Key': 'one-request',
     });
-    expect(JSON.parse(options.body)).toEqual({ mannequinBucketId: 'f_h1_sh1_wt1_b1' });
+    expect(JSON.parse(options.body)).toEqual({ mannequinBucketId: 'm_h1_sh1_wt1_b1' });
     expect(response.status).toBe(429);
     expect(await response.json()).toEqual({ code: 'DAILY_QUOTA_EXCEEDED' });
   }
@@ -101,6 +100,8 @@ test('Edge direct worker mode signs HMAC payload, normalizes garments, and retur
       photoProcessingConsent: true,
       garments: [
         { id: 'basic_white_tshirt', slot: 'top', source: 'catalog', imageUri: 'asset://basic_white_tshirt' },
+        { id: 'basic_navy_jacket', slot: 'layer', source: 'catalog', imageUri: 'asset://basic_navy_jacket' },
+        { id: 'basic_brown_pants', slot: 'bottom', source: 'catalog', imageUri: 'asset://basic_brown_pants' },
         { id: 'shoes_1', slot: 'shoes', source: 'catalog', imageUri: 'https://example.test/shoes.png' },
       ],
     }),
@@ -117,9 +118,12 @@ test('Edge direct worker mode signs HMAC payload, normalizes garments, and retur
     requestId: 'req-123',
     mannequinBucketId: 'm_h1_sh1_wt1_b1',
     photoProcessingConsent: true,
-    numTimesteps: 20,
+    numTimesteps: 12,
     garments: [
       { id: 'basic_white_tshirt', category: 'tops', source: 'catalog', imageUrl: 'asset://basic_white_tshirt', garmentPhotoType: 'flat-lay' },
+      { id: 'basic_navy_jacket', category: 'layer', source: 'catalog', imageUrl: 'asset://basic_navy_jacket', garmentPhotoType: 'flat-lay' },
+      { id: 'basic_brown_pants', category: 'bottoms', source: 'catalog', imageUrl: 'asset://basic_brown_pants', garmentPhotoType: 'flat-lay' },
+      { id: 'shoes_1', category: 'shoes', source: 'catalog', imageUrl: 'https://example.test/shoes.png', garmentPhotoType: 'flat-lay' },
     ],
   });
   expect(await res.json()).toEqual({
@@ -127,4 +131,23 @@ test('Edge direct worker mode signs HMAC payload, normalizes garments, and retur
     resultImage: workerRes.resultUrl,
     image: workerRes.resultUrl,
   });
+});
+
+test('Edge returns 410 Gone on derive, personal mode, and female buckets', async () => {
+  const { handle, upstream } = setup(null);
+  for (const body of [
+    { action: 'derive', mannequinBucketId: 'm_h1_sh1_wt1_b1' },
+    { action: 'render', mode: 'personal', mannequinBucketId: 'm_h1_sh1_wt1_b1' },
+    { action: 'render', mannequinBucketId: 'f_h1_sh1_wt1_b1' },
+  ]) {
+    const res = await handle(
+      new Request('https://project.example.test/functions/v1/mannequin-tryon', {
+        method: 'POST',
+        headers: { authorization: 'Bearer fixture', 'idempotency-key': 'req-410' },
+        body: JSON.stringify(body),
+      })
+    );
+    expect(res.status).toBe(410);
+  }
+  expect(upstream).not.toHaveBeenCalled();
 });

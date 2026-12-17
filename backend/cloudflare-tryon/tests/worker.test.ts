@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { applyD1Migrations } from 'cloudflare:test';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { clearAuthCache } from '../src/auth';
 import worker from '../src/index';
 import { signHmac, hmacMessage, verifyHmac } from '../src/crypto';
 import { callModal } from '../src/modalClient';
@@ -42,6 +43,10 @@ async function signedRequest(path: string, value: unknown, includeBearer = true)
   if (includeBearer) headers.set('authorization', 'Bearer test-user-token');
   return new Request(`https://tryon.example.test${path}`, { method: 'POST', headers, body: rawBody });
 }
+
+beforeEach(() => {
+  clearAuthCache();
+});
 
 function installSupabaseMock(): void {
   vi.stubGlobal(
@@ -266,6 +271,7 @@ it('rejects expired trials and unapproved catalog or cross-user media', async ()
     vi.fn(async () => Response.json({ id: USER_ID, tier: 'free', trial_started_at: '2020-01-01' }))
   );
   expect((await worker.fetch(await signedRequest(route, makeInput()), testEnv())).status).toBe(403);
+  clearAuthCache();
   installSupabaseMock();
   for (const garment of [
     { ...top, source: 'catalog' },
@@ -276,7 +282,8 @@ it('rejects expired trials and unapproved catalog or cross-user media', async ()
       403
     );
   }
-  expect(fetch).toHaveBeenCalledTimes(6);
+  // 2 auth calls on first iteration (cached for remaining 2) + 1 from expired-trial check
+  expect(fetch).toHaveBeenCalledTimes(3);
 });
 
 it('returns a real HTTP 429 from the handler without dispatching beyond the configured daily cap', async () => {
@@ -401,7 +408,7 @@ it('uses the actual bank filename, owner RLS, mixed private cache and zero-charg
   });
   expect(dispatches).toBe(1);
   const retrieve = async () =>
-    worker.fetch(new Request(resultUrl, { headers: { authorization: 'Bearer token' } }), testEnv());
+    worker.fetch(new Request(resultUrl, { headers: { authorization: `Bearer token-${owner}` } }), testEnv());
   expect((await retrieve()).status).toBe(200);
   owner = crypto.randomUUID();
   expect((await retrieve()).status).toBe(404);
@@ -545,4 +552,60 @@ it('hourly scheduled handler reaps expired reservations', async () => {
   await worker.scheduled(controller, testEnv(), ctx);
   await Promise.all(waits);
   expect((await getRequest(env.DB, id))?.status).toBe('rejected');
+});
+
+it('returns 410 Gone for removed personal mode, female buckets, and /v1/mannequin/derive', async () => {
+  installSupabaseMock();
+  const deriveRes = await worker.fetch(
+    await signedRequest('/v1/mannequin/derive', { genderModel: 'male', photoProcessingConsent: true }),
+    testEnv()
+  );
+  expect(deriveRes.status).toBe(410);
+  expect(await deriveRes.json()).toMatchObject({ code: 'FEATURE_REMOVED' });
+
+  const femaleRes = await worker.fetch(
+    await signedRequest('/v1/tryon/render', {
+      requestId: crypto.randomUUID(),
+      mannequinBucketId: 'f_h1_sh1_wt1_b1',
+      photoProcessingConsent: true,
+      garments: [{ id: 'g1', category: 'tops', source: 'user', imageUrl: 'https://images.example.com/a.png' }],
+    }),
+    testEnv()
+  );
+  expect(femaleRes.status).toBe(410);
+
+  const personalRes = await worker.fetch(
+    await signedRequest('/v1/tryon/render', {
+      requestId: crypto.randomUUID(),
+      mannequinBucketId: 'm_h1_sh1_wt1_b1',
+      mode: 'personal',
+      photoProcessingConsent: true,
+      garments: [{ id: 'g1', category: 'tops', source: 'user', imageUrl: 'https://images.example.com/a.png' }],
+    }),
+    testEnv()
+  );
+  expect(personalRes.status).toBe(410);
+});
+
+it('uses HMAC-signed proxyVerifiedAuth to skip duplicate Supabase auth roundtrips and enforces tier', async () => {
+  const fetchSpy = vi.fn(async () => new Response('unexpected', { status: 500 }));
+  vi.stubGlobal('fetch', fetchSpy);
+
+  const denied = await worker.fetch(
+    await signedRequest(
+      '/v1/tryon/render',
+      {
+        requestId: crypto.randomUUID(),
+        mannequinBucketId: 'm_h1_sh1_wt1_b1',
+        photoProcessingConsent: true,
+        proxyVerifiedAuth: { userId: USER_ID, tier: 'free' },
+        garments: [{ id: 'basic_white_tshirt', category: 'tops', source: 'catalog', imageUrl: 'asset://basic_white_tshirt' }],
+      },
+      false
+    ),
+    testEnv()
+  );
+  expect(denied.status).toBe(403);
+  expect(await denied.json()).toMatchObject({ code: 'UPGRADE_REQUIRED' });
+  expect(fetchSpy).not.toHaveBeenCalled();
 });

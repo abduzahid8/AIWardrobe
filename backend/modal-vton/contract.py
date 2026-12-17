@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import base64
 import binascii
 import io
@@ -8,10 +10,10 @@ import uuid
 import numpy as np
 from PIL import Image, ImageFilter, ImageOps, UnidentifiedImageError
 
-BUCKET_ID_RE = re.compile(r"^(?:[mf]_h[0-2]_sh[0-2]_wt[0-2]_b[0-3]|personal)$")
+BUCKET_ID_RE = re.compile(r"^m_h[0-2]_sh[0-2]_wt[0-2]_b[0-3]$")
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_IMAGE_DIMENSION = 4096
-SUPPORTED_CATEGORIES = {"bottoms", "tops", "one-pieces"}
+SUPPORTED_CATEGORIES = {"bottoms", "tops", "layer", "shoes", "one-pieces"}
 SUPPORTED_PHOTO_TYPES = {"flat-lay", "model", "auto"}
 IMAGE_FORMATS = {"JPEG", "PNG", "WEBP"}
 
@@ -30,7 +32,7 @@ class ContractError(ValueError):
         self.status_code = status_code
 
 
-def decode_image(value, field, *, bg_color=(255, 255, 255), max_dim=None, pad_ratio=False):
+def decode_image(value, field, *, bg_color=(255, 255, 255), max_dim=None, pad_ratio=False, preserve_alpha=False):
     if not isinstance(value, str) or not value:
         raise ContractError(f"{field} must be a base64-encoded image")
     if value.startswith("data:"):
@@ -50,21 +52,23 @@ def decode_image(value, field, *, bg_color=(255, 255, 255), max_dim=None, pad_ra
                 raise ContractError(f"{field} must be JPEG, PNG, or WebP")
             if image.width > MAX_IMAGE_DIMENSION or image.height > MAX_IMAGE_DIMENSION:
                 raise ContractError(f"{field} dimensions exceed 4096 pixels")
-            image.verify()
-        with Image.open(io.BytesIO(raw)) as image:
+            image.load()
             image = ImageOps.exif_transpose(image)
-            if "A" in image.getbands() or "transparency" in image.info:
+            has_alpha = "A" in image.getbands() or "transparency" in image.info
+            if preserve_alpha and has_alpha:
+                out = image.convert("RGBA")
+            elif has_alpha:
                 rgba = image.convert("RGBA")
                 background = Image.new("RGB", rgba.size, bg_color)
                 background.paste(rgba, mask=rgba.getchannel("A"))
-                rgb = background
+                out = background
             else:
-                rgb = image.convert("RGB")
-            if max_dim and (rgb.width > max_dim or rgb.height > max_dim):
-                rgb.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
+                out = image.convert("RGB")
+            if max_dim and (out.width > max_dim or out.height > max_dim):
+                out.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
             if pad_ratio:
-                rgb = pad_garment_aspect(rgb)
-            return rgb
+                out = pad_garment_aspect(out)
+            return out
     except (UnidentifiedImageError, Image.DecompressionBombError, OSError, SyntaxError) as exc:
         raise ContractError(f"{field} is not a readable image") from exc
 
@@ -157,18 +161,22 @@ def validate_dwpose(value, bucket_id):
 def validate_payload(payload):
     if not isinstance(payload, dict):
         raise ContractError("JSON request body must be an object")
+    if payload.get("action") == "derive" or payload.get("mode") == "personal":
+        raise ContractError("Personal mode and body derivation have been removed", status_code=410)
     try:
         uuid.UUID(payload.get("requestId", ""))
     except (ValueError, TypeError, AttributeError) as exc:
         raise ContractError("requestId must be a UUID") from exc
     bucket_id = payload.get("mannequinBucketId")
+    if isinstance(bucket_id, str) and (bucket_id.startswith("f_") or bucket_id == "personal"):
+        raise ContractError("Female and personal mannequins have been removed", status_code=410)
     if not isinstance(bucket_id, str) or not BUCKET_ID_RE.fullmatch(bucket_id):
         raise ContractError("mannequinBucketId is invalid")
     if payload.get("photoProcessingConsent") is not True:
         raise ContractError("photoProcessingConsent must be true")
-    steps = payload.get("numTimesteps", 16)
-    if not isinstance(steps, int) or isinstance(steps, bool) or not 12 <= steps <= 20:
-        raise ContractError("numTimesteps must be an integer from 12 to 20")
+    steps = payload.get("numTimesteps", 12)
+    if not isinstance(steps, int) or isinstance(steps, bool) or not 8 <= steps <= 20:
+        raise ContractError("numTimesteps must be an integer from 8 to 20")
     person = decode_image(payload.get("personImageBase64"), "personImageBase64", max_dim=1024)
     person_mask = decode_mask(payload.get("personMaskBase64"), person.size)
     pose_document = payload.get("precomputedDwpose")
@@ -177,8 +185,8 @@ def validate_payload(payload):
     if person.size != pose_size:
         raise ContractError("personImageBase64 dimensions do not match precomputedDwpose")
     garments = payload.get("garments")
-    if not isinstance(garments, list) or not 1 <= len(garments) <= 2:
-        raise ContractError("garments must contain one or two items")
+    if not isinstance(garments, list) or not 1 <= len(garments) <= 4:
+        raise ContractError("garments must contain one to four items")
     normalized = []
     seen = set()
     for item in garments:
@@ -186,26 +194,29 @@ def validate_payload(payload):
             raise ContractError("each garment must be an object")
         category = item.get("category")
         if not isinstance(category, str) or category not in SUPPORTED_CATEGORIES or category in seen:
-            raise ContractError("garments must use unique bottoms, tops, or one-pieces categories")
+            raise ContractError("garments must use unique bottoms, tops, layer, shoes, or one-pieces categories")
         photo_type = item.get("garmentPhotoType", "flat-lay")
         if photo_type not in SUPPORTED_PHOTO_TYPES:
             raise ContractError("garmentPhotoType must be flat-lay, model, or auto")
+        is_shoes = category == "shoes"
         garment_img = decode_image(
             item.get("imageBase64"),
             "garment.imageBase64",
             bg_color=(248, 249, 250),
             max_dim=1024,
-            pad_ratio=True,
+            pad_ratio=not is_shoes,
+            preserve_alpha=is_shoes,
         )
         garment_pose = item.get("garmentPose")
         normalized.append((category, garment_img, photo_type, garment_pose))
         seen.add(category)
-    if "one-pieces" in seen and len(seen) != 1:
+    if "one-pieces" in seen and ("tops" in seen or "bottoms" in seen):
         raise ContractError("one-pieces cannot be combined with separate tops or bottoms")
     seed = payload.get("seed", 42)
     if not isinstance(seed, int) or isinstance(seed, bool) or not 0 <= seed <= 2**32 - 1:
         raise ContractError("seed must be an unsigned 32-bit integer")
-    normalized.sort(key=lambda item: {"bottoms": 0, "tops": 1, "one-pieces": 0}[item[0]])
+    sort_order = {"bottoms": 0, "one-pieces": 0, "tops": 1, "layer": 2, "shoes": 3}
+    normalized.sort(key=lambda item: sort_order[item[0]])
     return {
         "requestId": payload["requestId"],
         "mannequinBucketId": bucket_id,
@@ -275,8 +286,8 @@ def _post_composite_pass(
             | (person_mask == MASK_LEGS)
         )
         out = _composite_regions(out, base_person, preserve_lower, radius=4)
-    elif category == "tops" and "bottoms" in all_categories:
-        # Pass-2 tops after pass-1 bottoms: preserve pass-1 trousers on legs & lower pelvis
+    elif category in ("tops", "layer") and "bottoms" in all_categories:
+        # Pass-2 tops/layer after pass-1 bottoms: preserve pass-1 trousers on legs & lower pelvis
         lower_cut = int(round(briefs_top + 0.35 * (briefs_bot - briefs_top)))
         preserve_bottoms = (
             ((person_mask == MASK_PELVIS_BRIEFS) & (yy >= lower_cut))
@@ -287,43 +298,196 @@ def _post_composite_pass(
     return out
 
 
+def _has_open_front_placket(layer_img: Image.Image) -> bool:
+    """Detect whether a flat-lay jacket/cardigan has an open-front neckline/placket gap."""
+    arr = np.asarray(layer_img.convert("RGB"), dtype=np.int16)
+    h, w = arr.shape[:2]
+    if h < 16 or w < 16:
+        return True
+    # Sample studio background from top-left/top-right corners
+    corners = np.stack([arr[0, 0], arr[0, -1], arr[2, 2], arr[2, -3]], axis=0)
+    bg = np.median(corners, axis=0)
+    center = arr[int(h * 0.14) : int(h * 0.45), int(w * 0.42) : int(w * 0.58)]
+    dist = np.abs(center - bg).max(axis=2)
+    # Also treat near-white/studio-grey (#F0F0F0+) in the upper center collar V as open
+    near_studio = (dist <= 22) | ((center[:, :, 0] > 232) & (center[:, :, 1] > 232) & (center[:, :, 2] > 232))
+    return float(near_studio.mean()) > 0.22
+
+
+def _preserve_inner_placket(
+    layer_out: Image.Image,
+    pass_shirt_img: Image.Image,
+    person_mask: np.ndarray | None,
+    pose: dict | None,
+) -> Image.Image:
+    """Feather-blend inner shirt collar/V-placket back inside M_inner with subtle lapel shadow."""
+    w, h = layer_out.size
+    if pass_shirt_img.size != (w, h):
+        pass_shirt_img = pass_shirt_img.resize((w, h), Image.Resampling.LANCZOS)
+
+    neck_x, neck_y = w * 0.5, h * 0.18
+    shoulder_w = w * 0.28
+    if isinstance(pose, dict):
+        bodies = pose.get("bodies") or {}
+        cand = bodies.get("candidate") or []
+        subset = (bodies.get("subset") or [[]])[0]
+        if len(subset) >= 6:
+            n_idx, rs_idx, ls_idx = int(subset[1]), int(subset[2]), int(subset[5])
+            if 0 <= n_idx < len(cand):
+                neck_x = cand[n_idx][0] * w
+                neck_y = cand[n_idx][1] * h
+            if 0 <= rs_idx < len(cand) and 0 <= ls_idx < len(cand):
+                shoulder_w = max(w * 0.18, abs(cand[ls_idx][0] - cand[rs_idx][0]) * w)
+
+    placket_h = max(16.0, h * 0.08)
+    y_top = max(0, int(round(neck_y)))
+    y_bot = min(h, int(round(neck_y + placket_h)))
+    if y_bot <= y_top + 4:
+        return layer_out
+
+    yy, xx = np.ogrid[:h, :w]
+    t = np.clip((yy - y_top) / max(1.0, float(y_bot - y_top)), 0.0, 1.0)
+    half_w = shoulder_w * (0.14 * (1.0 - 0.72 * t))
+    m_inner = (yy >= y_top) & (yy <= y_bot) & (np.abs(xx - neck_x) <= half_w)
+    if person_mask is not None:
+        m_inner = m_inner & (person_mask == MASK_TORSO)
+    if not m_inner.any():
+        return layer_out
+
+    # Subtle 0.85x lapel shadow just outside M_inner
+    pil_inner = Image.fromarray((m_inner.astype(np.uint8) * 255), mode="L")
+    wide_blur = np.asarray(pil_inner.filter(ImageFilter.GaussianBlur(radius=6)), dtype=np.float32) / 255.0
+    tight_blur = np.asarray(pil_inner.filter(ImageFilter.GaussianBlur(radius=3)), dtype=np.float32) / 255.0
+    lapel_ring = np.clip(wide_blur - tight_blur, 0.0, 1.0)[..., None]
+
+    gen_arr = np.asarray(layer_out, dtype=np.float32)
+    gen_shadowed = gen_arr * (1.0 - 0.15 * lapel_ring)
+    shirt_arr = np.asarray(pass_shirt_img, dtype=np.float32)
+    alpha = tight_blur[..., None]
+    blended = np.clip(alpha * shirt_arr + (1.0 - alpha) * gen_shadowed, 0, 255).astype(np.uint8)
+    return Image.fromarray(blended, mode="RGB")
+
+
+def _single_drape(pipeline, person_img, pose, category, garment_img, photo_type, garment_pose, steps, seed):
+    effective_type = "model" if photo_type == "model" else "flat-lay"
+    if garment_pose is not None:
+        pipeline.pose_model.set_pose(pose, garment_pose=garment_pose)
+    else:
+        pipeline.pose_model.set_pose(pose)
+    fashn_cat = "tops" if category == "layer" else category
+    result = pipeline(
+        person_image=person_img,
+        garment_image=garment_img,
+        category=fashn_cat,
+        garment_photo_type=effective_type,
+        num_samples=1,
+        num_timesteps=steps,
+        seed=seed,
+        segmentation_free=True,
+    )
+    if not getattr(result, "images", None) or len(result.images) != 1:
+        raise RuntimeError("FASHN returned an invalid image batch")
+    return result.images[0].convert("RGB")
+
+
 def render_outfit(pipeline, validated):
     import time
 
+    from footwear import apply_shoes_pass
+
     base_person = validated["personImage"]
     person_mask = validated.get("personMask")
-    all_categories = {g[0] for g in validated["garments"]}
+    pose = validated["pose"]
+    steps = validated["numTimesteps"]
+    seed = validated["seed"]
+    garments = validated["garments"]
+    all_categories = {g[0] for g in garments}
+
     image = base_person
+    pass_bottoms_img = None
+    pass_shirt_img = base_person
     timings = []
-    for index, item in enumerate(validated["garments"]):
-        category, garment, photo_type, garment_pose = item
-        effective_type = "model" if photo_type == "model" else "flat-lay"
+
+    by_cat = {g[0]: g for g in garments}
+
+    # Pass 1: Batched B=2 (bottoms + tops) when both are present and pipeline supports _sample
+    if "bottoms" in by_cat and "tops" in by_cat and hasattr(pipeline, "_sample"):
         started = time.perf_counter()
-        if garment_pose is not None:
-            pipeline.pose_model.set_pose(validated["pose"], garment_pose=garment_pose)
+        batched_ok = False
+        try:
+            from fashn_runtime import batch_drape_pair
+
+            gen_bottoms, gen_tops = batch_drape_pair(
+                pipeline,
+                base_person,
+                pose,
+                [by_cat["bottoms"], by_cat["tops"]],
+                steps,
+                seed,
+            )
+            pass_bottoms_img = _post_composite_pass(
+                gen_bottoms, base_person, base_person, person_mask, "bottoms", all_categories,
+            )
+            image = _post_composite_pass(
+                gen_tops, base_person, pass_bottoms_img, person_mask, "tops", all_categories,
+            )
+            pass_shirt_img = image
+            elapsed_half = round(((time.perf_counter() - started) * 1000) / 2)
+            timings.append({"category": "bottoms", "elapsedMs": elapsed_half, "batched": True})
+            timings.append({"category": "tops", "elapsedMs": elapsed_half, "batched": True})
+            batched_ok = True
+        except Exception as exc:
+            if hasattr(pipeline, "logger"):
+                pipeline.logger.warning("batch_drape_pair failed: %s", exc, exc_info=True)
+            batched_ok = False
+
+        if batched_ok:
+            remaining = [g for g in garments if g[0] not in ("bottoms", "tops")]
         else:
-            pipeline.pose_model.set_pose(validated["pose"])
-        result = pipeline(
-            person_image=image,
-            garment_image=garment,
-            category=category,
-            garment_photo_type=effective_type,
-            num_samples=1,
-            num_timesteps=validated["numTimesteps"],
-            seed=(validated["seed"] + index) % 2**32,
-            segmentation_free=True,
-        )
-        if not getattr(result, "images", None) or len(result.images) != 1:
-            raise RuntimeError("FASHN returned an invalid image batch")
-        prev_image = image
-        generated = result.images[0].convert("RGB")
-        image = _post_composite_pass(
-            generated,
-            base_person,
-            prev_image,
-            person_mask,
-            category,
-            all_categories,
-        )
+            remaining = garments
+    else:
+        remaining = garments
+
+    for index, item in enumerate(remaining):
+        category, garment, photo_type, garment_pose = item
+        started = time.perf_counter()
+        if category == "shoes":
+            image = apply_shoes_pass(
+                image=image,
+                shoe_img=garment,
+                base_person=base_person,
+                pass_bottoms_img=pass_bottoms_img,
+                person_mask=person_mask,
+                pose=pose,
+            )
+        else:
+            generated = _single_drape(
+                pipeline,
+                image,
+                pose,
+                category,
+                garment,
+                photo_type,
+                garment_pose,
+                steps,
+                (seed + index) % 2**32,
+            )
+            prev_image = image
+            image = _post_composite_pass(
+                generated,
+                base_person,
+                pass_bottoms_img if (category in ("tops", "layer") and pass_bottoms_img is not None) else prev_image,
+                person_mask,
+                category,
+                all_categories,
+            )
+            if category == "bottoms":
+                pass_bottoms_img = image
+            elif category == "tops":
+                pass_shirt_img = image
+            elif category == "layer" and "tops" in all_categories and _has_open_front_placket(garment):
+                image = _preserve_inner_placket(image, pass_shirt_img, person_mask, pose)
+
         timings.append({"category": category, "elapsedMs": round((time.perf_counter() - started) * 1000)})
+
     return image, timings

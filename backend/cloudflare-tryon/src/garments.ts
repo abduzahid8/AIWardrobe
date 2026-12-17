@@ -5,7 +5,7 @@ import { InputError, validateGarmentUrl, allowedGarmentHosts } from './ssrf';
 const MAX_GARMENT_BYTES = 8 * 1024 * 1024;
 const APPROVED_CATALOG_PREFIX = 'catalog-tryon/approved/v1/';
 
-export type GarmentCategory = 'bottoms' | 'tops' | 'one-pieces';
+export type GarmentCategory = 'bottoms' | 'tops' | 'layer' | 'shoes' | 'one-pieces';
 export type GarmentPhotoType = 'flat-lay' | 'model' | 'auto';
 
 export interface RequestedGarment {
@@ -164,7 +164,10 @@ export async function resolveGarments(
       const { id, source, imageUrl } = garment;
       if (source === 'catalog' && Object.hasOwn(basics, id)) {
         const basic = basics[id as keyof typeof basics];
-        if (imageUrl !== `asset://${id}` || basic.category !== garment.category) {
+        const categoryMatches =
+          basic.category === garment.category ||
+          (basic.category === 'layer' && garment.category === 'tops');
+        if (imageUrl !== `asset://${id}` || !categoryMatches) {
           throw new InputError('Mismatched first-party SKU', 403, 'CATALOG_RIGHTS_UNVERIFIED');
         }
         return verified(garment, basic.sha256, async () => {

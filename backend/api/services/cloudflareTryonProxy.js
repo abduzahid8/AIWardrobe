@@ -2,8 +2,9 @@ import { createHmac, randomUUID } from 'node:crypto';
 
 const CATEGORY_BY_SLOT = {
   top: 'tops',
-  layer: 'tops',
+  layer: 'layer',
   bottom: 'bottoms',
+  shoes: 'shoes',
   dress: 'one-pieces',
 };
 
@@ -20,23 +21,21 @@ function makeWorkerPayload(payload, { idempotencyKey } = {}) {
     payload.mannequinSpec?.mannequinBucketId ||
     payload.mannequinSpec?.bucketId;
   const items = payload.garments;
-  const hasLayer = Array.isArray(items) && items.some(g => g.slot === 'layer');
   const garments = Array.isArray(items)
-    ? items.filter(g => !['shoes', 'accessory'].includes(g.slot) &&
-        !(hasLayer && g.slot !== 'layer' && (g.slot === 'top' || g.category === 'tops')))
+    ? items.filter(g => g.slot !== 'accessory')
       .map((garment) => ({
         id: garment.id,
         category: CATEGORY_BY_SLOT[garment.slot] || garment.category,
         source: garment.source || 'user',
         imageUrl: garment.imageUrl || garment.imageUri,
-        garmentPhotoType: 'flat-lay',
+        garmentPhotoType: garment.garmentPhotoType || 'flat-lay',
       }))
     : payload.garments;
   return {
     requestId: payload.requestId || idempotencyKey || randomUUID(),
     mannequinBucketId: bucketId,
     photoProcessingConsent: payload.photoProcessingConsent === true,
-    numTimesteps: payload.numTimesteps ?? 20,
+    numTimesteps: payload.numTimesteps ?? 12,
     garments,
   };
 }

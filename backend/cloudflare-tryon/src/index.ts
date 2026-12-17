@@ -1,6 +1,12 @@
-import { authenticateSupabase, AuthError, requirePremiumEntitlement, verifyApiProxy } from './auth';
+import {
+  authenticateSupabase,
+  AuthError,
+  requirePremiumEntitlement,
+  verifyApiProxy,
+  verifyProxyAuthPayload,
+} from './auth';
 import { readBounded, resolveGarments } from './garments';
-import { callModal, callModalDerive, ModalCallError } from './modalClient';
+import { callModal, ModalCallError } from './modalClient';
 import {
   actualRenderCents,
   budgetConfiguration,
@@ -80,15 +86,11 @@ async function resolveMannequinKey(
   env: Env,
   bucketId: string,
   file: string
-): Promise<{ key: string; version: 'studio-male-v2' | 'studio-female-v2' | 'v1' }> {
+): Promise<{ key: string; version: 'studio-male-v2' | 'v1' }> {
   if (bucketId.startsWith('m_')) {
     const v2Key = `mannequins/v2/studio_male/${file}`;
     const v2Head = await env.MANNEQUIN_BANK.head(v2Key);
     if (v2Head) return { key: v2Key, version: 'studio-male-v2' };
-  } else if (bucketId.startsWith('f_')) {
-    const v2Key = `mannequins/v2/studio_female/${file}`;
-    const v2Head = await env.MANNEQUIN_BANK.head(v2Key);
-    if (v2Head) return { key: v2Key, version: 'studio-female-v2' };
   }
   return { key: `mannequins/v1/${bucketId}/${file}`, version: 'v1' };
 }
@@ -97,6 +99,9 @@ async function resolveMannequin(request: Request, env: Env): Promise<Response> {
   const { value } = await readJsonBody(request);
   const body = value as Record<string, unknown>;
   const bucketId = body?.mannequinBucketId;
+  if (typeof bucketId === 'string' && (bucketId.startsWith('f_') || bucketId === 'personal')) {
+    throw new InputError('Female and personal mannequins have been removed', 410, 'FEATURE_REMOVED');
+  }
   if (typeof bucketId !== 'string' || !BUCKET_ID_RE.test(bucketId)) {
     throw new InputError('mannequinBucketId is invalid');
   }
@@ -127,8 +132,12 @@ async function resolveMannequin(request: Request, env: Env): Promise<Response> {
 }
 
 async function mannequinAsset(request: Request, env: Env): Promise<Response> {
-  const match = new URL(request.url).pathname.match(
-    /^\/v1\/mannequin\/assets\/([mf]_h[0-2]_sh[0-2]_wt[0-2]_b[0-3])\/(front_rgb\.png|left34_rgb\.png|right34_rgb\.png|side_rgb\.png|back_rgb\.png)$/
+  const pathname = new URL(request.url).pathname;
+  if (/^\/v1\/mannequin\/assets\/f_/.test(pathname)) {
+    throw new InputError('Female mannequin has been removed', 410, 'FEATURE_REMOVED');
+  }
+  const match = pathname.match(
+    /^\/v1\/mannequin\/assets\/(m_h[0-2]_sh[0-2]_wt[0-2]_b[0-3])\/(front_rgb\.png|left34_rgb\.png|right34_rgb\.png|side_rgb\.png|back_rgb\.png)$/
   );
   if (!match) throw new InputError('Mannequin asset path is invalid', 404, 'NOT_FOUND');
   const { key } = await resolveMannequinKey(env, match[1], match[2]);
@@ -171,13 +180,10 @@ async function cachedCatalog(request: Request, key: string) {
 
 async function getTryOnResult(request: Request, env: Env, userId: string): Promise<Response> {
   const match = new URL(request.url).pathname.match(
-    /^\/v1\/tryon\/results\/(catalog|private)\/([mf]_h[0-2]_sh[0-2]_wt[0-2]_b[0-3]|personal)\/([0-9a-f]{64})\.webp$/
+    /^\/v1\/tryon\/results\/(catalog|private)\/(m_h[0-2]_sh[0-2]_wt[0-2]_b[0-3])\/([0-9a-f]{64})\.webp$/
   );
   if (!match) throw new InputError('Try-on result path is invalid', 404, 'NOT_FOUND');
   const visibility = match[1] as 'catalog' | 'private';
-  if (visibility === 'catalog' && match[2] === 'personal') {
-    throw new InputError('Try-on result path is invalid', 404, 'NOT_FOUND');
-  }
   const key =
     visibility === 'catalog'
       ? resultPath('catalog', match[2], match[3])
@@ -210,37 +216,26 @@ async function renderTryOn(
   existing: ExistingRequest | null
 ): Promise<Response> {
   const input = await parseTryOnInput(value);
-  const isPersonal = input.mode === 'personal';
   const [garments, frontAsset, dwposeAsset, maskAsset] = await Promise.all([
-    resolveGarments(input.garments, env, userId, request.headers.get('authorization')!),
-    isPersonal ? Promise.resolve(null) : resolveMannequinKey(env, input.mannequinBucketId, 'front_rgb.png'),
-    isPersonal ? Promise.resolve(null) : resolveMannequinKey(env, input.mannequinBucketId, 'dwpose.json'),
-    isPersonal ? Promise.resolve(null) : resolveMannequinKey(env, input.mannequinBucketId, 'front_mask.png'),
+    resolveGarments(input.garments, env, userId, request.headers.get('authorization') || ''),
+    resolveMannequinKey(env, input.mannequinBucketId, 'front_rgb.png'),
+    resolveMannequinKey(env, input.mannequinBucketId, 'dwpose.json'),
+    resolveMannequinKey(env, input.mannequinBucketId, 'front_mask.png'),
   ]);
   const usingStudioV2 =
-    !isPersonal &&
-    frontAsset !== null &&
-    dwposeAsset !== null &&
-    (frontAsset.version === 'studio-male-v2' || frontAsset.version === 'studio-female-v2') &&
-    frontAsset.version === dwposeAsset.version;
-  const hasStudioMask =
-    usingStudioV2 &&
-    maskAsset !== null &&
-    (maskAsset.version === 'studio-male-v2' || maskAsset.version === 'studio-female-v2');
+    frontAsset.version === 'studio-male-v2' &&
+    dwposeAsset.version === 'studio-male-v2';
+  const hasStudioMask = usingStudioV2 && maskAsset.version === 'studio-male-v2';
   const mannequinSalt = usingStudioV2
-    ? `${frontAsset.version}${hasStudioMask ? '-mask' : ''}`
-    : isPersonal
-      ? 'personal-v1'
-      : undefined;
-  const resultBucket = isPersonal ? 'personal' : input.mannequinBucketId;
-  const visibility =
-    !isPersonal && garments.every((garment) => garment.source === 'catalog') ? 'catalog' : 'private';
+    ? `studio-male-v3-4slot${hasStudioMask ? '-mask' : ''}`
+    : undefined;
+  const resultBucket = input.mannequinBucketId;
+  const visibility = garments.every((garment) => garment.source === 'catalog') ? 'catalog' : 'private';
   const hash = await cacheKeyFor(
     resultBucket,
     input.numTimesteps,
     garments,
-    mannequinSalt,
-    input.personPhotoSha256
+    mannequinSalt
   );
   const objectKey = cacheObjectKey(visibility, resultBucket, hash, userId);
   const started = Date.now();
@@ -335,18 +330,14 @@ async function renderTryOn(
           imageBytes: await g.loadBytes(),
         }))
       ),
-      isPersonal
-        ? Promise.resolve(input.personPhotoBytes!)
-        : readR2Object(env.MANNEQUIN_BANK, frontAsset!.key, MAX_MANNEQUIN_IMAGE_BYTES),
-      isPersonal
-        ? Promise.resolve(null)
-        : readR2Object(env.MANNEQUIN_BANK, dwposeAsset!.key, MAX_DWPOSE_BYTES),
+      readR2Object(env.MANNEQUIN_BANK, frontAsset.key, MAX_MANNEQUIN_IMAGE_BYTES),
+      readR2Object(env.MANNEQUIN_BANK, dwposeAsset.key, MAX_DWPOSE_BYTES),
       hasStudioMask
-        ? readR2Object(env.MANNEQUIN_BANK, maskAsset!.key, MAX_MANNEQUIN_IMAGE_BYTES).catch(() => undefined)
+        ? readR2Object(env.MANNEQUIN_BANK, maskAsset.key, MAX_MANNEQUIN_IMAGE_BYTES).catch(() => undefined)
         : Promise.resolve(undefined),
     ]);
     let dwpose: unknown = undefined;
-    if (!isPersonal && dwposeBytes) {
+    if (dwposeBytes) {
       try {
         dwpose = JSON.parse(new TextDecoder().decode(dwposeBytes));
       } catch {
@@ -423,45 +414,19 @@ async function renderTryOn(
   }
 }
 
-async function deriveMannequin(request: Request, env: Env, value: unknown): Promise<Response> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new InputError('JSON request body must be an object');
-  }
-  const body = value as Record<string, unknown>;
-  if (body.photoProcessingConsent !== true) {
-    throw new InputError('Explicit photoProcessingConsent is required');
-  }
-  const genderModel = body.genderModel;
-  if (genderModel !== 'male' && genderModel !== 'female') {
-    throw new InputError('genderModel must be male or female');
-  }
-  const photoBase64 = body.photoBase64;
-  if (typeof photoBase64 !== 'string' || !/^data:image\/(jpeg|png|webp);base64,/.test(photoBase64)) {
-    throw new InputError('photoBase64 must be a base64 data URL (JPEG, PNG, or WebP)');
-  }
-  const heightCm =
-    typeof body.heightCm === 'number' && Number.isFinite(body.heightCm) ? body.heightCm : undefined;
-  const { bodySpec } = await callModalDerive(env, { genderModel, photoBase64, heightCm });
-  const bucketId = typeof bodySpec.mannequinBucketId === 'string' ? bodySpec.mannequinBucketId : null;
-  if (bucketId && BUCKET_ID_RE.test(bucketId)) {
-    const base = new URL(request.url);
-    const assetUrl = (file: string) => new URL(`/v1/mannequin/assets/${bucketId}/${file}`, base).toString();
-    bodySpec.mannequinViews = {
-      frontUrl: assetUrl('front_rgb.png'),
-      left34Url: assetUrl('left34_rgb.png'),
-      right34Url: assetUrl('right34_rgb.png'),
-    };
-  }
-  return jsonResponse({ success: true, bodySpec });
-}
-
 async function fetchHandler(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   try {
     if (request.method === 'POST' && url.pathname === '/v1/tryon/render') {
       const { raw, value } = await readJsonBody(request);
       await verifyApiProxy(request, raw, env);
-      const id = (value as { requestId?: unknown })?.requestId;
+      const bodyObj = value as { requestId?: unknown; proxyVerifiedAuth?: unknown };
+      const id = bodyObj?.requestId;
+      const proxyAuth = verifyProxyAuthPayload(bodyObj?.proxyVerifiedAuth);
+      if (proxyAuth) {
+        const existing = typeof id === 'string' && RENDER_ID_RE.test(id) ? await getRequest(env.DB, id) : null;
+        return await renderTryOn(request, env, proxyAuth.id, value, existing);
+      }
       const [user, , existing] = await Promise.all([
         authenticateSupabase(request, env),
         requirePremiumEntitlement(request, env),
@@ -470,10 +435,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       return await renderTryOn(request, env, user.id, value, existing);
     }
     if (request.method === 'POST' && url.pathname === '/v1/mannequin/derive') {
-      const { raw, value } = await readJsonBody(request);
-      await verifyApiProxy(request, raw, env);
-      await Promise.all([authenticateSupabase(request, env), requirePremiumEntitlement(request, env)]);
-      return await deriveMannequin(request, env, value);
+      return jsonResponse({ error: 'Body derivation has been removed', code: 'FEATURE_REMOVED' }, 410);
     }
     if (request.method === 'POST' && url.pathname === '/v1/mannequin/resolve') {
       await authenticateSupabase(request, env);

@@ -17,9 +17,77 @@ const corsHeaders = {
 
 const CATEGORY_BY_SLOT: Record<string, string> = {
   top: 'tops',
-  layer: 'tops',
+  layer: 'layer',
   bottom: 'bottoms',
+  shoes: 'shoes',
   dress: 'one-pieces',
+}
+
+interface VerifiedAuthEntry {
+  userId: string
+  tier: string
+  trialStartedAt: string | null
+  expiresAt: number
+}
+
+const EDGE_AUTH_CACHE_TTL_MS = 60_000
+const EDGE_AUTH_CACHE_MAX = 256
+const edgeAuthCache = new Map<string, VerifiedAuthEntry>()
+
+async function sha256Hex(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('')
+}
+
+async function resolveProxyVerifiedAuth(authHeader: string): Promise<Omit<VerifiedAuthEntry, 'expiresAt'> | undefined> {
+  const supabaseUrl = (Deno.env.get('SUPABASE_URL') || Deno.env.get('SB_URL') || '').trim().replace(/\/+$/, '')
+  const anonKey = (Deno.env.get('SUPABASE_ANON_KEY') || '').trim()
+  if (!supabaseUrl || !anonKey || !/^Bearer\s+\S+$/i.test(authHeader)) return undefined
+
+  const key = await sha256Hex(authHeader)
+  const cached = edgeAuthCache.get(key)
+  if (cached && Date.now() < cached.expiresAt) {
+    edgeAuthCache.delete(key)
+    edgeAuthCache.set(key, cached)
+    return { userId: cached.userId, tier: cached.tier, trialStartedAt: cached.trialStartedAt }
+  }
+
+  try {
+    const [userRes, subRes] = await Promise.all([
+      fetch(`${supabaseUrl}/auth/v1/user`, {
+        headers: { apikey: anonKey, authorization: authHeader },
+        signal: AbortSignal.timeout(5000),
+      }),
+      fetch(`${supabaseUrl}/rest/v1/rpc/get_subscription_status`, {
+        method: 'POST',
+        headers: { apikey: anonKey, authorization: authHeader, 'content-type': 'application/json' },
+        body: '{}',
+        signal: AbortSignal.timeout(5000),
+      }),
+    ])
+    if (!userRes.ok || !subRes.ok) return undefined
+    const userJson = (await userRes.json()) as { id?: unknown }
+    const subRaw = await subRes.json()
+    const sub = (Array.isArray(subRaw) ? subRaw[0] : subRaw) as { tier?: unknown; trial_started_at?: unknown }
+    if (typeof userJson?.id !== 'string' || typeof sub?.tier !== 'string') return undefined
+    const entry: VerifiedAuthEntry = {
+      userId: userJson.id,
+      tier: sub.tier,
+      trialStartedAt: typeof sub.trial_started_at === 'string' ? sub.trial_started_at : null,
+      expiresAt: Date.now() + EDGE_AUTH_CACHE_TTL_MS,
+    }
+    while (edgeAuthCache.size >= EDGE_AUTH_CACHE_MAX) {
+      const oldest = edgeAuthCache.keys().next().value
+      if (oldest !== undefined) edgeAuthCache.delete(oldest)
+      else break
+    }
+    edgeAuthCache.set(key, entry)
+    return { userId: entry.userId, tier: entry.tier, trialStartedAt: entry.trialStartedAt }
+  } catch {
+    return undefined
+  }
 }
 
 async function signWorkerBody(secret: string, timestamp: string, nonce: string, body: string): Promise<string> {
@@ -38,7 +106,11 @@ async function signWorkerBody(secret: string, timestamp: string, nonce: string, 
     .join('')
 }
 
-function makeWorkerRenderPayload(body: Record<string, unknown>, idempotencyKey: string | null) {
+function makeWorkerRenderPayload(
+  body: Record<string, unknown>,
+  idempotencyKey: string | null,
+  proxyVerifiedAuth?: Omit<VerifiedAuthEntry, 'expiresAt'>
+) {
   const mannequinSpec =
     body.mannequinSpec && typeof body.mannequinSpec === 'object'
       ? (body.mannequinSpec as Record<string, unknown>)
@@ -48,14 +120,9 @@ function makeWorkerRenderPayload(body: Record<string, unknown>, idempotencyKey: 
     mannequinSpec?.mannequinBucketId ||
     mannequinSpec?.bucketId
   const rawItems = Array.isArray(body.garments) ? (body.garments as Array<Record<string, unknown>>) : null
-  const hasLayer = Boolean(rawItems?.some((g) => g.slot === 'layer'))
   const garments = rawItems
     ? rawItems
-        .filter(
-          (g) =>
-            !['shoes', 'accessory'].includes(String(g.slot || '')) &&
-            !(hasLayer && g.slot !== 'layer' && (g.slot === 'top' || g.category === 'tops'))
-        )
+        .filter((g) => String(g.slot || '') !== 'accessory')
         .map((garment) => ({
           id: garment.id,
           category: CATEGORY_BY_SLOT[String(garment.slot || '')] || garment.category,
@@ -67,10 +134,9 @@ function makeWorkerRenderPayload(body: Record<string, unknown>, idempotencyKey: 
   return {
     requestId: body.requestId || idempotencyKey || crypto.randomUUID(),
     mannequinBucketId: bucketId,
-    mode: body.mode === 'personal' ? 'personal' : 'studio',
-    ...(typeof body.personPhotoBase64 === 'string' ? { personPhotoBase64: body.personPhotoBase64 } : {}),
     photoProcessingConsent: body.photoProcessingConsent === true,
-    numTimesteps: body.numTimesteps ?? 16,
+    numTimesteps: body.numTimesteps ?? 12,
+    ...(proxyVerifiedAuth ? { proxyVerifiedAuth } : {}),
     garments,
   }
 }
@@ -156,9 +222,18 @@ serve(async (req: Request) => {
     return respond({ success: false, error: 'Invalid action' }, 400)
   }
 
+  const bucketId = typeof body.mannequinBucketId === 'string' ? body.mannequinBucketId : ''
+  if (action === 'derive' || body.mode === 'personal' || bucketId.startsWith('f_') || bucketId === 'personal') {
+    return respond({
+      success: false,
+      error: 'Personal mode, female mannequin, and body derivation have been removed',
+      code: 'FEATURE_REMOVED',
+    }, 410)
+  }
+
   const useDirectWorker =
     Boolean(cloudflareTryonUrl && apiProxySecret) &&
-    (action === 'resolve' || action === 'render' || action === 'derive' || action === '')
+    (action === 'resolve' || action === 'render' || action === '')
 
   if (!useDirectWorker && !upstreamBase) {
     return respond({
@@ -168,7 +243,6 @@ serve(async (req: Request) => {
   }
 
   const readOnly = action === 'resolve'
-  const isDerive = action === 'derive'
   const denied = await enforceRateLimit(req, {
     feature: readOnly ? 'mannequin-resolve' : 'try-on',
     limit: readOnly ? 60 : 10,
@@ -179,22 +253,11 @@ serve(async (req: Request) => {
 
   const authHeader = req.headers.get('authorization') || ''
   if (useDirectWorker) {
-    const workerPath = readOnly
-      ? '/v1/mannequin/resolve'
-      : isDerive
-        ? '/v1/mannequin/derive'
-        : '/v1/tryon/render'
+    const workerPath = readOnly ? '/v1/mannequin/resolve' : '/v1/tryon/render'
+    const proxyVerifiedAuth = readOnly ? undefined : await resolveProxyVerifiedAuth(authHeader)
     const workerPayload = readOnly
       ? { mannequinBucketId: body.mannequinBucketId }
-      : isDerive
-        ? {
-            genderModel: body.genderModel,
-            photoProcessingConsent: body.photoProcessingConsent === true,
-            photoBase64: body.photoBase64,
-            ...(body.heightCm !== undefined ? { heightCm: body.heightCm } : {}),
-            ...(body.bodyProfileId !== undefined ? { bodyProfileId: body.bodyProfileId } : {}),
-          }
-        : makeWorkerRenderPayload(body, req.headers.get('idempotency-key'))
+      : makeWorkerRenderPayload(body, req.headers.get('idempotency-key'), proxyVerifiedAuth)
     const bodyText = JSON.stringify(workerPayload)
     const timestamp = String(Math.floor(Date.now() / 1000))
     const nonce = crypto.randomUUID()

@@ -32,11 +32,6 @@ class PendingRender(Exception):
         self.call_id = call_id
 
 
-class DeriveResponse(Exception):
-    def __init__(self, body_spec):
-        self.body_spec = body_spec
-
-
 class RequestError(ValueError):
     def __init__(self, message, status_code):
         super().__init__(message)
@@ -90,6 +85,11 @@ def get_pipeline():
             volume = globals().get("model_volume")
             if volume is not None:
                 volume.commit()
+            import torch
+
+            if torch.cuda.is_available():
+                torch.backends.cuda.matmul.allow_tf32 = True
+                torch.backends.cudnn.allow_tf32 = True
             from fashn_runtime import create_fashn_pipeline
 
             pipeline = create_fashn_pipeline(WEIGHTS_DIR)
@@ -138,24 +138,8 @@ def process_signed_request(
         raise RequestError(str(exc), 401) from exc
     payload = _json_loads_strict(raw_body)
 
-    if derive_fn and isinstance(payload, dict) and payload.get("action") == "derive":
-        if payload.get("photoProcessingConsent") is not True:
-            raise RequestError("photoProcessingConsent must be true", 400)
-        gender_model = payload.get("genderModel")
-        if gender_model not in ("male", "female"):
-            raise RequestError("genderModel must be male or female", 400)
-        photo_b64 = payload.get("photoBase64")
-        if not isinstance(photo_b64, str) or not photo_b64:
-            raise RequestError("photoBase64 is required", 400)
-        height_cm = payload.get("heightCm")
-        try:
-            body_spec = derive_fn(photo_b64, gender_model, height_cm)
-        except ValueError as exc:
-            raise RequestError(str(exc), 422) from exc
-        except Exception as exc:
-            logging.getLogger("aiwardrobe.modal_vton").exception("Derive failed")
-            raise RequestError("Body spec derivation failed", 502) from exc
-        raise DeriveResponse(body_spec)
+    if isinstance(payload, dict) and (payload.get("action") == "derive" or payload.get("mode") == "personal"):
+        raise RequestError("Personal mode and body derivation have been removed", 410)
 
     started = time.perf_counter()
     if poll_fn and isinstance(payload, dict) and "callId" in payload:
@@ -164,20 +148,6 @@ def process_signed_request(
             raise RequestError("Invalid call ID", 400)
         image, pass_timings, request_id = poll_fn(call_id)
     else:
-        if pose_prep_fn and isinstance(payload, dict):
-            needs_person_pose = (
-                payload.get("mode") == "personal" or not payload.get("precomputedDwpose")
-            )
-            garments = payload.get("garments") if isinstance(payload.get("garments"), list) else []
-            needs_garment_prep = any(
-                isinstance(g, dict) and g.get("garmentPhotoType") in ("auto", "model") and not g.get("garmentPose")
-                for g in garments
-            )
-            if needs_person_pose or needs_garment_prep:
-                try:
-                    payload = pose_prep_fn(payload)
-                except ValueError as exc:
-                    raise RequestError(str(exc), 422) from exc
         try:
             validated = validate_payload(payload)
         except ContractError as exc:
@@ -194,7 +164,7 @@ def process_signed_request(
             raise RequestError("FASHN inference failed", 502) from exc
     output = io.BytesIO()
     try:
-        image.save(output, format="WEBP", quality=90, method=4)
+        image.save(output, format="WEBP", quality=88, method=2)
     except (OSError, ValueError) as exc:
         raise RequestError("FASHN output could not be encoded as WebP", 502) from exc
     telemetry = {
@@ -272,42 +242,8 @@ if modal is not None:
         .run_commands(
             "python /opt/aiwardrobe/check_licenses.py --policy /opt/aiwardrobe/license_policy.json"
         )
-        .add_local_python_source("contract", "security", "fashn_runtime")
+        .add_local_python_source("contract", "security", "fashn_runtime", "footwear")
         .add_local_file(source / "requirements-runtime.txt", "/root/requirements-runtime.txt")
-    )
-
-    pose_image = (
-        modal.Image.debian_slim(python_version="3.11")
-        .apt_install("libgl1", "libglib2.0-0", "curl")
-        .pip_install(
-            "mediapipe==0.10.21",
-            "numpy==1.26.4",
-            "pillow==11.1.0",
-            "fastapi==0.115.8",
-            "pip-licenses==5.0.0",
-        )
-        .run_commands(
-            "mkdir -p /opt/aiwardrobe/models && "
-            f"curl -fsSL '{MEDIAPIPE_MODEL_URL}' -o /opt/aiwardrobe/models/pose_landmarker_heavy.task && "
-            f"echo '{MEDIAPIPE_MODEL_SHA256}  /opt/aiwardrobe/models/pose_landmarker_heavy.task' | sha256sum -c -"
-        )
-        .add_local_file(
-            Path(__file__).with_name("check_licenses.py"),
-            remote_path="/opt/aiwardrobe/check_licenses.py",
-            copy=True,
-        )
-        .add_local_file(
-            Path(__file__).with_name("license_policy.json"),
-            remote_path="/opt/aiwardrobe/license_policy.json",
-            copy=True,
-        )
-        .run_commands(
-            "python /opt/aiwardrobe/check_licenses.py --policy /opt/aiwardrobe/license_policy.json --skip-required"
-        )
-        .add_local_file(stage1_source / "pose_analysis.py", "/opt/aiwardrobe/stage1/pose_analysis.py")
-        .add_local_file(stage1_source / "observable_ratios.py", "/opt/aiwardrobe/stage1/observable_ratios.py")
-        .add_local_file(stage1_source / "bucket_parameters.json", "/opt/aiwardrobe/stage1/bucket_parameters.json")
-        .add_local_python_source("contract", "security", "pose_cpu")
     )
 
     @app.function(image=image, timeout=60)
@@ -319,17 +255,9 @@ if modal is not None:
         assert TryOnPipeline and not Path("/model-cache/fashn-human-parser").exists()
         return "pip-licenses passed, pinned FASHN import passed with parser stub"
 
-    @app.function(image=pose_image, timeout=60)
-    def audit_pose_runtime():
-        check_runtime_licenses(skip_required=True)
-        import mediapipe as mp
-        assert mp.__version__ == "0.10.21"
-        return "mediapipe 0.10.21 Apache-2.0 license check passed"
-
     @app.local_entrypoint()
     def verify():
         print(audit_runtime.remote())
-        print(audit_pose_runtime.remote())
 
     _cls_kwargs = dict(
         image=image,
@@ -362,64 +290,9 @@ if modal is not None:
             result_img, passes = _run_inference(validated, pipeline=self.pipeline)
             return result_img, passes, validated["requestId"]
 
-    @app.function(
-        image=pose_image,
-        cpu=1,
-        memory=1024,
-        timeout=60,
-        max_containers=2,
-        scaledown_window=60,
-    )
-    def derive_body_spec_fn(photo_b64: str, gender_model: str, height_cm=None):
-        from pose_cpu import derive_body_spec
-
-        if photo_b64.startswith("data:"):
-            photo_b64 = photo_b64.split(",", 1)[1]
-        raw_bytes = base64.b64decode(photo_b64, validate=True)
-        return derive_body_spec(raw_bytes, gender_model, height_cm=height_cm)
-
-    @app.function(
-        image=pose_image,
-        cpu=1,
-        memory=1024,
-        timeout=60,
-        max_containers=2,
-        scaledown_window=60,
-    )
-    def prepare_pose_fn(payload: dict):
-        from pose_cpu import classify_garment_photo_type, extract_dwpose_from_image
-
-        updated = dict(payload)
-        if updated.get("mode") == "personal" or not updated.get("precomputedDwpose"):
-            person_b64 = updated.get("personImageBase64", "")
-            if person_b64.startswith("data:"):
-                person_b64 = person_b64.split(",", 1)[1]
-            person_bytes = base64.b64decode(person_b64, validate=True)
-            updated["precomputedDwpose"] = extract_dwpose_from_image(
-                person_bytes,
-                bucket_id=updated.get("mannequinBucketId", "personal"),
-            )
-        garments = []
-        for g in updated.get("garments", []):
-            g_copy = dict(g)
-            ptype = g_copy.get("garmentPhotoType", "flat-lay")
-            if ptype in ("auto", "model") and not g_copy.get("garmentPose"):
-                gb64 = g_copy.get("imageBase64", "")
-                if gb64.startswith("data:"):
-                    gb64 = gb64.split(",", 1)[1]
-                g_bytes = base64.b64decode(gb64, validate=True)
-                detected_type, g_pose = classify_garment_photo_type(g_bytes)
-                if ptype == "auto":
-                    g_copy["garmentPhotoType"] = detected_type
-                if g_copy["garmentPhotoType"] == "model":
-                    g_copy["garmentPose"] = g_pose
-            garments.append(g_copy)
-        updated["garments"] = garments
-        return updated
-
     def wait_for_result(call_id):
         try:
-            return modal.FunctionCall.from_id(call_id).get(timeout=40)
+            return modal.FunctionCall.from_id(call_id).get(timeout=120)
         except TimeoutError as exc:
             raise PendingRender(call_id) from exc
         except Exception as exc:
@@ -439,7 +312,7 @@ if modal is not None:
         timeout=900,
         startup_timeout=180,
         max_containers=1,
-        scaledown_window=2,
+        scaledown_window=120,
         secrets=[modal.Secret.from_name("aiwardrobe-modal")],
     )
     @modal.fastapi_endpoint(method="POST", label="fashn-vton")
@@ -459,11 +332,7 @@ if modal is not None:
                 secret=os.environ.get("MODAL_SHARED_SECRET", ""),
                 inference_fn=start_render,
                 poll_fn=wait_for_result,
-                pose_prep_fn=lambda p: prepare_pose_fn.remote(p),
-                derive_fn=lambda photo, gender, h: derive_body_spec_fn.remote(photo, gender, h),
             )
-        except DeriveResponse as derived:
-            return JSONResponse(status_code=200, content={"success": True, "bodySpec": derived.body_spec})
         except PendingRender as pending:
             return JSONResponse(status_code=202, content={"callId": pending.call_id})
         except RequestError as exc:
