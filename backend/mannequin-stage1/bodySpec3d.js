@@ -3,7 +3,7 @@ export const VALID_GENDER_MODELS = ['male', 'female'];
 export const VALID_FRAMING = ['full_body', 'three_quarter_body', 'upper_body'];
 export const VALID_CONFIDENCE = ['low', 'medium', 'high'];
 export const VALID_BODY_TYPES = ['ectomorph', 'average', 'mesomorph', 'endomorph', 'hourglass', 'pear'];
-export const VALID_BODY_SPEC_SOURCES = ['mediapipe_cpu', 'mediapipe_openrouter_vlm', 'sam_3d_body_modal'];
+export const VALID_BODY_SPEC_SOURCES = ['manual', 'mediapipe_cpu', 'mediapipe_openrouter_vlm', 'sam_3d_body_modal'];
 
 const RATIO_KEYS = ['shoulderToHip', 'waistToHip', 'torsoToLeg', 'relativeMassIndex'];
 const MEASUREMENT_KEYS = ['heightCm', 'shoulderWidthCm', 'chestCm', 'waistCm', 'hipsCm', 'inseamCm'];
@@ -25,6 +25,9 @@ export function isBodySpec3D(value) {
       value.confidence.overall < 0 || value.confidence.overall > 1 ||
       !VALID_CONFIDENCE.includes(value.confidence.lowerBody)) return false;
   if (typeof value.mannequinBucketId !== 'string' || value.retainSourcePhoto !== false) return false;
+  if (!/^[mf]_h[0-2]_sh[0-2]_wt[0-2]_b[0-3]$/.test(value.mannequinBucketId) ||
+      value.mannequinBucketId[0] !== value.genderModel[0]) return false;
+  if (['photoBase64', 'photoUrl', 'photoUri', 'human_image'].some(key => key in value)) return false;
   return Array.isArray(value.unknowns) && value.unknowns.every((item) => typeof item === 'string') &&
     value.mannequinViews &&
     ['frontUrl', 'left34Url', 'right34Url'].every((key) =>

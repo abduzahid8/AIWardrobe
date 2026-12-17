@@ -1,21 +1,10 @@
-/**
- * src/components/AvatarDisplay.tsx — Layered avatar + clothing compositor
- *
- * Preserves the legacy `AvatarDisplayProps` contract while delegating rendering
- * to the parametric `MannequinCanvas` powered by the user's active `MannequinSpec`
- * (or a deterministic `BodyProfile`-parameterized fallback when no photo has been
- * derived yet).
- */
-
-import React, { useMemo } from 'react';
+import React from 'react';
 import { Dimensions } from 'react-native';
+import useAuthStore from '../../store/auth';
 import { useBodyProfileStore, selectActiveProfile } from '../../store/bodyProfileStore';
-import {
-  buildOfflineFallbackMannequinSpec,
-  mapCategoryToTryOnSlot,
-} from '../services/mannequinService';
+import { manualSpec, validSpec } from '../services/mannequinFit';
 import type { ClothingItem } from '../types/domain';
-import MannequinCanvas, { type MannequinCanvasGarment } from './MannequinCanvas';
+import MannequinCanvas from './MannequinCanvas';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -23,7 +12,7 @@ const AVATAR_WIDTH = Math.min(SCREEN_WIDTH * 0.65, 280);
 const AVATAR_HEIGHT = Math.round(AVATAR_WIDTH * (4 / 3));
 
 export interface AvatarDisplayProps {
-  /** List of clothing items to overlay on the avatar */
+  /** Legacy props. Clothing is visible only in a verified dressed result. */
   items: ClothingItem[];
   /** Optional user face photo URI (retained for backward compatibility) */
   facePhotoUri?: string;
@@ -34,44 +23,21 @@ export interface AvatarDisplayProps {
   compositeUri?: string | null;
 }
 
-const AvatarDisplay = ({
-  items,
+export default function AvatarDisplay({
   width = AVATAR_WIDTH,
   height = AVATAR_HEIGHT,
   compositeUri,
-}: AvatarDisplayProps) => {
-  const activeProfile = useBodyProfileStore(selectActiveProfile);
-
-  const mannequinSpec = useMemo(() => {
-    if (activeProfile?.mannequinSpec) {
-      return activeProfile.mannequinSpec;
-    }
-    return buildOfflineFallbackMannequinSpec({ profile: activeProfile });
-  }, [activeProfile]);
-
-  const garments = useMemo<MannequinCanvasGarment[]>(() => {
-    if (!Array.isArray(items)) return [];
-    return items.map((item) => ({
-      id: item.id,
-      name: item.name || item.subCategory || item.category,
-      slot: mapCategoryToTryOnSlot(item.category, item.subCategory, item.name),
-      imageUri: item.thumbnailUrl || item.imageUrl || undefined,
-      category: item.category,
-      subCategory: item.subCategory,
-    }));
-  }, [items]);
-
+}: AvatarDisplayProps) {
+  const owner = useAuthStore((state) => state.session?.user.id);
+  const active = useBodyProfileStore(selectActiveProfile);
+  const spec = owner && owner === active?.userId ? active.mannequinSpec : undefined;
   return (
     <MannequinCanvas
       testID="avatar-display-mannequin"
-      mannequinSpec={mannequinSpec}
-      garments={garments}
+      mannequinSpec={validSpec(spec) ? spec : manualSpec()}
       compositeUri={compositeUri}
       width={width}
       height={height}
-      emptyLabel="Tap items below to try on"
     />
   );
-};
-
-export default AvatarDisplay;
+}

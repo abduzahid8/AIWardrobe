@@ -63,6 +63,10 @@ describe('Stage 1 bucket mapping and BodySpec3D', () => {
     expect(mapToMannequinBucket(observation, parameters)).toEqual(result);
     expect(isBodySpec3D(bodySpec)).toBe(true);
     expect(isBodySpec3D({ ...bodySpec, retainSourcePhoto: true })).toBe(false);
+    expect(isBodySpec3D({ ...bodySpec, source: 'manual', mannequinBucketId: 'm_h2_sh2_wt1_b3' })).toBe(true);
+    expect(isBodySpec3D({ ...bodySpec, mannequinBucketId: 'm_h3_sh2_wt1_b3' })).toBe(false);
+    expect(isBodySpec3D({ ...bodySpec, genderModel: 'female' })).toBe(false);
+    expect(isBodySpec3D({ ...bodySpec, photoBase64: 'unexpected' })).toBe(false);
   });
 
   test('uses calibrated height when supplied and does not mix gender banks', () => {

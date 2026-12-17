@@ -83,6 +83,9 @@ import type {
 export interface TryOnRequest {
     human_image: string;
     garment_image: string;
+    photoProcessingConsent?: boolean;
+    genderModel?: 'male' | 'female';
+    mannequinBucketId?: string;
     description?: string;
     garment_type?: 'upper_body' | 'lower_body' | 'dresses' | 'shoes' | 'top' | 'bottom' | 'dress' | 'layer';
     mannequinSpec?: MannequinSpec;

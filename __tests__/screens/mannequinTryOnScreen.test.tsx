@@ -6,20 +6,30 @@ import * as ImagePicker from 'expo-image-picker';
 import MannequinTryOnScreen from '../../screens/MannequinTryOnScreen';
 import BodyProfileScreen from '../../screens/BodyProfileScreen';
 import OutfitResultsView from '../../features/outfit-generator/components/OutfitResultsView';
-import useBodyProfileStore, { selectActiveMannequinSpec, selectActiveProfile } from '../../store/bodyProfileStore';
+import useBodyProfileStore, {
+  selectActiveMannequinSpec,
+  selectActiveProfile,
+} from '../../store/bodyProfileStore';
 import {
-  buildOfflineFallbackMannequinSpec,
+  MannequinServiceError,
   deriveMannequinFromPhoto,
   renderMultiGarmentOutfit,
 } from '../../src/services/mannequinService';
-import type { MannequinSpec } from '../../src/types/mannequin';
-import { supabase } from '../../lib/supabase';
+import { manualSpec, adjustFit } from '../../src/services/mannequinFit';
+import { Alert } from 'react-native';
 
 const mockNavigate = jest.fn();
 const mockGoBack = jest.fn();
 let mockRouteParams: Record<string, unknown> | undefined = {};
 const mockRequireFeature = jest.fn((_feature?: string) => true);
 
+jest.mock('../../src/config/env', () => {
+  const Config = {
+    supabase: { url: 'https://test.supabase.co', anonKey: 'test-key' },
+    api: { url: 'http://localhost:3000', tryonWorkerUrl: 'https://worker.test' },
+  };
+  return { __esModule: true, Config, default: Config };
+});
 jest.mock('@react-navigation/native', () => {
   const actual = jest.requireActual('@react-navigation/native');
   return {
@@ -86,7 +96,7 @@ jest.mock('../../store/auth', () => ({
   __esModule: true,
   default: jest.requireActual('zustand').create(() => ({
     user: { id: 'user-mannequin-1' },
-    session: null,
+    session: { user: { id: 'user-mannequin-1' }, access_token: 'test-token' },
   })),
 }));
 
@@ -138,6 +148,8 @@ jest.mock('../../src/services/mannequinService', () => {
   const actual = jest.requireActual('../../src/services/mannequinService');
   return {
     ...actual,
+    resolveMannequin: jest.fn(async (id: string) => actual.viewUrls(id)),
+    consentToPhotoAnalysis: jest.fn(async () => 'female'),
     deriveMannequinFromPhoto: jest.fn(),
     renderMultiGarmentOutfit: jest.fn(),
   };
@@ -157,41 +169,15 @@ const mockedDerive = deriveMannequinFromPhoto as jest.Mock;
 const mockedRender = renderMultiGarmentOutfit as jest.Mock;
 const mockedLaunchLibrary = ImagePicker.launchImageLibraryAsync as jest.Mock;
 
-function makeDerivedSpec(overrides: Partial<MannequinSpec> = {}): MannequinSpec {
-  const base = buildOfflineFallbackMannequinSpec({
-    heightCm: 178,
-    weightKg: 76,
-    bodyType: 'mesomorph',
-    gender: 'male',
-  });
-  return {
-    ...base,
-    id: 'mq_derived_777',
-    sourcePhotoSha256: 'deadbeef1234',
-    derivationMethod: 'cv_silhouette_v1',
-    estimatedMeasurementsCm: {
-      ...base.estimatedMeasurementsCm,
-      heightCm: 178,
-      chestCm: 102,
-      waistCm: 81,
-      hipsCm: 97,
-      shoulderWidthCm: 47,
-    },
-    confidence: {
-      overall: 'high',
-      score: 0.89,
-      perZone: {
-        shoulders: 'high',
-        torso: 'high',
-        waistHips: 'medium',
-        legs: 'low',
-        skinTone: 'high',
-      },
-    },
-    unknowns: ['lower_legs_cropped'],
-    ...overrides,
-  };
-}
+jest.mock('../../src/components/MediaImage', () => ({
+  Image: jest.requireActual('react-native').Image,
+  ExpoImage: jest.requireActual('react-native').Image,
+}));
+jest.mock('../../src/services/mannequinProfile', () => ({
+  ...jest.requireActual('../../src/services/mannequinProfile'),
+  restoreMannequin: jest.fn(async () => undefined),
+  syncProfile: jest.fn(async () => 'synced'),
+}));
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -201,324 +187,103 @@ beforeEach(() => {
 });
 
 describe('MannequinTryOnScreen', () => {
-  it('renders multi-slot initialItems on MannequinCanvas and displays honest fit disclaimer & privacy default', () => {
-    mockRouteParams = {
-      sourceScreen: 'AIOutfit',
-      initialItems: [
-        { id: 'top-1', name: 'Oxford Shirt', category: 'top', imageUrl: 'https://cdn.example.com/top.png' },
-        { id: 'layer-1', name: 'Navy Blazer', category: 'outerwear', imageUrl: 'https://cdn.example.com/layer.png' },
-        { id: 'bottom-1', name: 'Wool Trousers', category: 'bottom', imageUrl: 'https://cdn.example.com/bottom.png' },
-        { id: 'shoes-1', name: 'Loafers', category: 'shoes', imageUrl: 'https://cdn.example.com/shoes.png' },
-      ],
-    };
+  const initialItems = [
+    { id: 'tee', name: 'White Oxford shirt', image: 'https://example.com/tee.png', type: 'top' },
+    { id: 'jacket', name: 'Jacket', imageUrl: 'https://example.com/layer.png', macroCategory: 'outerwear' },
+    { id: 'pants', name: 'Pant', imageUrl: 'https://example.com/pants.png', garmentType: 'lower_body' },
+    { id: 'shoe', name: 'Loafer', imageUrl: 'https://example.com/s.png', garmentType: 'shoes' },
+  ];
+  beforeEach(() => {
+    jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => buttons?.[1]?.onPress?.());
+  });
+  afterEach(() => jest.restoreAllMocks());
 
-    const view = render(<MannequinTryOnScreen />);
-
-    expect(view.getByTestId('mannequin-tryon-canvas-layer-top-top-1')).toBeTruthy();
-    expect(view.getByTestId('mannequin-tryon-canvas-layer-layer-layer-1')).toBeTruthy();
-    expect(view.getByTestId('mannequin-tryon-canvas-layer-bottom-bottom-1')).toBeTruthy();
-    expect(view.getByTestId('mannequin-tryon-canvas-layer-shoes-shoes-1')).toBeTruthy();
-
-    expect(view.getByTestId('mannequinPrivacyNotice')).toBeTruthy();
-    expect(view.getByText(/retainSourcePhoto: false/i)).toBeTruthy();
-    expect(view.getByTestId('mannequinFitDisclaimer')).toBeTruthy();
-    expect(view.getByText(/never feeds FitEvidence/i)).toBeTruthy();
+  it('keeps the incoming look selectable, replaces the shirt with outerwear and omits shoes', async () => {
+    mockRouteParams = { initialItems, sourceScreen: 'AIOutfit' };
+    const ui = render(<MannequinTryOnScreen />);
+    await ui.findByTestId('mannequinBare');
+    expect(ui.getByTestId('mannequinActiveChip-bottom')).toBeTruthy();
+    expect(ui.getByTestId('mannequinActiveChip-layer')).toBeTruthy();
+    expect(ui.queryByTestId('mannequinActiveChip-top')).toBeNull();
+    expect(ui.queryByTestId('mannequinPickGarment-shoe')).toBeNull();
+    fireEvent.press(ui.getByTestId('mannequinPickGarment-tee'));
+    expect(ui.queryByTestId('mannequinActiveChip-layer')).toBeNull();
+    expect(ui.getByTestId('mannequinActiveChip-top')).toBeTruthy();
+    fireEvent.press(ui.getByTestId('singleMode'));
+    expect(ui.queryByTestId('mannequinActiveChip-bottom')).toBeNull();
+    fireEvent.press(ui.getByTestId('multiMode'));
+    fireEvent.press(ui.getByTestId('mannequinPickGarment-pants'));
+    expect(ui.getByTestId('mannequinActiveChip-bottom')).toBeTruthy();
+    fireEvent.press(ui.getByTestId('mannequinClearAllBtn'));
+    expect(ui.getByText(/Pick a garment/)).toBeTruthy();
   });
 
-  it('derives MannequinSpec from uploaded photo without manual entry, persists to bodyProfileStore, and surfaces unknowns', async () => {
-    const derived = makeDerivedSpec();
-    mockedLaunchLibrary.mockResolvedValueOnce({
-      canceled: false,
-      assets: [{ uri: 'file:///DCIM/real_person.jpg' }],
+  it('maps fit edits to the active profile and never changes personal gender', async () => {
+    const ui = render(<MannequinTryOnScreen />);
+    await ui.findByTestId('mannequinBare');
+    fireEvent.press(ui.getByTestId('fitTab'));
+    fireEvent.press(ui.getByTestId('model-female'));
+    fireEvent(ui.getByTestId('fit-height'), 'accessibilityAction', {
+      nativeEvent: { actionName: 'increment' },
     });
-    mockedDerive.mockResolvedValueOnce({
-      success: true,
-      mannequinSpec: derived,
-      cached: false,
-      elapsedMs: 142,
-      offlineFallback: false,
-      transport: 'express',
-    });
-
-    const view = render(<MannequinTryOnScreen />);
-
-    await act(async () => {
-      fireEvent.press(view.getByTestId('mannequinUploadPhotoBtn'));
-    });
-
-    await waitFor(() => {
-      expect(mockedDerive).toHaveBeenCalledWith(
-        expect.objectContaining({ photoUri: 'file:///DCIM/real_person.jpg' }),
-        expect.any(Object),
-      );
-    });
-
-    const persistedSpec = selectActiveMannequinSpec(useBodyProfileStore.getState());
-    const persistedProfile = selectActiveProfile(useBodyProfileStore.getState());
-    expect(persistedSpec?.id).toBe('mq_derived_777');
-    expect(persistedProfile?.privacy.retainSourcePhoto).toBe(false);
-    expect(JSON.stringify(persistedProfile)).not.toContain('real_person.jpg');
-
-    expect(view.getByTestId('mannequinMethodBadge')).toBeTruthy();
-    expect(view.getByText('Photo CV')).toBeTruthy();
-    expect(view.getByText('mesomorph')).toBeTruthy();
-    expect(view.getByText('178 cm')).toBeTruthy();
-    expect(view.getByText('47 cm')).toBeTruthy();
-    expect(view.getByText('102 cm')).toBeTruthy();
-    expect(view.getByTestId('mannequinSkinToneBadge')).toBeTruthy();
-    expect(view.getByTestId('mannequinUnknownsBanner')).toBeTruthy();
-    expect(view.getByText(/Lower Legs Cropped/i)).toBeTruthy();
+    expect(selectActiveMannequinSpec(useBodyProfileStore.getState())?.mannequinBucketId).toBe(
+      'f_h2_sh1_wt1_b1'
+    );
+    expect(selectActiveProfile(useBodyProfileStore.getState())?.gender).toBeUndefined();
+    expect(ui.getByTestId('mannequinBare').props.source.uri).toContain('f_h2_sh1_wt1_b1');
   });
 
-  it('allows picking/clearing multi-garment slots, toggling tuckPolicy, and rendering HD composite', async () => {
-    mockedRender.mockResolvedValueOnce({
-      success: true,
-      resultImage: 'data:image/png;base64,HDCOMPOSITE==',
-      mannequinId: 'mq_1',
-      width: 768,
-      height: 1024,
-      zOrder: ['bottom', 'top'],
-      placements: [],
-      diagnostics: {
-        cacheHits: { mannequin: true, garments: 1 },
-        timingsMs: { mannequinRender: 10, garmentPrep: 25, composite: 20, total: 55 },
-        warnings: [],
-      },
+  it('uses consent and a selected model, defaults to CPU and displays unknowns', async () => {
+    mockedLaunchLibrary.mockResolvedValue({ canceled: false, assets: [{ uri: 'file:///photo.jpg' }] });
+    mockedDerive.mockResolvedValue({
+      bodySpec: { ...manualSpec('female'), source: 'mediapipe_cpu', unknowns: ['Lower legs cropped'] },
     });
-
-    const view = render(<MannequinTryOnScreen />);
-
-    // Pick wardrobe top
-    fireEvent.press(view.getByTestId('mannequinPickGarment-w-top-1'));
-    expect(view.getByTestId('mannequin-tryon-canvas-layer-top-w-top-1')).toBeTruthy();
-
-    // Toggle tucked/untucked on top
-    fireEvent.press(view.getByTestId('mannequinToggleTuckBtn'));
-    expect(view.getByText('Tucked')).toBeTruthy();
-
-    // Switch to bottom tab and pick wardrobe chinos
-    fireEvent.press(view.getByTestId('mannequinSlotTab-bottom'));
-    fireEvent.press(view.getByTestId('mannequinPickGarment-w-bottom-1'));
-    expect(view.getByTestId('mannequin-tryon-canvas-layer-bottom-w-bottom-1')).toBeTruthy();
-
-    // Render HD Composite
-    await act(async () => {
-      fireEvent.press(view.getByTestId('mannequinRenderCompositeBtn'));
-    });
-
-    await waitFor(() => {
-      expect(mockedRender).toHaveBeenCalledWith(
-        expect.objectContaining({
-          garments: expect.arrayContaining([
-            expect.objectContaining({ id: 'w-top-1', slot: 'top', tuckPolicy: 'tucked' }),
-            expect.objectContaining({ id: 'w-bottom-1', slot: 'bottom' }),
-          ]),
-        }),
-      );
-    });
-
-    expect(view.getByTestId('mannequin-tryon-canvas-composite')).toBeTruthy();
-    expect(view.getByTestId('mannequinCompositeMeta')).toBeTruthy();
-    expect(view.getByText(/55 ms/)).toBeTruthy();
-
-    // Clear bottom slot
-    fireEvent.press(view.getByTestId('mannequinClearSlot-bottom'));
-    expect(view.queryByTestId('mannequin-tryon-canvas-layer-bottom-w-bottom-1')).toBeNull();
+    const ui = render(<MannequinTryOnScreen />);
+    fireEvent.press(ui.getByTestId('mannequinUploadPhotoBtn'));
+    await ui.findByText(/Lower legs cropped/);
+    expect(mockedDerive).toHaveBeenCalledWith(
+      expect.objectContaining({
+        photoProcessingConsent: true,
+        genderModel: 'female',
+        useVlmRefinement: false,
+      })
+    );
+    expect(selectActiveMannequinSpec(useBodyProfileStore.getState())?.retainSourcePhoto).toBe(false);
   });
 
-  it('enforces subscription gate before calling renderMultiGarmentOutfit', async () => {
+  it('checks entitlement before requesting a GPU render', async () => {
     mockRequireFeature.mockReturnValue(false);
-    mockRouteParams = {
-      initialItems: [{ id: 'top-1', name: 'Tee', category: 'top', imageUrl: 'https://cdn.example.com/t.png' }],
-    };
-
-    const view = render(<MannequinTryOnScreen />);
-    await act(async () => {
-      fireEvent.press(view.getByTestId('mannequinRenderCompositeBtn'));
-    });
-
+    mockRouteParams = { initialItems };
+    const ui = render(<MannequinTryOnScreen />);
+    await ui.findByTestId('mannequinBare');
+    fireEvent.press(ui.getByTestId('mannequinRenderCompositeBtn'));
     expect(mockRequireFeature).toHaveBeenCalledWith('tryOns');
     expect(mockedRender).not.toHaveBeenCalled();
   });
 
-  it('resolves AIOutfitmaker multi-field items and InspoScreen garmentType items to exact slots without overwriting top', () => {
-    mockRouteParams = {
-      sourceScreen: 'AIOutfit',
-      initialItems: [
-        {
-          id: 'ai-top-1',
-          name: 'Oxford Shirt',
-          category: 'tops',
-          macroCategory: 'top',
-          type: 'tops',
-          imageUrl: 'https://cdn.example.com/ox.png',
-        },
-        {
-          id: 'ai-bottom-1',
-          name: 'Tailored Wool Slacks',
-          category: 'bottoms',
-          macroCategory: 'bottom',
-          type: 'bottoms',
-          imageUrl: 'https://cdn.example.com/slacks.png',
-        },
-        {
-          id: 'ai-acc-1',
-          name: 'Silk Pocket Square',
-          category: 'accessories',
-          macroCategory: 'other',
-          type: 'accessories',
-          imageUrl: 'https://cdn.example.com/pocket-square.png',
-        },
-      ],
-    };
-
-    const aiView = render(<MannequinTryOnScreen />);
-    expect(aiView.getByTestId('mannequin-tryon-canvas-layer-top-ai-top-1')).toBeTruthy();
-    expect(aiView.getByTestId('mannequin-tryon-canvas-layer-bottom-ai-bottom-1')).toBeTruthy();
-    expect(aiView.getByTestId('mannequin-tryon-canvas-layer-accessory-ai-acc-1')).toBeTruthy();
-
-    mockRouteParams = {
-      sourceScreen: 'Inspo',
-      initialItems: [
-        {
-          id: 'inspo-bottom-1',
-          name: 'Wide Leg Linen',
-          garmentType: 'lower_body',
-          imageUrl: 'https://cdn.example.com/linen-pants.png',
-        },
-      ],
-    };
-
-    const inspoBottomView = render(<MannequinTryOnScreen />);
-    expect(inspoBottomView.getByTestId('mannequin-tryon-canvas-layer-bottom-inspo-bottom-1')).toBeTruthy();
-
-    mockRouteParams = {
-      sourceScreen: 'Inspo',
-      initialItems: [
-        {
-          id: 'inspo-dress-1',
-          name: 'Evening Midi',
-          garmentType: 'dresses',
-          imageUrl: 'https://cdn.example.com/midi-dress.png',
-        },
-      ],
-    };
-
-    const inspoDressView = render(<MannequinTryOnScreen />);
-    expect(inspoDressView.getByTestId('mannequin-tryon-canvas-layer-dress-inspo-dress-1')).toBeTruthy();
-
-    // macroCategory='other' must not swallow a real dress/bottom item before checking category/name
-    mockRouteParams = {
-      sourceScreen: 'AIOutfit',
-      initialItems: [
-        {
-          id: 'other-dress-1',
-          name: 'Silk Evening Gown',
-          macroCategory: 'other',
-          category: 'dresses',
-          imageUrl: 'https://cdn.example.com/gown.png',
-        },
-      ],
-    };
-    const otherDressView = render(<MannequinTryOnScreen />);
-    expect(otherDressView.getByTestId('mannequin-tryon-canvas-layer-dress-other-dress-1')).toBeTruthy();
+  it('reports the daily cap after an ordered two-piece render request', async () => {
+    mockedRender.mockRejectedValueOnce(new MannequinServiceError('Limited', 429, 'DAILY_QUOTA_EXCEEDED'));
+    const ui = render(<MannequinTryOnScreen />);
+    fireEvent.press(ui.getByTestId('mannequinPickGarment-basic_white_tshirt'));
+    fireEvent.press(ui.getByTestId('mannequinPickGarment-basic_brown_pants'));
+    fireEvent.press(ui.getByTestId('mannequinRenderCompositeBtn'));
+    await ui.findByText(/midnight UTC/);
+    expect(mockedRender.mock.calls[0][0].garments.map((g: { slot: string }) => g.slot)).toEqual([
+      'bottom',
+      'top',
+    ]);
   });
 
-  it('keeps brought-in look items toggleable off/on, supports clear-all, empty slot state, and Save & Return', () => {
-    mockRouteParams = {
-      sourceScreen: 'Inspo',
-      initialItems: [
-        {
-          id: 'look-bottom-9',
-          name: 'Tailored Pleated Trousers',
-          garmentType: 'lower_body',
-          imageUrl: 'https://cdn.example.com/look-trousers.png',
-        },
-        {
-          id: 'look-top-9',
-          name: 'Cashmere Crewneck',
-          garmentType: 'upper_body',
-          imageUrl: 'https://cdn.example.com/look-top.png',
-        },
-      ],
-    };
-
-    const view = render(<MannequinTryOnScreen />);
-    // Both look items active & visible in active summary chips
-    expect(view.getByTestId('mannequinActiveChip-top')).toBeTruthy();
-    expect(view.getByTestId('mannequinActiveChip-bottom')).toBeTruthy();
-
-    // Tapping an already-selected look item in the picker toggles it off, and tapping again restores it
-    fireEvent.press(view.getByTestId('mannequinPickGarment-look-top-9'));
-    expect(view.queryByTestId('mannequin-tryon-canvas-layer-top-look-top-9')).toBeNull();
-    fireEvent.press(view.getByTestId('mannequinPickGarment-look-top-9'));
-    expect(view.getByTestId('mannequin-tryon-canvas-layer-top-look-top-9')).toBeTruthy();
-
-    // Clear all removes every active garment
-    fireEvent.press(view.getByTestId('mannequinClearAllBtn'));
-    expect(view.queryByTestId('mannequinActiveGarmentChips')).toBeNull();
-
-    // Empty slot displays clear empty-state message (no bundled/wardrobe dresses)
-    fireEvent.press(view.getByTestId('mannequinSlotTab-dress'));
-    expect(view.getByTestId('mannequinEmptySlot-dress')).toBeTruthy();
-
-    // Save Mannequin & Return persists spec and returns via goBack
-    fireEvent.press(view.getByTestId('mannequinSaveReturnBtn'));
-    expect(selectActiveMannequinSpec(useBodyProfileStore.getState())).toBeTruthy();
-    expect(mockGoBack).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe('BodyProfileScreen & OutfitResultsView integration', () => {
-  it('BodyProfileScreen auto-derives from photo and syncs measurements + mannequinSpec to body-profiles', async () => {
-    const derived = makeDerivedSpec();
-    mockedLaunchLibrary.mockResolvedValueOnce({
-      canceled: false,
-      assets: [{ uri: 'file:///DCIM/body.jpg' }],
-    });
-    mockedDerive.mockResolvedValueOnce({
-      success: true,
-      mannequinSpec: derived,
-      cached: false,
-      elapsedMs: 110,
-      offlineFallback: false,
-      transport: 'express',
-    });
-
-    const invokeMock = jest.fn().mockResolvedValue({ data: { success: true }, error: null });
-    (supabase as unknown as { functions?: { invoke: jest.Mock } }).functions = { invoke: invokeMock };
-
-    const view = render(<BodyProfileScreen />);
-    expect(view.getByTestId('bodyProfileMannequinCanvas')).toBeTruthy();
-
-    await act(async () => {
-      fireEvent.press(view.getByTestId('bodyProfileDerivePhotoBtn'));
-    });
-
-    await waitFor(() => {
-      expect(mockedDerive).toHaveBeenCalled();
-    });
-
-    await act(async () => {
-      fireEvent.press(view.getByText('Save Profile'));
-    });
-
-    await waitFor(() => {
-      expect(invokeMock).toHaveBeenCalledWith(
-        'body-profiles',
-        expect.objectContaining({
-          body: expect.objectContaining({
-            action: 'create',
-            profile: expect.objectContaining({
-              measurements: expect.objectContaining({
-                chest: expect.objectContaining({ valueCm: 102 }),
-              }),
-              mannequinSpec: expect.objectContaining({ id: 'mq_derived_777' }),
-            }),
-          }),
-        }),
-      );
-    });
+  it('refreshes the 3D preview for the same profile ID', async () => {
+    const state = useBodyProfileStore.getState();
+    const profile = state.createProfile('user-mannequin-1');
+    state.setMannequinSpec(profile.id, manualSpec());
+    const ui = render(<BodyProfileScreen />);
+    await ui.findByTestId('mannequinBare');
+    act(() => state.setMannequinSpec(profile.id, adjustFit(manualSpec(), { build: 3 })));
+    await waitFor(() => expect(ui.getByTestId('mannequinBare').props.source.uri).toContain('_b3/'));
+    fireEvent.press(ui.getByTestId('bodyProfileTryOnBtn'));
+    expect(mockNavigate).toHaveBeenCalledWith('MannequinTryOn', { sourceScreen: 'BodyProfile' });
   });
 
   it('OutfitResultsView navigates to MannequinTryOn by default when onTryOn prop is omitted', () => {
@@ -546,7 +311,7 @@ describe('BodyProfileScreen & OutfitResultsView integration', () => {
           onAddToCalendar={jest.fn()}
           onRetryVisual={jest.fn()}
         />
-      </NavigationContext.Provider>,
+      </NavigationContext.Provider>
     );
 
     fireEvent.press(view.getByTestId('outfitResultsTryOn-o1'));
@@ -554,10 +319,8 @@ describe('BodyProfileScreen & OutfitResultsView integration', () => {
       'MannequinTryOn',
       expect.objectContaining({
         sourceScreen: 'OutfitResultsView',
-        initialItems: expect.arrayContaining([
-          expect.objectContaining({ id: 't1', name: 'White Shirt' }),
-        ]),
-      }),
+        initialItems: expect.arrayContaining([expect.objectContaining({ id: 't1', name: 'White Shirt' })]),
+      })
     );
   });
 });

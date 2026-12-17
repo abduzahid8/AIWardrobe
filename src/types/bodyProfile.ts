@@ -104,8 +104,10 @@ export interface BodyProfile {
     version: string;
   };
 
-  // ── Derived Parametric Mannequin Spec (mannequin-spec/v1) ────────────────
+  // User-controlled studio mannequin. The local profile ID may predate cloud sync.
   mannequinSpec?: MannequinSpec;
+  remoteId?: string;
+  heightConfirmed?: boolean;
 
   // ── Privacy ─────────────────────────────────────────────────────────────
   privacy: {
@@ -127,6 +129,7 @@ export function createEmptyBodyProfile(userId: string): BodyProfile {
     userId,
     status: 'draft',
     isActive: true,
+    heightConfirmed: false,
     height: { valueCm: 175, confidence: 'medium', source: 'manual', updatedAt: now },
     weightKg: 70,
     bodyType: 'average',

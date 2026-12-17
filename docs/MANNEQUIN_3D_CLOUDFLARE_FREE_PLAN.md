@@ -1,6 +1,6 @@
 # AIWardrobe — Master Plan: 3D Mannequin & Neural Multi-Garment Try-On (Stage A: Cloudflare + Modal Starter)
 
-**Status:** Phase 0 passed for core sequential bottoms + tops draping. Phase 1 built, validated, and uploaded the complete 216-bucket mannequin bank to Cloudflare R2. Stage 1 commit `15dab943` is accepted as the v1 engineering baseline with its known clothed-silhouette accuracy limitation. Phase 3 backend implementation and local automated checks are complete; live deployment and mobile UI wiring remain pending.
+**Status on 2026-12-17** — Phases 3 and 4 implemented on `abduzahid8-rebuild-mannequin-cloudflare-plan`, following accepted Stage 1 commit `15dab943`. The isolated Worker and Modal app are live. The iOS Simulator exercised Expo Go, the local Express proxy, real Supabase trial credentials and cloud inference. No production app, hosted Express, Supabase function, schema or Stylist release was made. The Phase 2 fit limitations still apply. **Close-out (2026-12-17):** private-cache isolation re-verified live against the deployed Worker, a D1 reservation reaper was added and deployed (`b5df1da0`, Worker version `ae84aedc-3b1e-4713-8cc7-4aca1c35af61`), the stale test reservation was terminally settled, and the full automated suites were re-run. See the Phase 3 quota, Phase 4 isolation and automated-evidence notes below.
 
 **Implementation Base:** `feat/mannequin-3d-cloudflare-plan` (`10dc35961e9584facb6ecc84b02344c5a1df530b`)
 
@@ -26,7 +26,7 @@
 ## 1. Core Architectural Decisions (Verified Findings)
 
 * **Retire the v1 2D SVG / Cutout-Pasting Backend:**
-  * Phase 1 removes `backend/api/services/mannequinDeriver.js`, `backend/api/services/mannequinRenderer.js`, and their obsolete backend unit tests. Authenticated API routes remain registered and return an explicit unavailable response until the new Modal path is integrated; preserve `subscriptionGuard.js`, extracted SSRF-safe image loading, the reusable DB migration (`20261215000001_body_profiles_mannequin_spec.sql`), and navigation entry points.
+  * Phase 1 removes `backend/api/services/mannequinDeriver.js`, `backend/api/services/mannequinRenderer.js`, and their obsolete backend unit tests. The authenticated API routes now delegate to the signed Worker path; preserve `subscriptionGuard.js`, extracted SSRF-safe image loading, the reusable DB migration (`20261215000001_body_profiles_mannequin_spec.sql`), and navigation entry points.
 
 * **Smooth Sculpted 3D Mannequin Bank in Cloudflare R2 (Zero Runtime WebGL Needed):**
   * **Why one smooth sculpted base mesh beats mismatched third-party rigs:** Testing `free-3d-pose-reference-pack/mannequins/female.glb` showed segmented wooden ball-joint gaps, and Quaternius `Casual.glb` is a clothed low-poly character — neither matches the smooth studio aesthetic of `assets/images/mannequin_front.jpg`.
@@ -34,7 +34,7 @@
   * **Every bucket stores synchronized 3D renders and pose data:**
     * **Pass A — Studio RGB (768×1024):** `front_rgb.png`, `left34_rgb.png`, `right34_rgb.png` (smooth matte-grey studio lighting).
     * **Pass B — Exact 3D Semantic Body-Part Mask (768×1024):** `front_mask.png` color-coded by true 3D vertex region (`background`, `head_lock`, `neck`, `torso`, `arms`, `pelvis`, `legs`, `feet`) — eliminates noisy 2D DensePose/SCHP parsing and locks the mannequin head and studio backdrop against drift.
-    * **DWPose cache:** `front_dwpose.json` stores precomputed normalized whole-body keypoints from the same front render, avoiding a repeated person-pose detection pass. Validate the JSON against the selected FASHN wrapper before using it as runtime conditioning.
+    * **DWPose cache:** The uploader maps local `front_dwpose.json` to R2 `dwpose.json`. This file stores precomputed normalized whole-body keypoints from the same front render, avoiding a repeated person-pose detection pass. Validate the JSON against the selected FASHN wrapper before using it as runtime conditioning.
 
 * **Stage 2 Neural Garment Draping on Modal Starter (NVIDIA L4):**
   * Run Apache-2.0 FASHN VTON v1.5 with bf16 inference on the Modal L4 endpoint. Keep its non-commercial NVIDIA SegFormer-derived Human Parser out of the runtime path: use the verified compatible parser stub/adapter with `segmentation_free=True` and `garment_photo_type="flat-lay"`. These settings bypass segmentation masks but upstream still imports, initializes, and calls the parser unless the wrapper is adapted; the tested stub is required until that adapter is made explicit.
@@ -59,11 +59,11 @@
 ## 3. End-to-End Architecture
 
 1. **Photo Upload & Stage 1 Derivation (Runs once per user profile):** With explicit user opt-in, the backend runs Apache-2.0 MediaPipe Pose Landmarker Heavy on CPU to obtain 33 3D world landmarks and an in-memory person segmentation mask, derives only visible proportions, and deterministically maps them against the checked-in parameters exported from the actual Phase 1 manifest. OpenRouter VLM refinement requires both a server-side `STAGE1_ENABLE_OPENROUTER_VLM=true` flag and an explicit per-request opt-in; default processing stays local. Persist `BodySpec3D` only when an authenticated owned `bodyProfileId` is supplied. Image bytes stay in memory and are discarded (`retainSourcePhoto: false`). Mannequin model selection remains user-controlled; do not infer gender identity or other sensitive attributes.
-2. **Instant 3D Mannequin Display (under 15 ms):** Client calls `POST /v1/mannequin/resolve` → Cloudflare Worker verifies Supabase JWT and returns R2 public CDN URLs (`front_rgb.png`, `left34_rgb.png`, `right34_rgb.png`) for the user's bucket.
+2. **Display and fit** — The client calls `POST /v1/mannequin/resolve` with a Supabase JWT. The three returned URLs point to authenticated Worker image routes. Fit changes select a canonical bucket synchronously and prefetch adjacent views in memory. The target for local selection is under 50 ms. Uncached image delivery also depends on the network.
 3. **Multi-Item Try-On Request (`POST /v1/tryon/render`):**
    * Worker verifies Supabase JWT, subscription/trial tier, user consent, source/provenance, and SSRF-safe garment URLs. Do not fetch arbitrary URLs from Modal; the trusted edge path validates/downloads inputs and forwards bounded content or short-lived object references.
    * Worker checks the versioned R2 outfit cache. Public catalog-only keys may be shared; any private/user-uploaded item must use `private/v1/{userId}/...`.
-   * On cache miss, Worker atomically reserves the per-user daily allowance and global Modal-credit budget in D1 before dispatch. Reject if either ceiling is reached; settle measured usage or release the reservation on terminal failure.
+   * On cache miss, Worker atomically reserves the per-user daily allowance and global Modal-credit budget in D1 before dispatch. Reject if either ceiling is reached; settle the conservative time-based estimate after success, release a proven pre-dispatch rejection and retain an uncertain dispatch at its full reservation.
    * Resolve the mannequin's front render and cached DWPose JSON from R2. Run sequential FASHN passes: `bottoms` then `tops` or `one-pieces`. For v1, a selected outerwear item is the active top garment; no hidden inner-shirt layering claim. Do not synthesize custom shoes: retain the neutral studio footwear.
    * Call the authenticated Modal Starter L4 endpoint, persist the returned render to R2 under a model/versioned key, and return the URL plus latency/credit telemetry. Cache hits bypass Modal and consume no inference credits.
 4. **Mobile Display:** `MannequinCanvas.tsx` displays the 3D mannequin with Front / 3/4 L / 3/4 R angle pills and crossfades smoothly into the draped WebP with a Bare 3D / Dressed compare toggle.
@@ -80,7 +80,7 @@ export type BodyBuildType = 'ectomorph' | 'average' | 'mesomorph' | 'endomorph' 
 
 export interface BodySpec3D {
   version: '3d_v1';
-  source: 'mediapipe_cpu' | 'mediapipe_openrouter_vlm' | 'sam_3d_body_modal';
+  source: 'manual' | 'mediapipe_cpu' | 'mediapipe_openrouter_vlm' | 'sam_3d_body_modal';
   genderModel: MannequinGenderModel;
   mannequinBucketId: string; // e.g. "m_h2_sh2_wt0_b2" or "f_h1_sh0_wt1_b3"
   bodyType: BodyBuildType;
@@ -104,6 +104,7 @@ export interface BodySpec3D {
   mannequinViews: { frontUrl: string | null; left34Url: string | null; right34Url: string | null };
   retainSourcePhoto: false;
   derivedAt: string;
+  adjustedAt?: string;
 }
 ```
 
@@ -111,9 +112,10 @@ export interface BodySpec3D {
 
 ### B. R2 Object Keys & Privacy Separation
 
-* **3D Mannequin Bank (public mannequin assets):** `mannequins/v1/{bucketId}/{front_rgb.png, left34_rgb.png, right34_rgb.png, front_mask.png, front_dwpose.json, meta.json}`
-* **Catalog Outfit Cache (shared ONLY when every source is a verified public catalog SKU):** `tryon-cache/catalog/v1/{bucketId}/{fashnVersion}/{sha256(orderedSkuIds + garmentPolicy)}.webp`
-* **Private Wardrobe Cache (strictly user-scoped whenever ANY item is user-uploaded):** `tryon-cache/private/v1/{userId}/{bucketId}/{fashnVersion}/{sha256(orderedGarmentHashes + garmentPolicy)}.webp`
+* Private 3D bank — `mannequins/v1/{bucketId}/{front_rgb.png, left34_rgb.png, right34_rgb.png, front_mask.png, dwpose.json, meta.json}`.
+* Verified catalog renders — `tryon-cache/catalog/v1/{bucketId}/{sha256}.webp`. The first-party `basics.json` manifest pins nine asset hashes and categories. Other SKUs require an exact-URL, category, digest and explicit public inference grant in `catalog-tryon/approved/v1/{sku}.json`. No merchant grants were created.
+* Mixed or user-owned renders — `tryon-cache/private/v1/{userId}/{bucketId}/{sha256}.webp`. The Worker derives the owner from the JWT. It accepts bounded private bytes or this owner's wardrobe object through Storage RLS and never follows a garment redirect.
+* The hash covers model revision, bucket, 16–20 steps, ordered categories, provenance, verified catalog IDs and image digests. Only verified catalog results can populate the five-minute Worker cache. GET responses still require authentication and return `private, no-store` for dressed images.
 
 ---
 
@@ -147,7 +149,7 @@ export interface BodySpec3D {
 * **Six-bucket validation (passed locally 2026-12-16):** `--limit 6` rendered six unique buckets across user-selected male/female presentation profiles, height/build extremes and neutral cases. Both profiles currently deform the available male GLB base; there is no separate female GLB asset in this repository. All RGB views and semantic masks are 768×1024; all six DWPose outputs include 18/18 body joints; the manifest correctly reports `6/216` and `complete:false`. Inspected `sample_contact_sheet.png`: the body width/height changes are visible and the foreground/background semantic colors track the model.
 * **Full bank validation (passed locally):** After the six-bucket contact-sheet and keypoint checks passed, `node scripts/mannequin-3d/build_mannequin_bank.mjs --all` produced 216/216 unique buckets across the two user-selected presentation profiles, all based on the available male GLB. Every front/left34/right34 render and front semantic mask is 768×1024; all 216 DWPose files parse and detect 18/18 body joints. The ignored local output is about 124 MB under `scripts/mannequin-3d/output/bank/`; no R2 upload or public exposure has occurred.
 * **R2 bank upload (verified):** `scripts/mannequin-3d/upload_bank_to_r2.mjs` uploaded the allowlisted bank to `aiwardrobe-mannequin-v2` under `mannequins/v1/`. Final listing confirmed exactly 1,297 objects (216 buckets × 6 files + manifest), totaling 127,654,668 source bytes. `HEAD` checks and downloaded SHA-256 round trips passed for five diverse slim/curvy/athletic/endomorph presentation buckets. This contains only mannequin-bank assets and generated metadata; no personal photos or private try-on renders were uploaded.
-* **Remaining Phase 1 work:** Verify the public-read policy for mannequin assets is intentional, confirm account limits, and add release-time upload/deployment checks. Private try-on outputs must remain user-scoped and must not be made public.
+* **Phase 3 delivery** — The Worker reads the existing private bucket through its binding. The authenticated asset route exposes only the three allowed RGB views. There is no public R2 URL in the app.
 
 ### Phase 2 — Stage 1: Zero-GPU Photo → 3D Body Spec Derivation ($0)
 
@@ -158,26 +160,62 @@ export interface BodySpec3D {
 * **Owner acceptance for v1 (2026-12-16; commit `15dab943`):** Accept the Stage 1 CPU derivation and bank-calibrated mapper as the v1 engineering baseline. The final 11-subject run measured p50 614 ms / p95 877 ms, matched framing 11/11, and matched body-type labels 3/11. With no supplied heights, all subjects use neutral `h1`; `person_02_slim_f` and `person_08_curvy_f2` still select the same bucket. The known clothed-silhouette vs. bare-mannequin variance will be mitigated in Phase 4 with instant 3D bucket-adjustment sliders and optional VLM refinement.
 * **Quality gate NOT PASSED:** Owner acceptance is not evidence of fit accuracy or a visual-quality pass. Keep the low body-type match rate and bucket collapse visible; do not claim anatomically faithful fit or release readiness. A larger, consented, independently labeled calibration set and human visual review remain separate quality gates.
 
-### Phase 3 — Cloudflare Edge + Modal FASHN + D1 Quota + R2 Cache
+### Phase 3 — Isolated live deployment and verification
 
-* **Locally implemented:** `backend/modal-vton/` provides the Modal L4/bf16 endpoint, pinned FASHN code and weights, persistent model volume, parser stub, precomputed DWPose input, sequential bottoms → tops/one-pieces processing, HMAC timestamp/nonce replay protection, WebP output, telemetry, and runtime license-policy check. `backend/cloudflare-tryon/` provides authenticated Worker routes, private R2 asset/result proxying, strict garment host/provenance checks, user-isolated cache keys, atomic D1 quota/budget reservations, and signed Modal requests. `backend/api/` forwards the caller JWT and signs requests to the Worker while retaining API authentication and subscription gates.
-* **Local verification (2026-12-16):** Modal unit tests 9/9; Worker Vitest 6/6; Worker Wrangler type generation and TypeScript check passed; backend API tests 47/47; secret scan passed (6,317 text files, zero findings). These checks do not establish L4 output quality, real provider billing, live D1/R2 behavior, or production readiness.
-* **Not deployed:** No Modal or Cloudflare credentials were used, no remote resource was created or changed, and no live inference was run. Before enabling traffic, verify Modal's current credit/overage terms and the **total** billable USD/second, then configure a positive `MODAL_ESTIMATED_USD_PER_SECOND`; the checked-in `0` intentionally makes the Worker reject renders. Replace the placeholder D1 `database_id` in `wrangler.jsonc` with the actual database ID. Keep mobile UI wiring out of this phase.
-* **One-time operator deployment sequence (only after credentials, account/region, rights, and billing are confirmed):**
-  1. Run `cd backend/modal-vton && python3 -m pip install -r requirements-dev.txt`, load `MODAL_SHARED_SECRET` from a secure local secret manager (never a checked-in file), then run `modal secret create aiwardrobe-modal MODAL_SHARED_SECRET="$MODAL_SHARED_SECRET"` and `modal deploy app.py`. Record the deployed `fashn-vton` endpoint URL as the Worker `MODAL_RENDER_URL`.
-  2. In `backend/cloudflare-tryon/`, create `aiwardrobe-mannequin-v2` with `npx wrangler r2 bucket create aiwardrobe-mannequin-v2` only if it does not already exist. Create `aiwardrobe-tryon-quota` with `npx wrangler d1 create aiwardrobe-tryon-quota` only if absent, copy its returned ID into `wrangler.jsonc`, then apply `npx wrangler d1 migrations apply aiwardrobe-tryon-quota --remote`.
-  3. Set the non-secret Worker vars in `wrangler.jsonc`, add the secrets with `npx wrangler secret put API_PROXY_SHARED_SECRET` and `npx wrangler secret put MODAL_SHARED_SECRET` (the respective values must match the API proxy and Modal secret), then deploy with `npx wrangler deploy`.
-  4. Set the API service's `CLOUDFLARE_TRYON_URL` to the deployed Worker URL and `CLOUDFLARE_TRYON_PROXY_SECRET` to the same value as Worker `API_PROXY_SHARED_SECRET`; restart/redeploy the API service using its normal release process.
-* **Required configuration:** Modal secret `MODAL_SHARED_SECRET`; Worker vars `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `MODAL_RENDER_URL`, `GARMENT_URL_HOST_ALLOWLIST`, `MODAL_MONTHLY_CREDIT_CAP_USD`, verified positive `MODAL_ESTIMATED_USD_PER_SECOND`, `MODAL_MAX_RENDER_SECONDS` (900), `MODAL_STARTUP_RESERVE_SECONDS`, and `TRYON_USER_DAILY_CAP` (1–5); Worker secrets `API_PROXY_SHARED_SECRET` and `MODAL_SHARED_SECRET`; API environment `CLOUDFLARE_TRYON_URL` and `CLOUDFLARE_TRYON_PROXY_SECRET`. The API proxy secret must match the Worker API secret; the Modal secret must match between Worker and Modal. Never commit or print secret values.
+The existing branch already had a partial backend. Local mocks missed a D1 settlement error, private wardrobe authorization, API route normalization, and the difference between local and uploaded pose filenames. The Worker suite was also ignored by Git. The checked-in suite now drives a signed request through workerd, local R2 and actual D1 migration triggers. D1 settlement checks `UPDATE ... RETURNING request_id` because an update can also fire a monthly accounting trigger.
 
-### Phase 4 — Mobile App Integration (Zero New Native Dependencies)
+* **Deployed Worker** — originally commit `af72503573d60931bef2e0767b622ba9da42d7b2`, version `01443f21-c8ca-44ca-bddc-24f5581e4fc0`; superseded 2026-12-17 by commit `b5df1da0` (D1 reservation reaper + hourly cron), version `ae84aedc-3b1e-4713-8cc7-4aca1c35af61`, at [the isolated Worker](https://aiwardrobe-cloudflare-tryon.vzahid-aiwardrobe.workers.dev). Wrangler reported 100% on that version and no pending migrations for `aiwardrobe-tryon-quota`. The bank is in WEUR and D1 in EEUR. The Worker uses a London placement hint after checking origin and edge latency separately.
+* **Deployed Modal** — `aiwardrobe-fashn-vton` v3, tag `tryon-584ea01b`. Modal retained its deployment when subsequent Worker-only revisions were deployed. The Modal directory has the same Git tree `da03a2f822d21aafaedb53420005880ca98f422b` at both revisions. A CPU endpoint validates the exact HMAC body, timestamp and nonce before GPU allocation. A slow job returns HTTP 202 and the Worker signs a continuation for the same call. It never resubmits the garments on timeout. One L4 runs bf16 with pinned weights on the private Volume, an in-memory parser stub, precomputed pose and flat-lay, segmentation-free passes. The actual image passed `pip-licenses` and the stubbed import check. NVIDIA CUDA platform exceptions remain visible in the policy.
+* **API path** — The Supabase function enforces auth and the existing paid-work controls before forwarding the JWT and idempotency key to Express. Resolve is a read. Express enforces auth, render entitlement and rate limits, then signs the minimal Worker request. Legacy `/try-on` callers must supply consent and a model or bucket. Responses preserve `image`, `resultImage` and `resultUrl`. No source photo or measurement record goes to the GPU. The live run used local Express with the deployed Worker. The Supabase proxy source was updated but its hosted version was not changed.
+* **Quota and cost** — D1 charges at most five uncached jobs per user per UTC day. The global cap is $25 per UTC month, below the stated $30 Starter allocation. At $0.0005/s the 900 s maximum plus 180 s reserve holds 54 cents per dispatch. Successful settlement includes elapsed wall time and the safety allowance. An early proxy timeout left one 54-cent reservation held as `uncertain`. A reaper was added at close-out (migration `0002_reap_expired_reservations.sql`, `reapExpiredReservations` in `src/quota.ts`, lazy reap before each reservation plus an hourly cron): `reserved` rows older than 3600s — safely beyond the 900s Modal deadline including continuation polls — are rejected and released, and expired `uncertain` rows settle terminally at their full reserved amount, so budget consumption is unchanged but no row holds funds indefinitely. The stale test row was settled with the same SQL on 2026-12-17. Final D1 ledger for 2026-12: 8 measured successes totalling 99 cents, 1 rejected, 1 expired-uncertain settled at 54 cents — `reserved_cents` 0, `spent_cents` 153 of the 2500-cent cap. D1 figures remain conservative time-based estimates, not the Modal invoice. Provider bills, other apps, non-inference work and any workspace overage remain separate. Check [Modal pricing](https://modal.com/pricing) and the workspace balance before opening production traffic.
 
-* **Replace `src/components/MannequinCanvas.tsx`:** Remove 2D SVG puppet. Display the user's 3D studio mannequin (Front / 3/4 L / 3/4 R switcher pills via `MediaImage`) and smoothly crossfade into the neural-draped dressed outfit with a Bare 3D / Dressed compare toggle.
-* **Modify `screens/MannequinTryOnScreen.tsx`, `src/services/mannequinService.ts`, `src/types/mannequin.ts`, `screens/BodyProfileScreen.tsx`:**
-  * Wire `BodySpec3D`, stage progress labels (*Analyzing 3D proportions…* → *Loading 3D mannequin…* → *Draping outfit…*), single-item & multi-item toggles, and honest daily-free-limit messaging (`HTTP 429`).
-  * Fix `BodyProfileScreen.tsx` so `derivedSpec` refreshes on spec updates for the same profile ID.
-  * Add instant 3D bucket-adjustment sliders and optional, explicitly opted-in VLM refinement to mitigate the accepted Stage 1 clothed-silhouette variance; do not treat either control as measured fit or an accuracy claim.
-  * Keep Stylist 5 / Stylist 6 untouched.
+### Phase 4 — Mobile integration and verification
+
+The 2D puppet has been removed. `MediaImage` loads the authenticated views and the dressed front WebP. Compare fades after image load. A side angle always shows the bare studio model. Changing the model, fit, active garment or user invalidates the dressed view. One-pieces replace separates, and jackets, cardigans and hoodies replace the active shirt. Neither a visible underlayer nor custom footwear is promised.
+
+The model and four controls address all 216 bank entries. The bank stores waist width, so the taper axis is reversed. A local Node check read, mapped and matched all 216 exported IDs in 0.67 ms total. Only local selection is measured here. The controls never write personal gender or create centimeter measurements. Unknown height remains null in the spec. The existing database requires a height on new profile rows, so the app keeps drafts local until the user saves a height. The RLS client uses the active owned row and serializes version-checked updates. The connected project predates `mannequin_spec`, so `mesh.mannequinSpec` holds the spec alongside existing metadata. On migrated projects the dedicated column takes precedence. Both paths store `retainSourcePhoto: false` and clear transient image URLs.
+
+**Live iOS check** — Expo Go 57, iPhone 17 Simulator, iOS 26.5. A temporary trial user entered from Home, selected the model and a licensed photo, reviewed the three angles, tried on two pieces, toggled Bare 3D and Dressed, and saved the profile. A same-row model change advanced version 1 to 2 and cleared the stale dressed image. Changing all four controls advanced the same row to version 6, bucket `m_h2_sh1_wt2_b1`, with both retention flags false and no source image fields. A fresh two-pass request on that adjusted model took 62.6 s at the provider, and the simulator displayed the returned WebP. The first photo-picker attempt returned `POSE_NOT_DETECTED`, which surfaced in the UI. The curvy fixture succeeded. Only explicit consent enables processing, and optional OpenRouter refinement remains off by default.
+
+#### Real-photo acceptance checks on 2026-12-17
+
+The harness verifies the CC manifest and file checksums, analyzes each photo locally, signs in a temporary trial user, fetches the bare R2 front, renders the outfit and byte-compares repeated WebPs. All three primary cases used the same brown trousers and white tee. The first live attempt used an incorrect local pose filename and failed before dispatch. The smoke harness now verifies WebP identity and independently records ordinary result-cache hits and authenticated revalidation times. The corrected GPU path completed the following cases. Cache times below were measured again on the final Worker, with three forced raw R2 reads after the initial read and a separate ordinary repeat after the edge cache was warm.
+
+| Fixture | Derived bucket | Bottom / top pass | Warm R2 reads (ms) | Median (ms) | Warm edge lookup (ms) | Full repeat (ms) |
+| --- | --- | --- | --- | --- | --- | --- |
+| Slim male | `m_h1_sh2_wt1_b3` | 18.40 / 17.55 s | 72, 49, 47 | 49 | 4 | 2,576 |
+| Curvy female | `f_h1_sh0_wt0_b3` | 18.88 / 18.25 s | 44, 48, 64 | 48 | 6 | 989 |
+| Endomorph male | `m_h1_sh0_wt0_b3` | 18.05 / 18.09 s | 49, 42, 45 | 45 | 4 | 1,711 |
+
+Every primary repeat reported zero inference cents. The median warm R2 target passed on this three-case run. Individual reads and full authenticated requests can exceed 50 ms. The test distinguishes those measures. CPU analysis remains the accepted `15dab943` mapper. All three clothed subjects mapped to build 3. Visual inspection found preserved studio context and recognizable garments, but the curvy and endomorph previews are visually similar. The existing bank shows neutral bare mannequin feet. No footwear pass was added.
+
+**Second outfit on the final Worker** — Three fresh navy polo and ivory trouser jobs completed. End-to-end times were 62.59, 39.79 and 64.21 s. The warmed result-cache lookups took 9, 5 and 4 ms with no repeat charge. Forced direct R2 reads bypassed the edge cache and had medians of 53, 57 and 57 ms, so the extra timing check exited 2. The service cannot promise sub-50 ms origin reads in every run or sub-50 ms HTTP round trips. Visually the polo acquired a split or irregular hem, the trousers became too narrow and the latter two bodies still looked very similar. These renders establish working draping and also show why visual fit accuracy remains unproven.
+
+**Private-cache isolation (live re-verification, 2026-12-17 close-out)** — The interrupted two-account check was completed without another Modal dispatch: a synthetic WebP object was placed directly in R2 under `tryon-cache/private/v1/{userA}/m_h1_sh1_wt1_b1/{sha256}.webp`, then the deployed Worker was queried with real Supabase trial JWTs. Owner A received HTTP 200 with byte-identical content; user B received HTTP 404 `RESULT_NOT_FOUND` on the same URL (twice, no edge-cache leak); unauthenticated received 401; and a forged URL containing A's userId segment received 404. This matches the design — the Worker derives the private key from the authenticated JWT, never from the URL — and the Worker test suite covers the same owner/other-user paths in miniflare. The synthetic object and both temporary accounts were deleted immediately after, verified by re-listing Auth (142 users, zero isolation accounts) and R2 (zero `tryon-cache/private/v1/` objects; the seven shared catalog renders remain intentionally). All six December D1 user IDs from the smoke/iOS runs are absent from Supabase Auth. Two older October test-pattern accounts were left untouched: `e2e.stylist@aiwardrobe.club` is the shared Maestro fixture referenced by the `.maestro` flows, not an orphan, and the October payment fixture predates this work.
+
+**Automated evidence** — 12 Modal unit tests, an actual Modal runtime license and stub import check, 16 Worker Vitest cases (including 3 reservation-reaper tests against real D1 migrations in miniflare), 50 backend API tests, 46 focused root Jest cases across 6 mannequin suites, 12 navigation checks, one media boundary check and one asset-format check. Root and Worker TypeScript checks passed; root lint reported 0 errors (pre-existing warnings only); `secret-scan.mjs` reported 0 findings. The full root Jest run completed 3611/3612 tests across 332 suites; the only failure is the known pre-existing, unrelated date-sensitive fixture in `__tests__/styleOS/evidence.test.ts` (`layers.baseline` length), which predates this work and was left untouched. The navigation check covers 11 calls across Home, Inspo, Profile, Body Profile, Create Avatar, purchase intelligence, outfit results and the unchanged AI outfit maker. Media and renders remain in ignored storage. The next release review should measure raw R2 tail latency and assess silhouette and garment fidelity with real users. **Next highest-leverage step:** replace the placeholder male GLB base mesh (both presentation profiles currently deform it) with dedicated male and female boutique studio mannequins, then re-render/re-upload the 216-bucket bank with matching semantic masks and DWPose, and repeat the visual inspection — the split polo hem, narrowed trousers and near-identical silhouettes in the live renders are mesh/fit limitations, not serving failures.
+
+#### Reproduce from the repository root
+
+Use the existing ignored Python environments or create them from the pinned requirements. The app and database must already exist. Supply Cloudflare token and account ID, the two shared secrets, Supabase URL and publishable key, and the smoke-only Supabase admin credential through the environment. The server-only names are `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `MODAL_SHARED_SECRET`, `API_PROXY_SHARED_SECRET` and `SUPABASE_SERVICE_KEY`. The public names are `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY`. The deployment helper sends only four allowlisted bindings to the Worker. Modal uses the matching `aiwardrobe-modal` secret. Avoid interactive sign-in.
+
+```sh
+(cd backend/modal-vton && .venv/bin/python -m pytest -q && .venv/bin/modal run app.py::verify)
+(cd backend/cloudflare-tryon && npm ci && npm run typecheck && npm test)
+(cd backend/api && npm test -- --runInBand)
+npm test -- --runInBand mannequin
+npm run typecheck && npm run lint
+npm run test:navigation-links && npm run test:media-rendering && npm run test:asset-formats
+node scripts/security/secret-scan.mjs
+
+(cd backend/modal-vton && .venv/bin/modal deploy --tag "tryon-$(git rev-parse --short HEAD)" app.py)
+node backend/cloudflare-tryon/deploy.mjs
+export CLOUDFLARE_TRYON_URL=https://aiwardrobe-cloudflare-tryon.vzahid-aiwardrobe.workers.dev
+node backend/api/scripts/tryonSmoke.mjs
+node backend/api/scripts/tryonSmoke.mjs --alternate
+```
+
+The smoke script creates and deletes its own trial account, runs the actual Express routes on loopback, and saves private comparison pairs under ignored `scripts/mannequin-3d/output/tryon*`. Exit 2 means the timing gate was missed. To serve a hosted mobile build, configure the Express service with `CLOUDFLARE_TRYON_URL` and `CLOUDFLARE_TRYON_PROXY_SECRET` matching Worker `API_PROXY_SHARED_SECRET`, install the Stage 1 CPU runtime there and point the Supabase function's `RENDER_API_URL` at that server. Mobile uses `EXPO_PUBLIC_API_URL` for Express and `EXPO_PUBLIC_TRYON_WORKER_URL` for the authenticated bank. Keep the service role and proxy signing keys off the device.
 
 ---
 
@@ -188,7 +226,7 @@ export interface BodySpec3D {
 * **Phase 1 Bank Gate:** Build all 216 unique buckets; verify three 768×1024 RGB views, semantic front mask, matching DWPose keypoint JSON and metadata for every bucket. Checksum manifest objects and inspect representative builds/contact sheets before upload.
 * **Modal/Worker & Backend Automated Suites:** Test authenticated Worker↔Modal calls, consent/provenance, SSRF, R2 catalog-vs-private cache isolation, D1 reservation/settlement and hard credit cap, Modal timeout/concurrency, `pip-licenses` allowlist, and parser package exclusion. Run focused `cd backend/api && npm test`, root `npx jest`, `npm run typecheck`, `npm run lint`, `test:navigation-links`, `test:media-rendering`, `test:asset-formats`, and `node scripts/security/secret-scan.mjs` as affected.
 * **Modal Inference Acceptance:** Benchmark cold/warm L4 latency and actual credit consumption; recheck background/head drift and body-shape preservation on held-out mannequin buckets. Evaluate multi-item bottoms→tops/one-piece output separately from open-front layering and custom shoes.
-* **Live iOS Simulator E2E:** After a separately approved mobile integration phase, verify consent → mannequin → multi-item try-on with real screenshots and honest daily-limit errors.
+* **Live iOS Simulator E2E:** Repeat consent → mannequin → multi-item try-on on the intended hosted build. The isolated iOS smoke above used the local proxy. HTTP 429 cases are covered by D1 and mobile tests.
 * **Privacy & Quality Gate:** Verify explicit opt-in and photo deletion behavior, inspect actual generated product photos, and distinguish engineering/model success from independent human fashion-quality evidence. Follow the Stylist North Star for any Stylist 5/6 quality or production claims.
 
 ### Scaling Path

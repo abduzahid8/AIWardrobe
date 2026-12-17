@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback } from "react";
+import React, { useState, useMemo, useCallback, useEffect } from "react";
 import { View, StyleSheet, TouchableOpacity, Dimensions, Platform, ScrollView, TextInput, KeyboardAvoidingView, Keyboard, ActivityIndicator, Alert } from 'react-native';
 import { ScaledText } from '../components/ui/ScaledText';
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -9,7 +9,6 @@ import * as ImagePicker from "expo-image-picker";
 import { BlurView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
 
-import AppColors from "../constants/AppColors";
 import LiquidGlass2026Theme from "../constants/LiquidGlass2026Theme";
 import { useTranslation } from 'react-i18next';
 
@@ -20,7 +19,9 @@ import useAvatarStore from "../store/avatarStore";
 import useAuthStore from "../store/auth";
 import useBodyProfileStore, { selectActiveMannequinSpec, selectActiveProfile } from "../store/bodyProfileStore";
 import MannequinCanvas from "../src/components/MannequinCanvas";
-import { buildOfflineFallbackMannequinSpec, deriveMannequinFromPhoto } from "../src/services/mannequinService";
+import { manualSpec } from "../src/services/mannequinFit";
+import { syncProfile } from "../src/services/mannequinProfile";
+import { consentToPhotoAnalysis, deriveMannequinFromPhoto } from "../src/services/mannequinService";
 import type { MannequinSpec } from "../src/types/mannequin";
 
 export default function CreateAvatarScreen() {
@@ -36,8 +37,10 @@ export default function CreateAvatarScreen() {
     const setStoreGender = useAvatarStore((s) => s.setGender);
 
     const user = useAuthStore((s) => s.user);
-    const activeProfile = useBodyProfileStore(selectActiveProfile);
-    const activeMannequinSpec = useBodyProfileStore(selectActiveMannequinSpec);
+    const current = useBodyProfileStore(selectActiveProfile);
+    const activeProfile = current?.userId === user?.id ? current : undefined;
+    const saved = useBodyProfileStore(selectActiveMannequinSpec);
+    const activeMannequinSpec = activeProfile ? saved : undefined;
     const createProfile = useBodyProfileStore((s) => s.createProfile);
     const setMannequinSpec = useBodyProfileStore((s) => s.setMannequinSpec);
     const setBpHeight = useBodyProfileStore((s) => s.setHeight);
@@ -53,32 +56,20 @@ export default function CreateAvatarScreen() {
         activeProfile?.weightKg ? String(Math.round(activeProfile.weightKg)) : (storedWeight || "70")
     );
     const [bodyType, setBodyType] = useState<BodyTypeId>((activeProfile?.bodyType as BodyTypeId) || storedBodyType || "average");
-    const [gender, setGender] = useState<"male" | "female">(
+    const [gender] = useState<"male" | "female">(
         activeProfile?.gender === 'female' ? 'female' : (storedGender || "male")
     );
     const [derivedSpec, setDerivedSpec] = useState<MannequinSpec | null>(activeMannequinSpec ?? null);
     const [derivingPhoto, setDerivingPhoto] = useState(false);
 
-    const previewSpec = useMemo<MannequinSpec>(() => {
-        if (derivedSpec) return derivedSpec;
-        return buildOfflineFallbackMannequinSpec({
-            heightCm: parseInt(heightCm, 10) || 175,
-            weightKg: parseInt(weightKg, 10) || 70,
-            bodyType,
-            gender,
-        });
-    }, [derivedSpec, heightCm, weightKg, bodyType, gender]);
+    useEffect(() => setDerivedSpec(activeMannequinSpec ?? null), [activeMannequinSpec]);
+    const previewSpec = useMemo(() => derivedSpec ?? manualSpec('male',bodyType,parseInt(heightCm,10)),
+        [derivedSpec,bodyType,heightCm]);
 
     const handleUploadPhotoToDerive = useCallback(async () => {
         try {
-            const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-            if (perm.status !== 'granted') {
-                Alert.alert(
-                    t('profile.permissionNeeded', { defaultValue: 'Permission Needed' }),
-                    t('profile.allowPhotoLibrary', { defaultValue: 'Allow photo library access to select a photo.' }),
-                );
-                return;
-            }
+            const genderModel = await consentToPhotoAnalysis();
+            if (!genderModel) return;
             const picked = await ImagePicker.launchImageLibraryAsync({
                 mediaTypes: ['images'],
                 quality: 0.9,
@@ -86,43 +77,25 @@ export default function CreateAvatarScreen() {
             if (picked.canceled || !picked.assets?.[0]?.uri) return;
 
             setDerivingPhoto(true);
-            const res = await deriveMannequinFromPhoto(
-                {
-                    photoUri: picked.assets[0].uri,
-                    heightCm: parseInt(heightCm, 10) || undefined,
-                    weightKg: parseInt(weightKg, 10) || undefined,
-                    bodyType,
-                    gender,
-                    useVlmRefinement: true,
-                },
-                { allowOfflineFallback: true, fallbackToEdgeProxy: true },
-            );
-
-            const spec = res.mannequinSpec;
+            const {bodySpec:spec} = await deriveMannequinFromPhoto({
+                photoUri:picked.assets[0].uri, genderModel, photoProcessingConsent:true,
+                heightCm:activeProfile?.heightConfirmed ? parseInt(heightCm,10) || undefined : undefined,
+            });
+            if (useAuthStore.getState().user?.id !== user?.id) return;
             setDerivedSpec(spec);
-
-            const nextHeight = String(Math.round(spec.estimatedMeasurementsCm.heightCm || parseInt(heightCm, 10) || 175));
-            const nextBodyType = (spec.bodyType || bodyType) as BodyTypeId;
-            const nextGender: "male" | "female" = spec.genderPresentation === 'female' ? 'female' : spec.genderPresentation === 'male' ? 'male' : gender;
-
-            setHeightCm(nextHeight);
-            setBodyType(nextBodyType);
-            setGender(nextGender);
-            setMeasurements(nextHeight, weightKg, nextBodyType);
-            setStoreGender(nextGender);
-
             let profileId = activeProfile?.id;
             if (!profileId) {
                 profileId = createProfile(user?.id || 'local-user').id;
             }
             setMannequinSpec(profileId, spec);
+            void syncProfile(profileId);
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         } catch (err) {
             Alert.alert(t('common.error'), err instanceof Error ? err.message : 'Photo derivation failed.');
         } finally {
             setDerivingPhoto(false);
         }
-    }, [heightCm, weightKg, bodyType, gender, activeProfile?.id, createProfile, setMannequinSpec, setMeasurements, setStoreGender, t, user?.id]);
+    }, [heightCm, activeProfile?.heightConfirmed, activeProfile?.id, createProfile, setMannequinSpec, t, user?.id]);
 
     const handleContinue = () => {
         // Save back to store
@@ -133,13 +106,12 @@ export default function CreateAvatarScreen() {
         const wVal = parseInt(weightKg, 10);
         if (Number.isFinite(hVal) && hVal >= 80 && hVal <= 250) {
             const profileId = activeProfile?.id ?? createProfile(user?.id || 'local-user').id;
-            setBpHeight(profileId, hVal, derivedSpec && derivedSpec.derivationMethod !== 'fallback_default' ? 'photo_mannequin_v1' : 'manual');
+            setBpHeight(profileId, hVal, 'manual');
             if (Number.isFinite(wVal) && wVal >= 20 && wVal <= 300) setBpWeight(profileId, wVal);
             setBpBodyType(profileId, bodyType);
             setBpGender(profileId, gender);
-            if (!derivedSpec) {
-                setMannequinSpec(profileId, previewSpec);
-            }
+            setMannequinSpec(profileId, previewSpec);
+            void syncProfile(profileId,true);
         }
         
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -212,7 +184,7 @@ export default function CreateAvatarScreen() {
                     keyboardShouldPersistTaps="handled"
                     keyboardDismissMode="on-drag"
                 >
-                    {/* Live Parametric Mannequin Preview */}
+                    {/* Studio preview */}
                     <View style={styles.mannequinViewer}>
                         <View style={styles.mannequinPlaceholder}>
                             <MannequinCanvas
@@ -220,7 +192,6 @@ export default function CreateAvatarScreen() {
                                 mannequinSpec={previewSpec}
                                 width={270}
                                 height={360}
-                                emptyLabel=""
                             />
                         </View>
                         <View style={styles.mannequinOverlay}>
@@ -250,7 +221,7 @@ export default function CreateAvatarScreen() {
                             )}
                             <ScaledText style={styles.photoDeriveButtonText}>
                                 {derivingPhoto
-                                    ? t('mannequinTryOn.analyzingPhoto', { defaultValue: 'Deriving...' })
+                                    ? 'Analyzing 3D proportions…'
                                     : t('createAvatar.uploadPhotoDerive', { defaultValue: 'Upload Photo to Derive Mannequin' })}
                             </ScaledText>
                         </TouchableOpacity>
@@ -474,7 +445,7 @@ const styles = StyleSheet.create({
 
     // ── 3D Viewer ─────────────────────────────────
     mannequinViewer: {
-        height: 410,
+        height: 476,
         zIndex: 1,
         overflow: "hidden",
         borderRadius: 30,
@@ -535,7 +506,7 @@ const styles = StyleSheet.create({
     },
     mannequinOverlay: {
         position: "absolute",
-        bottom: 12,
+        top: 2,
         alignSelf: "center",
         borderRadius: 20,
         overflow: "hidden",

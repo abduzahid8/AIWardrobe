@@ -6,8 +6,9 @@ import useBodyProfileStore, {
   selectActiveProfile,
 } from '../../store/bodyProfileStore';
 import {
-  buildOfflineFallbackMannequinSpec,
-  clearMannequinClientCache,
+  resolveMannequin,
+  viewUrls,
+  tryOnMessage,
   clothingItemsToGarmentInputs,
   deriveMannequinFromPhoto,
   MANNEQUIN_JPEG_QUALITY,
@@ -26,18 +27,31 @@ import {
   syntheticFitDisclaimer,
   tryOnUnavailable,
 } from '../../src/services/vision/outfitBoard';
-import type { MannequinSpec } from '../../src/types/mannequin';
+import { manualSpec } from '../../src/services/mannequinFit';
+jest.mock('expo-crypto', () => ({ randomUUID: () => 'f74e1265-4e31-4f4e-9db3-9bc5a995e72f' }));
 
 jest.mock('axios');
+jest.mock('expo-file-system/legacy', () => ({
+  cacheDirectory: 'file:///tmp/',
+  deleteAsync: jest.fn().mockResolvedValue(undefined),
+}));
 jest.mock('../../src/config/env', () => ({
   __esModule: true,
   Config: {
     supabase: { url: 'https://test.supabase.co', anonKey: 'test-key' },
-    api: { url: 'http://localhost:3000', alicevisionUrl: 'http://localhost:5050' },
+    api: {
+      tryonWorkerUrl: 'https://worker.test',
+      url: 'http://localhost:3000',
+      alicevisionUrl: 'http://localhost:5050',
+    },
   },
   default: {
     supabase: { url: 'https://test.supabase.co', anonKey: 'test-key' },
-    api: { url: 'http://localhost:3000', alicevisionUrl: 'http://localhost:5050' },
+    api: {
+      tryonWorkerUrl: 'https://worker.test',
+      url: 'http://localhost:3000',
+      alicevisionUrl: 'http://localhost:5050',
+    },
   },
 }));
 jest.mock('expo-image-manipulator', () => ({
@@ -48,37 +62,11 @@ jest.mock('expo-image-manipulator', () => ({
 const mockedAxios = axios as jest.Mocked<typeof axios>;
 const mockedManipulateAsync = ImageManipulator.manipulateAsync as jest.Mock;
 
-function makeSpec(overrides: Partial<MannequinSpec> = {}): MannequinSpec {
-  const base = buildOfflineFallbackMannequinSpec({
-    heightCm: 178,
-    weightKg: 74,
-    bodyType: 'mesomorph',
-    gender: 'male',
-  });
-  return {
-    ...base,
-    id: 'mq_server_123',
-    sourcePhotoSha256: 'abc123',
-    derivationMethod: 'cv_silhouette_v1',
-    confidence: {
-      overall: 'high',
-      score: 0.88,
-      perZone: {
-        shoulders: 'high',
-        torso: 'high',
-        waistHips: 'high',
-        legs: 'high',
-        skinTone: 'medium',
-      },
-    },
-    unknowns: [],
-    ...overrides,
-  };
-}
+const makeSpec = () => manualSpec('male', 'mesomorph', 178);
 
 beforeEach(() => {
   jest.clearAllMocks();
-  clearMannequinClientCache();
+
   useBodyProfileStore.getState().reset();
   (supabase.auth.getSession as jest.Mock).mockResolvedValue({
     data: { session: { access_token: 'jwt-test-token', user: { id: 'user-1' } } },
@@ -104,7 +92,7 @@ describe('mannequinService', () => {
           compress: MANNEQUIN_JPEG_QUALITY,
           format: ImageManipulator.SaveFormat.JPEG,
           base64: true,
-        },
+        }
       );
       expect(res.dataUri).toBe('data:image/jpeg;base64,bm9ybWFsaXplZA==');
       expect(res.width).toBe(768);
@@ -136,10 +124,13 @@ describe('mannequinService', () => {
         expect.objectContaining({
           compress: 0.85,
           base64: true,
-        }),
+        })
       );
       expect(res.height).toBe(1024);
       expect(res.base64).toBe('c3RlcDI=');
+      const { deleteAsync } = jest.requireMock('expo-file-system/legacy');
+      expect(deleteAsync).toHaveBeenCalledTimes(2);
+      expect(deleteAsync).not.toHaveBeenCalledWith('file:///DCIM/tall.jpg', expect.anything());
     });
 
     it('preserves PNG alpha channel in normalizeGarmentForTryOn', async () => {
@@ -157,223 +148,96 @@ describe('mannequinService', () => {
         expect.objectContaining({
           format: ImageManipulator.SaveFormat.PNG,
           base64: true,
-        }),
+        })
       );
       expect(res.dataUri).toBe('data:image/png;base64,cG5nZGF0YQ==');
     });
   });
 
-  describe('deriveMannequinFromPhoto', () => {
-    it('normalizes photo and calls POST /api/mannequin/derive with Supabase JWT auth header', async () => {
-      const serverSpec = makeSpec();
-      mockedAxios.post = jest.fn().mockResolvedValueOnce({
-        data: {
-          success: true,
-          mannequinSpec: serverSpec,
-          cached: false,
-          elapsedMs: 95,
-        },
-      });
-
-      const res = await deriveMannequinFromPhoto({
-        photoUri: 'file:///DCIM/user.jpg',
-        heightCm: 178,
-        gender: 'male',
-      });
-
-      expect(mockedManipulateAsync).toHaveBeenCalled();
-      expect(mockedAxios.post).toHaveBeenCalledWith(
-        'http://localhost:3000/api/mannequin/derive',
-        expect.objectContaining({
-          photoBase64: 'data:image/jpeg;base64,bm9ybWFsaXplZA==',
-          heightCm: 178,
-          gender: 'male',
-        }),
-        expect.objectContaining({
-          headers: expect.objectContaining({
-            Authorization: 'Bearer jwt-test-token',
-          }),
-        }),
-      );
-      expect(res.mannequinSpec.id).toBe('mq_server_123');
-      expect(res.mannequinSpec.derivationMethod).toBe('cv_silhouette_v1');
-      expect(res.offlineFallback).toBe(false);
-
-      // Second identical derivation hits in-memory client cache without extra HTTP call
-      const cachedRes = await deriveMannequinFromPhoto({
-        photoUri: 'file:///DCIM/user.jpg',
-        heightCm: 178,
-        gender: 'male',
-      });
-      expect(cachedRes.cached).toBe(true);
-      expect(cachedRes.mannequinSpec.id).toBe('mq_server_123');
-      expect(mockedAxios.post).toHaveBeenCalledTimes(1);
+  it('sends only an explicitly consented photo and selected model to CPU derivation', async () => {
+    const bodySpec = { ...makeSpec(), source: 'mediapipe_cpu' };
+    mockedAxios.post = jest.fn().mockResolvedValue({ data: { success: true, bodySpec } });
+    const result = await deriveMannequinFromPhoto({
+      photoUri: 'file:///photo.jpg',
+      genderModel: 'male',
+      photoProcessingConsent: true,
     });
-
-    it('returns transparent low-confidence offline fallback when backend is unreachable', async () => {
-      mockedAxios.post = jest.fn().mockRejectedValueOnce(new Error('Network Error'));
-
-      const res = await deriveMannequinFromPhoto({
-        photoUri: 'file:///DCIM/user.jpg',
-        heightCm: 172,
-        weightKg: 66,
-        bodyType: 'hourglass',
-        gender: 'female',
-      });
-
-      expect(res.success).toBe(true);
-      expect(res.offlineFallback).toBe(true);
-      expect(res.transport).toBe('offline_fallback');
-      expect(res.mannequinSpec.derivationMethod).toBe('fallback_default');
-      expect(res.mannequinSpec.confidence.overall).toBe('low');
-      expect(res.mannequinSpec.confidence.score).toBeLessThanOrEqual(0.35);
-      expect(res.mannequinSpec.unknowns).toEqual(['offline_client_fallback_no_pixel_cv']);
-      expect(res.mannequinSpec.bodyType).toBe('hourglass');
-      expect(res.mannequinSpec.genderPresentation).toBe('female');
-    });
-
-    it('does not swallow explicit 422 invalid-photo validation rejections into offline fallback', async () => {
-      const err422 = Object.assign(new Error('Unprocessable Entity'), {
-        isAxiosError: true,
-        response: { status: 422, data: { error: 'Could not isolate a human figure', code: 'invalid_photo' } },
-      });
-      mockedAxios.isAxiosError = jest.fn().mockReturnValue(true) as never;
-      mockedAxios.post = jest.fn().mockRejectedValueOnce(err422);
-
-      await expect(
-        deriveMannequinFromPhoto({ photoUri: 'file:///DCIM/blank.jpg' }),
-      ).rejects.toThrow(MannequinServiceError);
-    });
+    expect(result.bodySpec).toEqual(bodySpec);
+    expect(mockedAxios.post).toHaveBeenCalledWith(
+      'http://localhost:3000/api/mannequin/derive',
+      expect.objectContaining({
+        photoProcessingConsent: true,
+        genderModel: 'male',
+        useVlmRefinement: false,
+        photoBase64: 'data:image/jpeg;base64,bm9ybWFsaXplZA==',
+      }),
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: 'Bearer jwt-test-token' }),
+      })
+    );
   });
 
-  describe('buildOfflineFallbackMannequinSpec', () => {
-    it('parameterizes proportions distinctly from BodyProfile build and dimensions', () => {
-      const slim = buildOfflineFallbackMannequinSpec({
-        heightCm: 180,
-        weightKg: 62,
-        bodyType: 'ectomorph',
-        gender: 'male',
-      });
-      const broad = buildOfflineFallbackMannequinSpec({
-        heightCm: 174,
-        weightKg: 98,
-        bodyType: 'endomorph',
-        gender: 'male',
-      });
-
-      expect(slim.derivationMethod).toBe('fallback_default');
-      expect(slim.confidence.overall).toBe('low');
-      expect(slim.confidence.score).toBeLessThanOrEqual(0.35);
-      expect(slim.unknowns).toContain('offline_client_fallback_no_pixel_cv');
-      expect(broad.proportions.waistWidthRatio).toBeGreaterThan(slim.proportions.waistWidthRatio);
-      expect(broad.estimatedMeasurementsCm.waistCm).toBeGreaterThan(slim.estimatedMeasurementsCm.waistCm);
-    });
+  it('rejects unexpected storage origins and preserves the authenticated bank views', async () => {
+    const mannequinBucketId = makeSpec().mannequinBucketId;
+    const views = { mannequinBucketId, ...viewUrls(mannequinBucketId) };
+    mockedAxios.post = jest
+      .fn()
+      .mockResolvedValueOnce({ data: views })
+      .mockResolvedValueOnce({ data: { ...views, frontUrl: 'https://fake.test/stolen' } });
+    expect(await resolveMannequin(mannequinBucketId)).toEqual(viewUrls(mannequinBucketId));
+    await expect(resolveMannequin(mannequinBucketId)).rejects.toMatchObject({ status: 502 });
   });
 
-  describe('renderMultiGarmentOutfit', () => {
-    it('calls POST /api/tryon/render with auth headers and returns composite result', async () => {
-      const spec = makeSpec();
-      const mockResult = {
-        success: true as const,
-        resultImage: 'data:image/png;base64,iVBORw0KGgo=',
-        mannequinId: spec.id,
-        width: 768,
-        height: 1024,
-        zOrder: ['shoes', 'bottom', 'top', 'layer'] as const,
-        placements: [],
-        diagnostics: {
-          cacheHits: { mannequin: false, garments: 0 },
-          timingsMs: { mannequinRender: 12, garmentPrep: 24, composite: 18, total: 54 },
-          warnings: [],
-        },
-      };
-      mockedAxios.post = jest.fn().mockResolvedValueOnce({ data: mockResult });
+  const request = {
+    mannequinSpec: makeSpec(),
+    photoProcessingConsent: true as const,
+    garments: [
+      { slot: 'top' as const, id: 'tee', imageUri: 'https://test/tee.png' },
+      { slot: 'layer' as const, id: 'hoodie', imageUri: 'https://test/hoodie.png' },
+      { slot: 'bottom' as const, id: 'pants', imageUri: 'https://test/pants.png' },
+    ],
+  };
+  const resultUrl =
+    'https://worker.test/v1/tryon/results/private/' +
+    request.mannequinSpec.mannequinBucketId +
+    '/' +
+    'a'.repeat(64) +
+    '.webp';
+  it('forwards only bucket and active garments and accepts a private dressed URL', async () => {
+    mockedAxios.post = jest.fn().mockResolvedValue({ data: { success: true, resultUrl } });
+    expect((await renderMultiGarmentOutfit(request)).resultImage).toBe(resultUrl);
+    const [url, payload] = mockedAxios.post.mock.calls[0];
+    expect(url).toContain('/api/tryon/render');
+    expect((payload as { garments: { id: string }[] }).garments.map((g: { id: string }) => g.id)).toEqual([
+      'pants',
+      'hoodie',
+    ]);
+    expect(payload).not.toHaveProperty('mannequinSpec');
+  });
 
-      const result = await renderMultiGarmentOutfit({
-        mannequinSpec: spec,
-        garments: [
-          { id: 't1', slot: 'top', imageUri: 'https://cdn.example.com/tee.png' },
-          { id: 'b1', slot: 'bottom', imageUri: 'https://cdn.example.com/pants.png' },
-        ],
-      });
+  it('fails over only on a missing route, keeping the same request ID', async () => {
+    mockedAxios.post = jest
+      .fn()
+      .mockRejectedValueOnce({ response: { status: 404 } })
+      .mockResolvedValueOnce({ data: { success: true, resultUrl } });
+    await renderMultiGarmentOutfit(request);
+    const [[, one], [target, two]] = mockedAxios.post.mock.calls;
+    expect(target).toBe('https://test.supabase.co/functions/v1/mannequin-tryon');
+    expect(two).toEqual({ ...(one as object), action: 'render' });
+  });
 
-      expect(mockedAxios.post).toHaveBeenCalledWith(
-        'http://localhost:3000/api/tryon/render',
-        expect.objectContaining({ mannequinSpec: spec }),
-        expect.objectContaining({
-          headers: expect.objectContaining({ Authorization: 'Bearer jwt-test-token' }),
-        }),
-      );
-      expect(result.resultImage).toBe('data:image/png;base64,iVBORw0KGgo=');
-    });
+  it('never retries a timeout that may already have consumed GPU credit', async () => {
+    mockedAxios.post = jest.fn().mockRejectedValue({ code: 'ECONNABORTED' });
+    await expect(renderMultiGarmentOutfit(request)).rejects.toMatchObject({ status: 504, code: 'timeout' });
+    expect(mockedAxios.post).toHaveBeenCalledTimes(1);
+  });
 
-    it('falls back to Supabase Edge proxy mannequin-tryon when Express is unreachable', async () => {
-      const spec = makeSpec();
-      mockedAxios.post = jest
-        .fn()
-        .mockRejectedValueOnce(new Error('ECONNREFUSED'))
-        .mockResolvedValueOnce({
-          data: {
-            success: true,
-            resultImage: 'data:image/png;base64,edgeComposite==',
-            mannequinId: spec.id,
-            width: 768,
-            height: 1024,
-            zOrder: ['top'],
-            placements: [],
-            diagnostics: {
-              cacheHits: { mannequin: false, garments: 0 },
-              timingsMs: { mannequinRender: 10, garmentPrep: 20, composite: 15, total: 45 },
-              warnings: [],
-            },
-          },
-        });
-
-      const result = await renderMultiGarmentOutfit({
-        mannequinSpec: spec,
-        garments: [{ id: 't1', slot: 'top', imageUri: 'https://cdn.example.com/tee.png' }],
-      });
-
-      expect(mockedAxios.post).toHaveBeenNthCalledWith(
-        2,
-        'https://test.supabase.co/functions/v1/mannequin-tryon',
-        expect.objectContaining({ action: 'render', mannequinSpec: spec }),
-        expect.objectContaining({
-          headers: expect.objectContaining({
-            Authorization: 'Bearer jwt-test-token',
-            apikey: 'test-key',
-          }),
-        }),
-      );
-      expect(result.resultImage).toBe('data:image/png;base64,edgeComposite==');
-
-      // Identical render hits client LRU cache
-      const cachedRender = await renderMultiGarmentOutfit({
-        mannequinSpec: spec,
-        garments: [{ id: 't1', slot: 'top', imageUri: 'https://cdn.example.com/tee.png' }],
-      });
-      expect(cachedRender.resultImage).toBe('data:image/png;base64,edgeComposite==');
-      expect(cachedRender.diagnostics.timingsMs.total).toBe(0);
-      expect(mockedAxios.post).toHaveBeenCalledTimes(2);
-    });
-
-    it('surfaces structured timeout error when backend and edge requests time out', async () => {
-      const spec = makeSpec();
-      const timeoutErr = Object.assign(new Error('timeout of 25000ms exceeded'), { code: 'ECONNABORTED' });
-      mockedAxios.post = jest.fn().mockRejectedValueOnce(timeoutErr);
-
-      await expect(
-        renderMultiGarmentOutfit(
-          {
-            mannequinSpec: spec,
-            garments: [{ id: 't-timeout', slot: 'top', imageUri: 'https://cdn.example.com/tee.png' }],
-          },
-          { fallbackToEdgeProxy: false },
-        ),
-      ).rejects.toMatchObject({
-        code: 'timeout',
-      });
-    });
+  it.each([
+    ['DAILY_QUOTA_EXCEEDED', 'midnight UTC'],
+    ['MONTHLY_BUDGET_EXCEEDED', 'monthly'],
+    ['RATE_LIMITED', 'minute'],
+  ])('distinguishes %s from other HTTP 429 responses', (code, phrase) => {
+    expect(tryOnMessage(new MannequinServiceError('limited', 429, code))).toContain(phrase);
   });
 
   describe('clothingItemsToGarmentInputs & bodyProfileStore integration', () => {
@@ -386,14 +250,20 @@ describe('mannequinService', () => {
 
       const updated = selectActiveProfile(useBodyProfileStore.getState());
       expect(updated?.status).toBe('ready');
-      expect(updated?.bodyType).toBe('mesomorph');
-      expect(updated?.height.source).toBe('photo_mannequin_v1');
-      expect(updated?.measurements.chest?.source).toBe('photo_mannequin_v1');
-      expect(selectActiveMannequinSpec(useBodyProfileStore.getState())?.id).toBe('mq_server_123');
+      expect(updated?.height).toEqual(profile.height);
+      expect(updated?.measurements).toEqual(profile.measurements);
+      expect(updated?.gender).toBeUndefined();
+      expect(selectActiveMannequinSpec(useBodyProfileStore.getState())).toEqual(spec);
 
       const mapped = clothingItemsToGarmentInputs([
         { id: '1', name: 'White Tee', category: 'top', subCategory: 't-shirt', imageUrl: 'https://a/1.png' },
-        { id: '2', name: 'Wool Blazer', category: 'outerwear', subCategory: 'blazer', imageUrl: 'https://a/2.png' },
+        {
+          id: '2',
+          name: 'Wool Blazer',
+          category: 'outerwear',
+          subCategory: 'blazer',
+          imageUrl: 'https://a/2.png',
+        },
         { id: '3', name: 'Chinos', category: 'bottom', subCategory: 'trousers', imageUrl: 'https://a/3.png' },
         { id: '4', name: 'Loafers', category: 'shoes', subCategory: 'loafers', imageUrl: 'https://a/4.png' },
       ]);
@@ -432,7 +302,10 @@ describe('mannequinService', () => {
         },
       });
 
-      const res = await virtualTryOn('data:image/jpeg;base64,human', 'data:image/png;base64,garment');
+      const res = await virtualTryOn('data:image/jpeg;base64,human', 'data:image/png;base64,garment', {
+        photoProcessingConsent: true,
+        genderModel: 'male',
+      });
       expect(res.success).toBe(true);
       expect(res.imageUrl).toBe('data:image/png;base64,tryonOk==');
       expect(res.processingTime).toBe(42);
@@ -448,11 +321,14 @@ describe('mannequinService', () => {
               status,
               data: { error: `Rejected ${status}`, code: `CODE_${status}` },
             },
-          }),
+          })
         );
 
         await expect(
-          virtualTryOn('data:image/jpeg;base64,human', 'data:image/png;base64,garment'),
+          virtualTryOn('data:image/jpeg;base64,human', 'data:image/png;base64,garment', {
+            photoProcessingConsent: true,
+            genderModel: 'male',
+          })
         ).rejects.toMatchObject({
           status,
           code: `CODE_${status}`,
@@ -463,9 +339,24 @@ describe('mannequinService', () => {
     });
 
     it('preserves syntheticFitDisclaimer and supports mannequin-v1 multi-item planning in outfitBoard', () => {
-      const r1 = createTryOnRequest({ personAssetId: 'p', garmentVariantId: 'v1', garmentImageAssetId: 'g1', category: 'top' });
-      const r2 = createTryOnRequest({ personAssetId: 'p', garmentVariantId: 'v2', garmentImageAssetId: 'g2', category: 'bottom' });
-      const r3 = createTryOnRequest({ personAssetId: 'p', garmentVariantId: 'v3', garmentImageAssetId: 'g3', category: 'shoes' });
+      const r1 = createTryOnRequest({
+        personAssetId: 'p',
+        garmentVariantId: 'v1',
+        garmentImageAssetId: 'g1',
+        category: 'top',
+      });
+      const r2 = createTryOnRequest({
+        personAssetId: 'p',
+        garmentVariantId: 'v2',
+        garmentImageAssetId: 'g2',
+        category: 'bottom',
+      });
+      const r3 = createTryOnRequest({
+        personAssetId: 'p',
+        garmentVariantId: 'v3',
+        garmentImageAssetId: 'g3',
+        category: 'shoes',
+      });
 
       const plan = planMultiItemTryOn([r1, r2, r3], 'mannequin-v1');
       expect(plan.planned).toHaveLength(3);
