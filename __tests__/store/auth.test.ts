@@ -8,6 +8,8 @@ const mockSignUp = jest.fn();
 const mockSignInWithPassword = jest.fn();
 const mockSignOut = jest.fn();
 const mockUpdateUser = jest.fn();
+const mockVerifyOtp = jest.fn();
+const mockResend = jest.fn();
 const mockSetSession = jest.fn();
 const mockExchangeCodeForSession = jest.fn();
 const mockSignInWithOAuth = jest.fn();
@@ -26,6 +28,8 @@ jest.mock('../../lib/supabase', () => ({
             signInWithPassword: (...args: any[]) => mockSignInWithPassword(...args),
             signOut: () => mockSignOut(),
             updateUser: (...args: any[]) => mockUpdateUser(...args),
+            verifyOtp: (...args: any[]) => mockVerifyOtp(...args),
+            resend: (...args: any[]) => mockResend(...args),
             setSession: (...args: any[]) => mockSetSession(...args),
             exchangeCodeForSession: (...args: any[]) => mockExchangeCodeForSession(...args),
             signInWithOAuth: (...args: any[]) => mockSignInWithOAuth(...args),
@@ -272,6 +276,42 @@ describe('auth store', () => {
             expect(useAuthStore.getState().error).toBeNull();
             expect(useAuthStore.getState().loading).toBe(false);
             expect(useAuthStore.getState().isAuthenticated).toBe(false);
+        });
+
+        it('verifies signup 6-digit OTP and publishes authenticated session', async () => {
+            const mockSession = {
+                access_token: 'otp-access',
+                refresh_token: 'otp-refresh',
+                user: { id: 'otp-user-1', email: 'new@example.com', user_metadata: { username: 'newuser' } },
+            };
+            mockVerifyOtp.mockResolvedValueOnce({ data: { session: mockSession }, error: null });
+            mockFrom.mockReturnValue({
+                select: () => ({
+                    eq: () => ({
+                        abortSignal() { return this; }, maybeSingle: () => Promise.resolve({ data: null, error: null }),
+                    }),
+                }),
+            });
+
+            await useAuthStore.getState().verifySignupOtp(' NEW@example.com ', ' 123456 ');
+
+            expect(mockVerifyOtp).toHaveBeenCalledWith({
+                email: 'new@example.com',
+                token: '123456',
+                type: 'signup',
+            });
+            expect(useAuthStore.getState().isAuthenticated).toBe(true);
+        });
+
+        it('resends signup OTP for normalized email', async () => {
+            mockResend.mockResolvedValueOnce({ error: null });
+
+            await useAuthStore.getState().resendSignupOtp(' NEW@example.com ');
+
+            expect(mockResend).toHaveBeenCalledWith({
+                type: 'signup',
+                email: 'new@example.com',
+            });
         });
     });
 

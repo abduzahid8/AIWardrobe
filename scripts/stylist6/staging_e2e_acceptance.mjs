@@ -21,7 +21,7 @@ import { createClient } from '@supabase/supabase-js';
 import { normalizeStylist6CloudPayload } from '../../backend/stylist6/cloud_handler.mjs';
 import { referenceAmount, validateBudgetFxSnapshot } from '../../src/domain/budgetFx.ts';
 
-export const EXPECTED_PROJECT_HOST = 'fyqpifmrsftsfqibhwhy.supabase.co';
+export const EXPECTED_PROJECT_HOST = 'sxzdnsondpdofvupohhd.supabase.co';
 export const STAGING_FUNCTION_PATH = '/functions/v1/aiw-stylist6-node-staging';
 export const AUTHORIZED_E2E_ACK = 'I_ACCEPT_AUTHORIZED_S6_E2E_COSTS';
 

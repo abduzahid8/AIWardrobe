@@ -16,7 +16,7 @@ const path = require('path');
 // Load environment variables from root .env
 dotenv.config({ path: path.join(__dirname, '../.env') });
 
-const SUPABASE_URL = process.env.EXPO_PUBLIC_SUPABASE_URL || 'https://fyqpifmrsftsfqibhwhy.supabase.co';
+const SUPABASE_URL = process.env.EXPO_PUBLIC_SUPABASE_URL || 'https://sxzdnsondpdofvupohhd.supabase.co';
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_KEY;
 
 if (!SUPABASE_KEY) {

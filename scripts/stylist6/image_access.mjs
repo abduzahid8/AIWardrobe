@@ -76,7 +76,7 @@ export const HOST_ALLOWLIST = new Set([
 // wardrobe photos and owner-staged references. Download eligibility here is
 // ordinary first-party catalog display; transmitting any image to an
 // external AI service additionally requires INFERENCE_ALLOWLIST below.
-HOST_ALLOWLIST.add('fyqpifmrsftsfqibhwhy.supabase.co');
+HOST_ALLOWLIST.add('sxzdnsondpdofvupohhd.supabase.co');
 
 // Hosts PROVEN to 403 neutral clients (recorded 2026-11-10). Kept as
 // documentation of what is blocked — presence here changes nothing about
@@ -137,7 +137,7 @@ export const FIRST_PARTY_INFERENCE_HOSTS = new Set([
   // The project's own Supabase Storage host: first-party, owner-controlled
   // buckets holding user wardrobe photos and owner-staged references. A
   // user-initiated review of their own garments is within that consent.
-  'fyqpifmrsftsfqibhwhy.supabase.co',
+  'sxzdnsondpdofvupohhd.supabase.co',
 ]);
 
 export const INFERENCE_ALLOWLIST = new Set([

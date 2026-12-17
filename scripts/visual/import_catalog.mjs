@@ -22,5 +22,5 @@ on conflict(product_id,version) do update set source_hash=excluded.source_hash,i
  model=excluded.model,model_revision=excluded.model_revision,profile=excluded.profile,created_at=now();
 commit;
 select count(*)::int as current_visual_products from public.catalog_visual_fashion;`;
-const r=await fetch('https://api.supabase.com/v1/projects/fyqpifmrsftsfqibhwhy/database/query',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({query}),signal:AbortSignal.timeout(60000)});
+const r=await fetch('https://api.supabase.com/v1/projects/sxzdnsondpdofvupohhd/database/query',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({query}),signal:AbortSignal.timeout(60000)});
 if(!r.ok)throw Error('import SQL HTTP '+r.status);console.log(JSON.stringify({requested:rows.length,result:await r.json(),paidCalls:0,authoritativeCatalogUnchanged:true}));

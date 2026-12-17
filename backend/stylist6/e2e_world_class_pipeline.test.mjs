@@ -15,7 +15,7 @@ import { normalizePersonalStyleDna, buildStyleDnaPromptBlock } from '../../src/d
 const SECRET = 'e2e-world-class-shared-secret-0123456789abcdef';
 const JWT = 'e2e-valid-jwt-token';
 const USER = 'user-e2e-stylist6';
-const SB_IMG_BASE = 'https://fyqpifmrsftsfqibhwhy.supabase.co/storage/v1/object/shop-catalog';
+const SB_IMG_BASE = 'https://sxzdnsondpdofvupohhd.supabase.co/storage/v1/object/shop-catalog';
 
 function makeCatalogRow({
   id,
@@ -211,7 +211,7 @@ async function signedPost(payload, harness, envOverrides = {}, fetchImpl = undef
     bodyText: body,
     env: {
       STYLIST6_NODE_SHARED_SECRET: SECRET,
-      SUPABASE_URL: 'https://fyqpifmrsftsfqibhwhy.supabase.co',
+      SUPABASE_URL: 'https://sxzdnsondpdofvupohhd.supabase.co',
       SUPABASE_ANON_KEY: 'anon-key',
       SUPABASE_SERVICE_ROLE_KEY: 'service-key',
       ...envOverrides,

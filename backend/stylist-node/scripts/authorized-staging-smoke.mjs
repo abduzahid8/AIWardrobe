@@ -21,7 +21,7 @@ for (const key of required) {
 }
 const origin = new URL(process.env.SUPABASE_URL);
 assert.equal(origin.protocol, 'https:', 'Require HTTPS Supabase');
-assert.equal(origin.hostname, 'fyqpifmrsftsfqibhwhy.supabase.co', 'Refusing unexpected project');
+assert.equal(origin.hostname, 'sxzdnsondpdofvupohhd.supabase.co', 'Refusing unexpected project');
 const stage = new URL('/functions/v1/aiw-stylist-node-staging', origin).toString();
 const version = 'stylist-5-editorial-v2-rc-20261109-r2';
 const publicKey = process.env.SUPABASE_ANON_KEY;

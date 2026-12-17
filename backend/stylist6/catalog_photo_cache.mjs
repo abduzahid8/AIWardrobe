@@ -15,7 +15,7 @@ export const CATALOG_PHOTO_CACHE_VERSION='s6-licensed-original-image-cache-v1';
 export const CATALOG_PHOTO_MAX_BYTES=512*1024;
 const SHA=/^[a-f0-9]{64}$/;
 const VALID_PATH=/^licensed-stylist6\/([a-f0-9]{2}\/)?[a-f0-9]{64}\.jpg$/;
-const FIRST_PARTY_HOST='fyqpifmrsftsfqibhwhy.supabase.co';
+const FIRST_PARTY_HOST='sxzdnsondpdofvupohhd.supabase.co';
 const MAX_VERIFICATION_AGE_MS=30*24*3600*1000;
 const ID=/^[\w.:-]{1,200}$/;
 

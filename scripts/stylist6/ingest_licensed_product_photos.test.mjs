@@ -59,7 +59,7 @@ test('a current-source exact-SKU licensed JPEG is uploaded and recorded with che
   assert.equal(writes[0].cache_hosting_granted,true);
   assert.equal(writes[0].external_ai_inference_granted,true);
   assert.ok(verifiedCatalogPhotoCache({id:row.id,imageUrl:row.image_url},
-    writes[0],{now,supabaseOrigin:'https://fyqpifmrsftsfqibhwhy.supabase.co'}));
+    writes[0],{now,supabaseOrigin:'https://sxzdnsondpdofvupohhd.supabase.co'}));
 });
 test('source drift during ingest never publishes a READY cache record',async()=>{
   let reads=0,commits=0;
