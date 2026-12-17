@@ -3,15 +3,12 @@ import * as ImageManipulator from 'expo-image-manipulator';
 import * as FileSystem from 'expo-file-system/legacy';
 import { resolvePendingWardrobeImage } from './pendingWardrobeMedia';
 import { randomUUID } from 'expo-crypto';
-import { Alert } from 'react-native';
 import Config from '../config/env';
 import { supabase } from '../../lib/supabase';
 import { BUCKET_PATTERN, validSpec, outfitPasses } from './mannequinFit';
 import type { ClothingItem } from '../types/domain';
 import type {
-  BodySpec3D,
   MannequinViews,
-  MannequinGenderModel,
   GarmentFitIntent,
   GarmentTryOnInput,
   MultiGarmentTryOnRequest,
@@ -147,7 +144,6 @@ async function normalizeImage(uri: string, garment: boolean): Promise<NormalizeP
   }
 }
 
-export const normalizePhotoForMannequin = (uri: string) => normalizeImage(uri, false);
 export const normalizeGarmentForTryOn = (uri: string) => normalizeImage(uri, true);
 
 const CATEGORY_SLOT_ALIASES: Record<string, TryOnGarmentSlot> = {
@@ -253,10 +249,9 @@ export function clothingItemsToGarmentInputs(
   return result;
 }
 
-type Action = 'resolve' | 'derive' | 'render';
+type Action = 'resolve' | 'render';
 const paths = {
   resolve: '/api/mannequin/resolve',
-  derive: '/api/mannequin/derive',
   render: '/api/tryon/render',
 };
 
@@ -276,7 +271,7 @@ async function post<T>(action: Action, payload: Record<string, unknown>, owner?:
     'Content-Type': 'application/json',
   };
   if (action === 'render') headers['Idempotency-Key'] = String(payload.requestId);
-  const timeout = { resolve: 15000, derive: 100000, render: 935000 }[action];
+  const timeout = { resolve: 15000, render: 935000 }[action];
   const express = normalizeBaseUrl(Config.api.url);
   const edge = normalizeBaseUrl(Config.supabase.url);
   const worker = normalizeBaseUrl(Config.api.tryonWorkerUrl);
@@ -361,61 +356,17 @@ export function isTryOnResult(url: string, bucketId: string) {
   return (
     parts.length === 3 &&
     ['catalog', 'private'].includes(parts[0]) &&
-    (parts[1] === bucketId || parts[1] === 'personal') &&
+    parts[1] === bucketId &&
     /^[0-9a-f]{64}\.webp$/.test(parts[2])
   );
 }
 
-export async function deriveMannequinFromPhoto(input: {
-  genderModel: MannequinGenderModel;
-  photoProcessingConsent: true;
-  photoUri: string;
-  heightCm?: number;
-  bodyProfileId?: string;
-  useVlmRefinement?: boolean;
-}) {
-  if (!['male', 'female'].includes(input.genderModel) || input.photoProcessingConsent !== true) {
-    throw new MannequinServiceError(
-      'Choose a model and allow photo analysis first.',
-      400,
-      'CONSENT_REQUIRED'
-    );
-  }
-  const owner = await currentOwner();
-  const { dataUri } = await normalizePhotoForMannequin(input.photoUri);
-  if (!dataUri) throw new MannequinServiceError('Could not prepare the photo.', 422);
-  const result = await post<{ success: boolean; bodySpec: BodySpec3D }>(
-    'derive',
-    {
-      genderModel: input.genderModel,
-      photoProcessingConsent: true,
-      photoBase64: dataUri,
-      heightCm: input.heightCm,
-      bodyProfileId: input.bodyProfileId,
-      useVlmRefinement: input.useVlmRefinement === true,
-    },
-    owner
-  );
-  if (!result?.success || !validSpec(result.bodySpec) || result.bodySpec.genderModel !== input.genderModel) {
-    throw new MannequinServiceError('Invalid 3D analysis result.', 502);
-  }
-  return result;
-}
-
 export async function renderMultiGarmentOutfit(input: MultiGarmentTryOnRequest) {
-  const mode = input.mode ?? 'studio';
   if (!validSpec(input.mannequinSpec) || input.photoProcessingConsent !== true) {
     throw new MannequinServiceError('Select a mannequin and allow draping first.', 400);
   }
-  if (mode === 'personal' && !input.personPhotoUri) {
-    throw new MannequinServiceError('Choose a personal photo first.', 400, 'invalid_input');
-  }
   const owner = await currentOwner();
   const mannequinBucketId = input.mannequinSpec.mannequinBucketId;
-  const personPhotoBase64 =
-    mode === 'personal' && input.personPhotoUri
-      ? (await normalizePhotoForMannequin(input.personPhotoUri)).dataUri
-      : undefined;
   const garments = await Promise.all(
     outfitPasses(input.garments).map(async ({ id, slot, imageUri, source, garmentPhotoType }) => {
       const resolvedSource = source || 'user';
@@ -444,11 +395,9 @@ export async function renderMultiGarmentOutfit(input: MultiGarmentTryOnRequest) 
     {
       requestId: randomUUID(),
       mannequinBucketId,
-      mode,
-      ...(personPhotoBase64 ? { personPhotoBase64 } : {}),
       photoProcessingConsent: true,
       garments,
-      numTimesteps: input.numTimesteps ?? 16,
+      numTimesteps: input.numTimesteps ?? 12,
     },
     owner
   );
@@ -457,48 +406,6 @@ export async function renderMultiGarmentOutfit(input: MultiGarmentTryOnRequest) 
     throw new MannequinServiceError('Invalid try-on result.', 502);
   }
   return { ...result, resultUrl, resultImage: resultUrl };
-}
-
-function consentText(
-  t: ((key: string, defaultValue: string) => string) | undefined,
-  key: string,
-  fallback: string
-): string {
-  if (!t) return fallback;
-  const translated = t(key, fallback);
-  return translated && translated !== key ? translated : fallback;
-}
-
-export function consentToPhotoAnalysis(
-  _refine = false,
-  t?: (key: string, defaultValue: string) => string
-) {
-  return new Promise<MannequinGenderModel | null>((resolve) => {
-    Alert.alert(
-      consentText(t, 'mannequinTryOn.photoConsentTitle', 'Choose your 3D model'),
-      consentText(
-        t,
-        'mannequinTryOn.photoConsentBody',
-        'Allow AIWardrobe to analyze a photo for visual proportions? Only your fit settings are saved. The photo is processed in memory on the AIWardrobe server.'
-      ),
-      [
-        {
-          text: consentText(t, 'mannequinTryOn.cancel', 'Cancel'),
-          style: 'cancel',
-          onPress: () => resolve(null),
-        },
-        {
-          text: consentText(t, 'mannequinTryOn.maleModel', 'Male model'),
-          onPress: () => resolve('male'),
-        },
-        {
-          text: consentText(t, 'mannequinTryOn.femaleModel', 'Female model'),
-          onPress: () => resolve('female'),
-        },
-      ],
-      { cancelable: true, onDismiss: () => resolve(null) }
-    );
-  });
 }
 
 type TranslateFn = (key: string, opts?: Record<string, unknown>) => string;

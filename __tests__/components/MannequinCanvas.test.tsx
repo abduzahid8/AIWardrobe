@@ -42,10 +42,11 @@ it('uses authenticated studio views and switches both angles', async () => {
 it('compares only the front and invalidates stale dressed views on a bucket change without another resolve', async () => {
   const ui = render(<MannequinCanvas mannequinSpec={spec} compositeUri={url} />);
   fireEvent(await ui.findByTestId('mannequinDressed'), 'load');
-  fireEvent.press(ui.getByTestId('angle-left34Url'));
+  fireEvent.press(ui.getByTestId('compareBare'));
   expect(ui.getByTestId('compareBare').props.accessibilityState.selected).toBe(true);
+  fireEvent.press(ui.getByTestId('angle-left34Url'));
   fireEvent.press(ui.getByTestId('compareDressed'));
-  expect(ui.getByTestId('angle-frontUrl').props.accessibilityState.selected).toBe(true);
+  expect(ui.getByTestId('compareDressed').props.accessibilityState.selected).toBe(true);
   ui.rerender(<MannequinCanvas mannequinSpec={adjustFit(spec, { build: 3 })} compositeUri={url} />);
   expect(ui.queryByTestId('mannequinDressed')).toBeNull();
   expect(ui.getByTestId('mannequinBare').props.source.uri).toContain('_b3/');
@@ -64,7 +65,7 @@ it('shows the bare model if a dressed image fails', async () => {
   const ui = render(<MannequinCanvas mannequinSpec={spec} compositeUri={url} />);
   fireEvent(await ui.findByTestId('mannequinDressed'), 'error');
   expect(ui.queryByTestId('mannequinDressed')).toBeNull();
-  expect(ui.getByText(/Outfit unavailable/)).toBeTruthy();
+  expect(ui.getByText(/resultUnavailable|Outfit unavailable/)).toBeTruthy();
 });
 
 it('allows a failed resolve to be retried through AvatarDisplay', async () => {

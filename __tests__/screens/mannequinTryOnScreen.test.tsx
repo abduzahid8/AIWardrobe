@@ -13,7 +13,6 @@ import useBodyProfileStore, {
 } from '../../store/bodyProfileStore';
 import {
   MannequinServiceError,
-  deriveMannequinFromPhoto,
   renderMultiGarmentOutfit,
 } from '../../src/services/mannequinService';
 import { manualSpec, adjustFit } from '../../src/services/mannequinFit';
@@ -194,8 +193,6 @@ jest.mock('../../src/services/mannequinService', () => {
   return {
     ...actual,
     resolveMannequin: jest.fn(async (id: string) => actual.viewUrls(id)),
-    consentToPhotoAnalysis: jest.fn(async () => 'female'),
-    deriveMannequinFromPhoto: jest.fn(),
     renderMultiGarmentOutfit: jest.fn(),
   };
 });
@@ -210,9 +207,7 @@ jest.mock('react-native-safe-area-context', () => {
   return { SafeAreaView: View };
 });
 
-const mockedDerive = deriveMannequinFromPhoto as jest.Mock;
 const mockedRender = renderMultiGarmentOutfit as jest.Mock;
-const mockedLaunchLibrary = ImagePicker.launchImageLibraryAsync as jest.Mock;
 
 jest.mock('../../src/components/MediaImage', () => ({
   Image: jest.requireActual('react-native').Image,
@@ -242,27 +237,43 @@ describe('MannequinTryOnScreen', () => {
     { id: 'shoe', name: 'Loafer', imageUrl: `${verifiedBase}/s.png`, garmentType: 'shoes' },
   ];
 
-  it('keeps the incoming verified look selectable, replaces the shirt with outerwear and omits shoes', async () => {
+  it('keeps all 4 verified slots (bottom, top, layer, shoes), allows slot swap via picker sheet, and removes legacy controls', async () => {
     mockRouteParams = { initialItems, sourceScreen: 'AIOutfit' };
     const ui = render(<MannequinTryOnScreen />);
     await ui.findByTestId('mannequinBare');
-    expect(ui.getByTestId('mannequinActiveChip-bottom')).toBeTruthy();
-    expect(ui.getByTestId('mannequinActiveChip-layer')).toBeTruthy();
-    expect(ui.queryByTestId('mannequinActiveChip-top')).toBeNull();
-    expect(ui.queryByTestId('mannequinPickGarment-shoe')).toBeNull();
-    fireEvent.press(ui.getByTestId('mannequinPickGarment-w-top-1'));
-    expect(ui.queryByTestId('mannequinActiveChip-layer')).toBeNull();
-    expect(ui.getByTestId('mannequinActiveChip-top')).toBeTruthy();
-    fireEvent.press(ui.getByTestId('singleMode'));
-    expect(ui.queryByTestId('mannequinActiveChip-bottom')).toBeNull();
-    fireEvent.press(ui.getByTestId('multiMode'));
-    fireEvent.press(ui.getByTestId('mannequinPickGarment-w-bottom-1'));
-    expect(ui.getByTestId('mannequinActiveChip-bottom')).toBeTruthy();
-    fireEvent.press(ui.getByTestId('mannequinClearAllBtn'));
-    expect(ui.getByText(/Pick a garment/)).toBeTruthy();
+
+    expect(ui.getByTestId('outfitSlot-layer')).toBeTruthy();
+    expect(ui.getByTestId('outfitSlot-top')).toBeTruthy();
+    expect(ui.getByTestId('outfitSlot-bottom')).toBeTruthy();
+    expect(ui.getByTestId('outfitSlot-shoes')).toBeTruthy();
+
+    expect(ui.queryByTestId('modePersonalBtn')).toBeNull();
+    expect(ui.queryByTestId('quickModel-female')).toBeNull();
+    expect(ui.queryByTestId('singleMode')).toBeNull();
+    expect(ui.queryByTestId('multiMode')).toBeNull();
+    expect(ui.queryByTestId('shopRightsBanner')).toBeNull();
+
+    // Tap shoes slot -> opens slot picker sheet -> pick white sneakers
+    fireEvent.press(ui.getByTestId('outfitSlot-shoes'));
+    expect(ui.getByTestId('slotPickerModal')).toBeTruthy();
+    fireEvent.press(ui.getByTestId('sourceStudioTab'));
+    fireEvent.press(ui.getByTestId('mannequinPickGarment-basic_white_sneakers'));
+
+    // Clear layer slot
+    fireEvent.press(ui.getByTestId('clearSlot-layer'));
+    fireEvent.press(ui.getByTestId('mannequinRenderCompositeBtn'));
+    await ui.findByTestId('consentAgreeBtn');
+    fireEvent.press(ui.getByTestId('consentAgreeBtn'));
+
+    await waitFor(() => expect(mockedRender).toHaveBeenCalled());
+    expect(mockedRender.mock.calls[0][0].garments.map((g: { id: string; slot: string }) => [g.slot, g.id])).toEqual([
+      ['bottom', 'w-bottom-1'],
+      ['top', 'w-top-1'],
+      ['shoes', 'basic_white_sneakers'],
+    ]);
   });
 
-  it('does not pre-select unverified third-party shop items and shows the brand rights banner', async () => {
+  it('never sends unverified third-party shop URLs and offers 1-tap Match from Closet/Studio', async () => {
     mockRouteParams = {
       initialItems: [
         { id: 'shop-1', name: 'Brand Coat', imageUrl: 'https://shop.example.com/coat.jpg', category: 'outerwear' },
@@ -271,47 +282,55 @@ describe('MannequinTryOnScreen', () => {
     };
     const ui = render(<MannequinTryOnScreen />);
     await ui.findByTestId('mannequinBare');
-    expect(ui.getByTestId('shopRightsBanner')).toBeTruthy();
-    expect(ui.queryByTestId('mannequinActiveChip-layer')).toBeNull();
-    expect(ui.getByText(/Pick a garment/)).toBeTruthy();
+    expect(ui.queryByTestId('shopRightsBanner')).toBeNull();
+    expect(ui.getByText('Swap')).toBeTruthy();
+    expect(ui.getByTestId('matchUnverifiedBtn')).toBeTruthy();
+
+    fireEvent.press(ui.getByTestId('matchUnverifiedBtn'));
+    expect(ui.queryByTestId('matchUnverifiedBtn')).toBeNull();
+    expect(ui.getByTestId('clearSlot-layer')).toBeTruthy();
   });
 
-  it('maps fit edits to the active profile and never changes personal gender', async () => {
+  it('auto-fills 4-piece Studio Basics kit when opened empty and auto-drapes when opened with prior consent', async () => {
+    await AsyncStorage.setItem('tryon_consent_v1_user-mannequin-1', 'true');
+    const dressedUrl =
+      'https://worker.test/v1/tryon/results/private/' + manualSpec().mannequinBucketId + '/' + 'd'.repeat(64) + '.webp';
+    mockedRender.mockResolvedValueOnce({
+      success: true,
+      resultUrl: dressedUrl,
+      resultImage: dressedUrl,
+      cacheHit: true,
+      telemetry: { requestId: 'req-auto', totalMs: 420, passes: [] },
+    });
+
+    mockRouteParams = { initialItems, sourceScreen: 'AIOutfit' };
+    const ui = render(<MannequinTryOnScreen />);
+    await waitFor(() => expect(mockedRender).toHaveBeenCalledTimes(1));
+    expect(mockedRender.mock.calls[0][0].garments.map((g: { slot: string }) => g.slot)).toEqual([
+      'bottom',
+      'top',
+      'layer',
+      'shoes',
+    ]);
+    await ui.findByTestId('mannequinBare');
+  });
+
+  it('opens male-only Proportions modal, updates active profile bucket, and never exposes female/photo controls', async () => {
     const ui = render(<MannequinTryOnScreen />);
     await ui.findByTestId('mannequinBare');
-    fireEvent.press(ui.getByTestId('fitTab'));
-    fireEvent.press(ui.getByTestId('model-female'));
+    fireEvent.press(ui.getByTestId('mannequinFitBtn'));
+    expect(ui.getByTestId('fitModal')).toBeTruthy();
+    expect(ui.queryByTestId('model-female')).toBeNull();
+    expect(ui.queryByTestId('mannequinUploadPhotoBtn')).toBeNull();
+
     fireEvent(ui.getByTestId('fit-height'), 'accessibilityAction', {
       nativeEvent: { actionName: 'increment' },
     });
     expect(selectActiveMannequinSpec(useBodyProfileStore.getState())?.mannequinBucketId).toBe(
-      'f_h2_sh1_wt1_b1'
+      'm_h2_sh1_wt1_b1'
     );
     expect(selectActiveProfile(useBodyProfileStore.getState())?.gender).toBeUndefined();
-    expect(ui.getByTestId('mannequinBare').props.source.uri).toContain('f_h2_sh1_wt1_b1');
-  });
-
-  it('uses consent and a selected model in Fit tab, defaults to CPU and displays localized accuracy note', async () => {
-    mockedLaunchLibrary.mockResolvedValue({ canceled: false, assets: [{ uri: 'file:///photo.jpg' }] });
-    mockedDerive.mockResolvedValue({
-      bodySpec: { ...manualSpec('female'), source: 'mediapipe_cpu', unknowns: ['Lower legs cropped'] },
-    });
-    const ui = render(<MannequinTryOnScreen />);
-    fireEvent.press(ui.getByTestId('fitTab'));
-    fireEvent.press(ui.getByTestId('mannequinUploadPhotoBtn'));
-    await ui.findByText(/Full-body framing in even lighting improves proportion accuracy\./);
-    expect(ui.queryByText(/Lower legs cropped/)).toBeNull();
-    expect(ui.getByTestId('mannequinUnknownsBanner').props.children).toContain(
-      'Lower-body confidence: low'
-    );
-    expect(mockedDerive).toHaveBeenCalledWith(
-      expect.objectContaining({
-        photoProcessingConsent: true,
-        genderModel: 'female',
-        useVlmRefinement: false,
-      })
-    );
-    expect(selectActiveMannequinSpec(useBodyProfileStore.getState())?.retainSourcePhoto).toBe(false);
+    expect(ui.getByTestId('mannequinBare').props.source.uri).toContain('m_h2_sh1_wt1_b1');
   });
 
   it('checks entitlement before requesting a GPU render', async () => {
@@ -324,12 +343,10 @@ describe('MannequinTryOnScreen', () => {
     expect(mockedRender).not.toHaveBeenCalled();
   });
 
-  it('persists one-time consent and reports the daily cap after an ordered two-piece render request', async () => {
+  it('persists one-time consent and reports the daily cap after an ordered 4-piece render request', async () => {
     mockedRender.mockRejectedValueOnce(new MannequinServiceError('Limited', 429, 'DAILY_QUOTA_EXCEEDED'));
     const ui = render(<MannequinTryOnScreen />);
-    fireEvent.press(ui.getByTestId('sourceStudioTab'));
-    fireEvent.press(ui.getByTestId('mannequinPickGarment-basic_white_tshirt'));
-    fireEvent.press(ui.getByTestId('mannequinPickGarment-basic_brown_pants'));
+    await ui.findByTestId('mannequinBare');
     fireEvent.press(ui.getByTestId('mannequinRenderCompositeBtn'));
     await ui.findByTestId('consentAgreeBtn');
     fireEvent.press(ui.getByTestId('consentAgreeBtn'));
@@ -337,40 +354,10 @@ describe('MannequinTryOnScreen', () => {
     expect(mockedRender.mock.calls[0][0].garments.map((g: { slot: string }) => g.slot)).toEqual([
       'bottom',
       'top',
+      'layer',
+      'shoes',
     ]);
     expect(AsyncStorage.setItem).toHaveBeenCalledWith('tryon_consent_v1_user-mannequin-1', 'true');
-  });
-
-  it('supports My Photo mode with personal photo selection and draping', async () => {
-    mockedLaunchLibrary.mockResolvedValue({ canceled: false, assets: [{ uri: 'file:///me.jpg' }] });
-    const personalResultUrl =
-      'https://worker.test/v1/tryon/results/private/personal/' + 'c'.repeat(64) + '.webp';
-    mockedRender.mockResolvedValueOnce({
-      success: true,
-      resultUrl: personalResultUrl,
-      resultImage: personalResultUrl,
-      cacheHit: false,
-      telemetry: { requestId: 'req-1', totalMs: 1200, passes: [] },
-    });
-    const ui = render(<MannequinTryOnScreen />);
-    fireEvent.press(ui.getByTestId('modePersonalBtn'));
-    await ui.findByTestId('personalPhotoPlaceholder');
-    fireEvent.press(ui.getByTestId('canvasPickPhotoBtn'));
-    await ui.findByTestId('mannequinPersonalPhoto');
-    fireEvent.press(ui.getByTestId('sourceStudioTab'));
-    fireEvent.press(ui.getByTestId('mannequinPickGarment-basic_white_tshirt'));
-    fireEvent.press(ui.getByTestId('mannequinRenderCompositeBtn'));
-    await ui.findByTestId('consentAgreeBtn');
-    fireEvent.press(ui.getByTestId('consentAgreeBtn'));
-    await waitFor(() =>
-      expect(mockedRender).toHaveBeenCalledWith(
-        expect.objectContaining({
-          mode: 'personal',
-          personPhotoUri: 'file:///me.jpg',
-          photoProcessingConsent: true,
-        })
-      )
-    );
   });
 
   it('refreshes the 3D preview for the same profile ID', async () => {

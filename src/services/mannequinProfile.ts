@@ -1,6 +1,6 @@
 import { supabase } from '../../lib/supabase';
 import useBodyProfileStore from '../../store/bodyProfileStore';
-import { validSpec } from './mannequinFit';
+import { coerceMaleSpec, validSpec } from './mannequinFit';
 import type { BodySpec3D } from '../types/mannequin';
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -119,7 +119,8 @@ export async function restoreMannequin(userId: string) {
     measurements: row.measurements,
     privacy: { ...row.privacy, retainSourcePhoto: false },
   });
-  if (validSpec(spec)) state.setMannequinSpec(id, spec);
+  const coercedSpec = coerceMaleSpec(spec);
+  if (coercedSpec) state.setMannequinSpec(id, coercedSpec);
 }
 
 export function saveMannequin(userId: string, spec: BodySpec3D) {

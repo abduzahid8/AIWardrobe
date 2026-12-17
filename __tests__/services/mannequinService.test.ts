@@ -1,4 +1,3 @@
-import { Alert } from 'react-native';
 import axios from 'axios';
 import * as ImageManipulator from 'expo-image-manipulator';
 import { supabase } from '../../lib/supabase';
@@ -7,21 +6,16 @@ import useBodyProfileStore, {
   selectActiveProfile,
 } from '../../store/bodyProfileStore';
 import {
-  consentToPhotoAnalysis,
   resolveMannequin,
   viewUrls,
   tryOnMessage,
   isTryOnResult,
   clothingItemsToGarmentInputs,
-  deriveMannequinFromPhoto,
   MANNEQUIN_GARMENT_JPEG_QUALITY,
-  MANNEQUIN_JPEG_QUALITY,
-  MANNEQUIN_MAX_PHOTO_HEIGHT,
   MANNEQUIN_MAX_PHOTO_WIDTH,
   MannequinServiceError,
   mapCategoryToTryOnSlot,
   normalizeGarmentForTryOn,
-  normalizePhotoForMannequin,
   renderMultiGarmentOutfit,
 } from '../../src/services/mannequinService';
 import { virtualTryOn } from '../../src/services/ai/scanService';
@@ -85,58 +79,7 @@ beforeEach(() => {
 });
 
 describe('mannequinService', () => {
-  describe('normalizePhotoForMannequin', () => {
-    it('resizes uploaded photo to max 768x1024 JPEG 0.85 with base64', async () => {
-      const res = await normalizePhotoForMannequin('file:///DCIM/photo.jpg');
-
-      expect(mockedManipulateAsync).toHaveBeenCalledWith(
-        'file:///DCIM/photo.jpg',
-        [{ resize: { width: MANNEQUIN_MAX_PHOTO_WIDTH } }],
-        {
-          compress: MANNEQUIN_JPEG_QUALITY,
-          format: ImageManipulator.SaveFormat.JPEG,
-          base64: true,
-        }
-      );
-      expect(res.dataUri).toBe('data:image/jpeg;base64,bm9ybWFsaXplZA==');
-      expect(res.width).toBe(768);
-      expect(res.height).toBe(1024);
-    });
-
-    it('runs a second height-cap pass if resized photo exceeds 1024px tall', async () => {
-      mockedManipulateAsync
-        .mockResolvedValueOnce({
-          uri: 'file:///tmp/step1.jpg',
-          width: 768,
-          height: 1400,
-          base64: 'c3RlcDE=',
-        })
-        .mockResolvedValueOnce({
-          uri: 'file:///tmp/step2.jpg',
-          width: 562,
-          height: 1024,
-          base64: 'c3RlcDI=',
-        });
-
-      const res = await normalizePhotoForMannequin('file:///DCIM/tall.jpg');
-
-      expect(mockedManipulateAsync).toHaveBeenCalledTimes(2);
-      expect(mockedManipulateAsync).toHaveBeenNthCalledWith(
-        2,
-        'file:///tmp/step1.jpg',
-        [{ resize: { height: MANNEQUIN_MAX_PHOTO_HEIGHT } }],
-        expect.objectContaining({
-          compress: 0.85,
-          base64: true,
-        })
-      );
-      expect(res.height).toBe(1024);
-      expect(res.base64).toBe('c3RlcDI=');
-      const { deleteAsync } = jest.requireMock('expo-file-system/legacy');
-      expect(deleteAsync).toHaveBeenCalledTimes(2);
-      expect(deleteAsync).not.toHaveBeenCalledWith('file:///DCIM/tall.jpg', expect.anything());
-    });
-
+  describe('normalizeGarmentForTryOn', () => {
     it('compresses garment photos to JPEG 0.88 in normalizeGarmentForTryOn', async () => {
       mockedManipulateAsync.mockResolvedValueOnce({
         uri: 'file:///tmp/shirt.jpg',
@@ -159,29 +102,6 @@ describe('mannequinService', () => {
     });
   });
 
-  it('sends only an explicitly consented photo and selected model to CPU derivation', async () => {
-    const bodySpec = { ...makeSpec(), source: 'mediapipe_cpu' };
-    mockedAxios.post = jest.fn().mockResolvedValue({ data: { success: true, bodySpec } });
-    const result = await deriveMannequinFromPhoto({
-      photoUri: 'file:///photo.jpg',
-      genderModel: 'male',
-      photoProcessingConsent: true,
-    });
-    expect(result.bodySpec).toEqual(bodySpec);
-    expect(mockedAxios.post).toHaveBeenCalledWith(
-      'http://localhost:3000/api/mannequin/derive',
-      expect.objectContaining({
-        photoProcessingConsent: true,
-        genderModel: 'male',
-        useVlmRefinement: false,
-        photoBase64: 'data:image/jpeg;base64,bm9ybWFsaXplZA==',
-      }),
-      expect.objectContaining({
-        headers: expect.objectContaining({ Authorization: 'Bearer jwt-test-token' }),
-      })
-    );
-  });
-
   it('rejects unexpected storage origins and preserves the authenticated bank views', async () => {
     const mannequinBucketId = makeSpec().mannequinBucketId;
     const views = { mannequinBucketId, ...viewUrls(mannequinBucketId) };
@@ -200,6 +120,7 @@ describe('mannequinService', () => {
       { slot: 'top' as const, id: 'tee', imageUri: 'https://test/tee.png' },
       { slot: 'layer' as const, id: 'hoodie', imageUri: 'https://test/hoodie.png' },
       { slot: 'bottom' as const, id: 'pants', imageUri: 'https://test/pants.png' },
+      { slot: 'shoes' as const, id: 'loafers', imageUri: 'https://test/loafers.png' },
     ],
   };
   const resultUrl =
@@ -208,38 +129,25 @@ describe('mannequinService', () => {
     '/' +
     'a'.repeat(64) +
     '.webp';
-  it('forwards only bucket and active garments with default 16 timesteps and accepts a private dressed URL', async () => {
+  it('forwards bucket and all 4 ordered garment slots with default 12 timesteps and accepts a private dressed URL', async () => {
     mockedAxios.post = jest.fn().mockResolvedValue({ data: { success: true, resultUrl } });
     expect((await renderMultiGarmentOutfit(request)).resultImage).toBe(resultUrl);
     const [url, payload] = mockedAxios.post.mock.calls[0];
     expect(url).toContain('/api/tryon/render');
-    expect((payload as { numTimesteps: number }).numTimesteps).toBe(16);
-    expect((payload as { mode: string }).mode).toBe('studio');
+    expect((payload as { numTimesteps: number }).numTimesteps).toBe(12);
     expect((payload as { garments: { id: string; garmentPhotoType: string }[] }).garments).toEqual([
       expect.objectContaining({ id: 'pants', garmentPhotoType: 'auto' }),
+      expect.objectContaining({ id: 'tee', garmentPhotoType: 'auto' }),
       expect.objectContaining({ id: 'hoodie', garmentPhotoType: 'auto' }),
+      expect.objectContaining({ id: 'loafers', garmentPhotoType: 'auto' }),
     ]);
     expect(payload).not.toHaveProperty('mannequinSpec');
+    expect(payload).not.toHaveProperty('mode');
   });
 
-  it('supports personal photo mode and accepts personal result URLs', async () => {
+  it('rejects personal result URLs now that studio-only mode is enforced', () => {
     const personalUrl = 'https://worker.test/v1/tryon/results/private/personal/' + 'b'.repeat(64) + '.webp';
-    expect(isTryOnResult(personalUrl, request.mannequinSpec.mannequinBucketId)).toBe(true);
-    mockedAxios.post = jest.fn().mockResolvedValue({ data: { success: true, resultUrl: personalUrl } });
-    const res = await renderMultiGarmentOutfit({
-      mannequinSpec: makeSpec(),
-      mode: 'personal',
-      personPhotoUri: 'file:///DCIM/me.jpg',
-      photoProcessingConsent: true,
-      garments: [{ slot: 'top', id: 'basic_white_tshirt', imageUri: 'asset://basic_white_tshirt', source: 'catalog' }],
-    });
-    expect(res.resultUrl).toBe(personalUrl);
-    const [, payload] = mockedAxios.post.mock.calls[0];
-    expect((payload as { mode: string; personPhotoBase64: string; garments: { garmentPhotoType: string }[] })).toMatchObject({
-      mode: 'personal',
-      personPhotoBase64: 'data:image/jpeg;base64,bm9ybWFsaXplZA==',
-      garments: [expect.objectContaining({ garmentPhotoType: 'flat-lay' })],
-    });
+    expect(isTryOnResult(personalUrl, request.mannequinSpec.mannequinBucketId)).toBe(false);
   });
 
   it('fails over only on a missing route, keeping the same request ID', async () => {
@@ -398,47 +306,6 @@ describe('mannequinService', () => {
 
       const un = tryOnUnavailable(r1, 'offline');
       expect(syntheticFitDisclaimer(un)).toMatch(/never feeds FitEvidence/i);
-    });
-  });
-
-  describe('consentToPhotoAnalysis', () => {
-    it('uses clean English defaults without OpenRouter wording when t is omitted', async () => {
-      const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation((_title, _msg, buttons) => {
-        buttons?.find((b) => b.text === 'Male model')?.onPress?.();
-      });
-
-      const result = await consentToPhotoAnalysis(true);
-
-      expect(result).toBe('male');
-      expect(alertSpy).toHaveBeenCalledTimes(1);
-      const [title, message, buttons] = alertSpy.mock.calls[0];
-      expect(title).toBe('Choose your 3D model');
-      expect(message).not.toMatch(/OpenRouter/i);
-      expect(buttons?.map((b) => b.text)).toEqual(['Cancel', 'Male model', 'Female model']);
-      alertSpy.mockRestore();
-    });
-
-    it('uses localized strings from t when provided', async () => {
-      const translations: Record<string, string> = {
-        'mannequinTryOn.photoConsentTitle': 'Выберите 3D-модель',
-        'mannequinTryOn.photoConsentBody': 'Локализованный текст согласия.',
-        'mannequinTryOn.cancel': 'Отмена',
-        'mannequinTryOn.maleModel': 'Мужская модель',
-        'mannequinTryOn.femaleModel': 'Женская модель',
-      };
-      const t = (key: string, defaultValue?: string) => translations[key] ?? defaultValue ?? key;
-      const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation((_title, _msg, buttons) => {
-        buttons?.find((b) => b.text === 'Женская модель')?.onPress?.();
-      });
-
-      const result = await consentToPhotoAnalysis(false, t);
-
-      expect(result).toBe('female');
-      const [title, message, buttons] = alertSpy.mock.calls[0];
-      expect(title).toBe('Выберите 3D-модель');
-      expect(message).toBe('Локализованный текст согласия.');
-      expect(buttons?.map((b) => b.text)).toEqual(['Отмена', 'Мужская модель', 'Женская модель']);
-      alertSpy.mockRestore();
     });
   });
 });

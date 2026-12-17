@@ -4,7 +4,7 @@ import { adjustFit, manualSpec } from '../../src/services/mannequinFit';
 import { restoreMannequin, saveMannequin, syncProfile } from '../../src/services/mannequinProfile';
 
 const user = 'owner';
-const original = manualSpec('female');
+const original = manualSpec('male');
 const cloud = {
   select: jest.fn().mockReturnThis(),
   eq: jest.fn().mockReturnThis(),
@@ -31,7 +31,7 @@ it('patches the owned version, clears cached links and never updates physical me
   expect(patch).toMatchObject({
     version: 5,
     privacy: { retainSourcePhoto: false },
-    mannequin_spec: { mannequinBucketId: 'f_h1_sh1_wt1_b3', mannequinViews: { frontUrl: null } },
+    mannequin_spec: { mannequinBucketId: 'm_h1_sh1_wt1_b3', mannequinViews: { frontUrl: null } },
   });
   expect(patch).not.toHaveProperty('gender');
   expect(patch).not.toHaveProperty('height_value_cm');
@@ -63,4 +63,17 @@ it('supports older profiles and retains existing mesh metadata without a migrati
   saveMannequin(user, updated);
   expect(await syncProfile(id)).toBe('synced');
   expect(cloud.update.mock.calls[0][0].mesh).toEqual({ version: 'existing', mannequinSpec: updated });
+});
+
+it('silently migrates legacy female bucket specs to male on restore', async () => {
+  const legacyFemale = { ...original, genderModel: 'female', mannequinBucketId: 'f_h1_sh1_wt1_b1' };
+  cloud.maybeSingle.mockResolvedValue({
+    data: { id: 'remote', version: 1, height_value_cm: 175, mannequin_spec: legacyFemale },
+  });
+  await restoreMannequin(user);
+  const id = useBodyProfileStore.getState().activeProfileId!;
+  expect(useBodyProfileStore.getState().profiles[id].mannequinSpec).toMatchObject({
+    genderModel: 'male',
+    mannequinBucketId: 'm_h1_sh1_wt1_b1',
+  });
 });

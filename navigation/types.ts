@@ -97,7 +97,6 @@ export type RootStackParamList = {
         initialItems?: MannequinTryOnInputItem[];
         initialGarments?: GarmentTryOnInput[];
         sourceScreen?: string;
-        autoOpenPhotoPicker?: boolean;
     } | undefined;
 
     // Calendar

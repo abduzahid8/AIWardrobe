@@ -2295,16 +2295,16 @@
     "getStarted": "Boshlash",
     "signUp": {
       "signUp": "Ro'yxatdan o'tish",
-    "verifyYourEmail": "Pochtangizni tasdiqlang",
-    "confirmationCodeSent": "Biz tasdiqlash kodini yubordik:",
-    "verificationCode": "Tasdiqlash kodi",
-    "verifyAndContinue": "Tasdiqlash va davom etish",
-    "verifyingCode": "Tekshirilmoqda...",
-    "invalidVerificationCode": "Kod noto'g'ri yoki muddati tugagan. Tekshirib, qayta urinib ko'ring.",
-    "resendCode": "Kodni qayta yuborish",
-    "resendCodeCountdown": "Qayta yuborish ({{seconds}}s)",
-    "codeResent": "Yangi tasdiqlash kodi yuborildi.",
-    "resendFailed": "Kodni qayta yuborib bo'lmadi. Bir daqiqadan so'ng urinib ko'ring.",
+      "verifyYourEmail": "Pochtangizni tasdiqlang",
+      "confirmationCodeSent": "Biz tasdiqlash kodini yubordik:",
+      "verificationCode": "Tasdiqlash kodi",
+      "verifyAndContinue": "Tasdiqlash va davom etish",
+      "verifyingCode": "Tekshirilmoqda...",
+      "invalidVerificationCode": "Kod noto'g'ri yoki muddati tugagan. Tekshirib, qayta urinib ko'ring.",
+      "resendCode": "Kodni qayta yuborish",
+      "resendCodeCountdown": "Qayta yuborish ({{seconds}}s)",
+      "codeResent": "Yangi tasdiqlash kodi yuborildi.",
+      "resendFailed": "Kodni qayta yuborib bo'lmadi. Bir daqiqadan so'ng urinib ko'ring.",
       "pleaseEnterValidEmail": "Iltimos, amalga oshadigan email kiriting",
       "passwordRequirements": "Parol talablari:",
       "passwordRequirementsText": "Parolingiz quyidagilarni o'z ichiga oladi:\n• Kamida 8 belgi\n• Kichik harf (a-z)\n• Katta harf (A-Z)\n• Raqam (0-9)",
@@ -2771,7 +2771,7 @@
     "renderFailed": "HD server tasviri vaqtincha mavjud emas; jonli maneken faol.",
     "fitEmpty": "Tana profilingizga moslikni ko‘rish uchun yuqoridan kiyim tanlang.",
     "seedProxyNote": "Toifa bo‘yicha standart o‘lcham asosida baholandi (brend jadvali noma’lum).",
-    "screenTitle": "Kiyinish xonasi",
+    "screenTitle": "Atelye",
     "back": "Orqaga",
     "bodyProfile": "Tana profili",
     "modeStudio": "Studiya modeli",
@@ -2841,7 +2841,11 @@
       "basic_sweater": "Sviter",
       "basic_zip_hoodie": "Zamokli xudi",
       "basic_polo_argyle": "Romb naqshli polo",
-      "basic_polo_brown": "Jigarrang polo"
+      "basic_polo_brown": "Jigarrang polo",
+      "basic_navy_jacket": "To'q ko'k kurtka",
+      "basic_brown_loafers": "Jigarrang loferlar",
+      "basic_grey_loafers": "Kulrang loferlar",
+      "basic_white_sneakers": "Oq krossovkalar"
     },
     "consent": {
       "studioTitle": "Virtual kiyib ko‘rish",
@@ -2874,15 +2878,32 @@
       "shoulders": "Yelka va son",
       "taper": "Bel",
       "build": "Tana tuzilishi",
-      "heightLabels": ["Past", "O‘rta", "Baland"],
-      "shouldersLabels": ["Tor", "Muvozanatli", "Keng"],
-      "taperLabels": ["To‘g‘ri", "O‘rta", "Aniq"],
-      "buildLabels": ["Yengil", "O‘rta", "Atletik", "To‘la"],
+      "heightLabels": [
+        "Past",
+        "O‘rta",
+        "Baland"
+      ],
+      "shouldersLabels": [
+        "Tor",
+        "Muvozanatli",
+        "Keng"
+      ],
+      "taperLabels": [
+        "To‘g‘ri",
+        "O‘rta",
+        "Aniq"
+      ],
+      "buildLabels": [
+        "Yengil",
+        "O‘rta",
+        "Atletik",
+        "To‘la"
+      ],
       "lowerBodyConfidence": "Pastki qism aniqligi: {{level}}"
     },
     "fitDisclaimer": "Bu vizual ko‘rinish kiyim o‘lchamini aniq aytmaydi va moslikni kafolatlamaydi.",
     "drapeItem": "Kiyib ko‘rish",
-    "drapeOutfit": "Obrazni kiyib ko‘rish",
+    "drapeOutfit": "Kiyib ko'rish",
     "chooseOutfit": "Obraz tanlash",
     "cameraPermission": "Kameraga ruxsat bering yoki rasm tanlang.",
     "mediaPermission": "Obrazni saqlash uchun galereyaga ruxsat bering.",
@@ -2897,6 +2918,14 @@
       "requiresPremium": "Kiyib ko‘rish uchun Premium yoki faol sinov muddati kerak.",
       "signInRequired": "Kiyinish xonasi uchun qayta kiring.",
       "unavailable": "Kiyib ko‘rish hozircha mavjud emas."
+    },
+    "swapBadge": "Almashtirish",
+    "matchAction": "Moslash",
+    "slots": {
+      "layer": "Kurtka",
+      "top": "Ko'ylak",
+      "bottom": "Shim",
+      "shoes": "Poyabzal"
     }
   }
 }
