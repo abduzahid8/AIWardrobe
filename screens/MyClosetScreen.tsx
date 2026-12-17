@@ -879,6 +879,11 @@ const MyClosetScreen = () => {
             [
                 { text: t('myCloset.aiStudioPhoto'), onPress: () => pickImage(false) },
                 { text: t('myCloset.aiStudioCamera'), onPress: () => pickImage(true) },
+                { text: t('myCloset.scanVideo'), onPress: () => navigation.navigate('Camera') },
+                {
+                    text: t('wardrobeVideo.digitizeCloset', { defaultValue: 'Upload Video' }),
+                    onPress: () => navigation.navigate('WardrobeVideo', {}),
+                },
                 { text: t('myCloset.legacyCamera'), onPress: openLegacyCamera },
                 { text: t('common.cancel'), style: "cancel" }
             ]
