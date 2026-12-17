@@ -184,25 +184,39 @@ async function getTryOnResult(request: Request, env: Env, userId: string): Promi
   );
   if (!match) throw new InputError('Try-on result path is invalid', 404, 'NOT_FOUND');
   const visibility = match[1] as 'catalog' | 'private';
-  const key =
+  const candidateKeys =
     visibility === 'catalog'
-      ? resultPath('catalog', match[2], match[3])
-      : `tryon-cache/private/v1/${userId}/${match[2]}/${match[3]}.webp`;
-  const edge =
-    request.headers.get('cache-control') === 'no-cache' ? undefined : await cachedCatalog(request, key);
+      ? match[2].startsWith('m_')
+        ? [resultPath('catalog', 'studio_male', match[3]), resultPath('catalog', match[2], match[3])]
+        : [resultPath('catalog', match[2], match[3])]
+      : [`tryon-cache/private/v1/${userId}/${match[2]}/${match[3]}.webp`];
+  const noCache = request.headers.get('cache-control') === 'no-cache';
   const headers = {
     'content-type': 'image/webp',
     'cache-control': 'private, no-store',
     vary: 'authorization',
   };
-  if (edge) return new Response(edge.body, { headers });
+  if (!noCache && visibility === 'catalog') {
+    for (const candidateKey of candidateKeys) {
+      const edge = await cachedCatalog(request, candidateKey);
+      if (edge) return new Response(edge.body, { headers });
+    }
+  }
   const readStarted = Date.now();
-  const object = await env.MANNEQUIN_BANK.get(key);
+  let object: R2ObjectBody | null = null;
+  let resolvedKey = candidateKeys[0];
+  for (const candidateKey of candidateKeys) {
+    object = await env.MANNEQUIN_BANK.get(candidateKey);
+    if (object) {
+      resolvedKey = candidateKey;
+      break;
+    }
+  }
   const readMs = Date.now() - readStarted;
   if (!object) throw new InputError('Try-on result is unavailable', 404, 'RESULT_NOT_FOUND');
   if (visibility === 'catalog') {
     const bytes = await object.arrayBuffer();
-    await warmCatalog(request, key, bytes);
+    await warmCatalog(request, resolvedKey, bytes);
     return new Response(bytes, { headers: { ...headers, 'server-timing': 'r2;dur=' + readMs } });
   }
   return new Response(object.body, { headers });
@@ -227,17 +241,18 @@ async function renderTryOn(
     dwposeAsset.version === 'studio-male-v2';
   const hasStudioMask = usingStudioV2 && maskAsset.version === 'studio-male-v2';
   const mannequinSalt = usingStudioV2
-    ? `studio-male-v3-4slot${hasStudioMask ? '-mask' : ''}`
+    ? `studio-male-v4-4slot${hasStudioMask ? '-mask' : ''}`
     : undefined;
   const resultBucket = input.mannequinBucketId;
   const visibility = garments.every((garment) => garment.source === 'catalog') ? 'catalog' : 'private';
+  const cacheBucket = usingStudioV2 && visibility === 'catalog' ? 'studio_male' : resultBucket;
   const hash = await cacheKeyFor(
-    resultBucket,
+    cacheBucket,
     input.numTimesteps,
     garments,
     mannequinSalt
   );
-  const objectKey = cacheObjectKey(visibility, resultBucket, hash, userId);
+  const objectKey = cacheObjectKey(visibility, cacheBucket, hash, userId);
   const started = Date.now();
   const edge = await cachedCatalog(request, objectKey);
   if (edge) await edge.body?.cancel();

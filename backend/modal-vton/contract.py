@@ -174,7 +174,7 @@ def validate_payload(payload):
         raise ContractError("mannequinBucketId is invalid")
     if payload.get("photoProcessingConsent") is not True:
         raise ContractError("photoProcessingConsent must be true")
-    steps = payload.get("numTimesteps", 12)
+    steps = payload.get("numTimesteps", 10)
     if not isinstance(steps, int) or isinstance(steps, bool) or not 8 <= steps <= 20:
         raise ContractError("numTimesteps must be an integer from 8 to 20")
     person = decode_image(payload.get("personImageBase64"), "personImageBase64", max_dim=1024)
@@ -314,13 +314,44 @@ def _has_open_front_placket(layer_img: Image.Image) -> bool:
     return float(near_studio.mean()) > 0.22
 
 
+def _extract_dominant_jacket_colors(layer_garment: Image.Image) -> np.ndarray | None:
+    """Compute dominant jacket fabric RGB centroids from the flat-lay garment image."""
+    arr = np.asarray(layer_garment.convert("RGB"), dtype=np.int16)
+    h, w = arr.shape[:2]
+    if h < 16 or w < 16:
+        return None
+    corners = np.stack([arr[0, 0], arr[0, -1], arr[2, 2], arr[2, -3]], axis=0)
+    bg = np.median(corners, axis=0)
+    crop = arr[int(h * 0.12) : int(h * 0.80), int(w * 0.15) : int(w * 0.85)]
+    flat = crop.reshape(-1, 3)
+    bg_dist = np.abs(flat - bg).max(axis=1)
+    near_white = (flat[:, 0] > 232) & (flat[:, 1] > 232) & (flat[:, 2] > 232)
+    fg = flat[(bg_dist > 25) & (~near_white)]
+    if fg.shape[0] < 32:
+        return None
+    # Quantize to 16-unit RGB cubes to capture dominant fabric color(s) (handles patterns/lapels)
+    quantized = (fg // 16).astype(np.int32)
+    codes = (quantized[:, 0] << 8) | (quantized[:, 1] << 4) | quantized[:, 2]
+    uniq, inv, counts = np.unique(codes, return_inverse=True, return_counts=True)
+    top_idx = np.argsort(counts)[::-1][:8]
+    centroids = []
+    for idx in top_idx:
+        if counts[idx] < max(8, fg.shape[0] * 0.02):
+            continue
+        centroids.append(fg[inv == idx].mean(axis=0))
+    if not centroids:
+        centroids.append(np.median(fg, axis=0))
+    return np.asarray(centroids, dtype=np.float32)
+
+
 def _preserve_inner_placket(
     layer_out: Image.Image,
     pass_shirt_img: Image.Image,
     person_mask: np.ndarray | None,
     pose: dict | None,
+    layer_garment: Image.Image | None = None,
 ) -> Image.Image:
-    """Feather-blend inner shirt collar/V-placket back inside M_inner with subtle lapel shadow."""
+    """Organically restore inner shirt only where layer_out left bare mannequin/neutral filler."""
     w, h = layer_out.size
     if pass_shirt_img.size != (w, h):
         pass_shirt_img = pass_shirt_img.resize((w, h), Image.Resampling.LANCZOS)
@@ -339,32 +370,54 @@ def _preserve_inner_placket(
             if 0 <= rs_idx < len(cand) and 0 <= ls_idx < len(cand):
                 shoulder_w = max(w * 0.18, abs(cand[ls_idx][0] - cand[rs_idx][0]) * w)
 
-    placket_h = max(16.0, h * 0.08)
+    chest_h = max(20.0, h * 0.14)
     y_top = max(0, int(round(neck_y)))
-    y_bot = min(h, int(round(neck_y + placket_h)))
-    if y_bot <= y_top + 4:
+    y_bot = min(h, int(round(neck_y + chest_h)))
+    x_half = max(12, int(round(shoulder_w * 0.22)))
+    x_left = max(0, int(round(neck_x - x_half)))
+    x_right = min(w, int(round(neck_x + x_half)))
+    if y_bot <= y_top + 4 or x_right <= x_left + 4:
         return layer_out
-
-    yy, xx = np.ogrid[:h, :w]
-    t = np.clip((yy - y_top) / max(1.0, float(y_bot - y_top)), 0.0, 1.0)
-    half_w = shoulder_w * (0.14 * (1.0 - 0.72 * t))
-    m_inner = (yy >= y_top) & (yy <= y_bot) & (np.abs(xx - neck_x) <= half_w)
-    if person_mask is not None:
-        m_inner = m_inner & (person_mask == MASK_TORSO)
-    if not m_inner.any():
-        return layer_out
-
-    # Subtle 0.85x lapel shadow just outside M_inner
-    pil_inner = Image.fromarray((m_inner.astype(np.uint8) * 255), mode="L")
-    wide_blur = np.asarray(pil_inner.filter(ImageFilter.GaussianBlur(radius=6)), dtype=np.float32) / 255.0
-    tight_blur = np.asarray(pil_inner.filter(ImageFilter.GaussianBlur(radius=3)), dtype=np.float32) / 255.0
-    lapel_ring = np.clip(wide_blur - tight_blur, 0.0, 1.0)[..., None]
 
     gen_arr = np.asarray(layer_out, dtype=np.float32)
-    gen_shadowed = gen_arr * (1.0 - 0.15 * lapel_ring)
     shirt_arr = np.asarray(pass_shirt_img, dtype=np.float32)
-    alpha = tight_blur[..., None]
-    blended = np.clip(alpha * shirt_arr + (1.0 - alpha) * gen_shadowed, 0, 255).astype(np.uint8)
+
+    roi = gen_arr[y_top:y_bot, x_left:x_right]
+    roi_max = roi.max(axis=2)
+    roi_min = roi.min(axis=2)
+    roi_chroma = roi_max - roi_min
+    roi_mean = roi.mean(axis=2)
+
+    # Bare grey mannequin skin (neutral grey 85..215) or bright neutral filler (>=210)
+    is_bare_grey = (roi_chroma <= 20.0) & (roi_mean >= 85.0) & (roi_mean <= 215.0)
+    is_bright_filler = (roi_chroma <= 22.0) & (roi_min >= 210.0)
+    open_gap = is_bare_grey | is_bright_filler
+
+    # Exclude any pixel matching the dominant jacket fabric color(s) from layer_garment
+    if layer_garment is not None:
+        centroids = _extract_dominant_jacket_colors(layer_garment)
+        if centroids is not None and centroids.shape[0] > 0:
+            # Euclidean distance in RGB to nearest dominant jacket centroid
+            diff = roi[:, :, None, :] - centroids[None, None, :, :]
+            min_dist = np.sqrt((diff * diff).sum(axis=3)).min(axis=2)
+            open_gap = open_gap & (min_dist > 34.0)
+
+    if person_mask is not None:
+        open_gap = open_gap & (person_mask[y_top:y_bot, x_left:x_right] == MASK_TORSO)
+
+    if not open_gap.any():
+        return layer_out
+
+    restore_mask = np.zeros((h, w), dtype=np.uint8)
+    restore_mask[y_top:y_bot, x_left:x_right] = open_gap.astype(np.uint8) * 255
+    alpha = (
+        np.asarray(
+            Image.fromarray(restore_mask).filter(ImageFilter.GaussianBlur(radius=2)),
+            dtype=np.float32,
+        )
+        / 255.0
+    )[..., None]
+    blended = np.clip(alpha * shirt_arr + (1.0 - alpha) * gen_arr, 0, 255).astype(np.uint8)
     return Image.fromarray(blended, mode="RGB")
 
 
@@ -486,7 +539,7 @@ def render_outfit(pipeline, validated):
             elif category == "tops":
                 pass_shirt_img = image
             elif category == "layer" and "tops" in all_categories and _has_open_front_placket(garment):
-                image = _preserve_inner_placket(image, pass_shirt_img, person_mask, pose)
+                image = _preserve_inner_placket(image, pass_shirt_img, person_mask, pose, layer_garment=garment)
 
         timings.append({"category": category, "elapsedMs": round((time.perf_counter() - started) * 1000)})
 

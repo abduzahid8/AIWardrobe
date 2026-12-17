@@ -262,7 +262,7 @@ def test_four_slot_outfit_ordering_and_layer_shoes_execution():
         {"category": "bottoms", "garmentPhotoType": "flat-lay", "imageBase64": image_b64((110, 80, 60))},
     ]
     validated = validate_payload(data)
-    assert validated["numTimesteps"] == 12
+    assert validated["numTimesteps"] == 10
     assert [g[0] for g in validated["garments"]] == ["bottoms", "tops", "layer", "shoes"]
 
     calls = []
@@ -306,3 +306,37 @@ def test_one_piece_allows_layer_and_shoes():
     ]
     validated = validate_payload(data)
     assert [g[0] for g in validated["garments"]] == ["one-pieces", "layer", "shoes"]
+
+
+def test_preserve_inner_placket_protects_jacket_lapels_and_restores_bare_gap():
+    from contract import _preserve_inner_placket
+    import numpy as np
+
+    w, h = 64, 128
+    # Flat-lay navy jacket (20, 30, 70) on white studio background
+    jacket_flat = Image.new("RGB", (w, h), (255, 255, 255))
+    j_arr = np.asarray(jacket_flat, dtype=np.uint8).copy()
+    j_arr[16:100, 12:52] = (20, 30, 70)
+    jacket_flat = Image.fromarray(j_arr, mode="RGB")
+
+    # Shirt pass: brown/tan shirt (160, 110, 70)
+    shirt_img = Image.new("RGB", (w, h), (160, 110, 70))
+
+    # Layer out: navy jacket lapels on left/right of chest, bare grey mannequin skin (150, 150, 150) in center gap
+    layer_arr = np.full((h, w, 3), (20, 30, 70), dtype=np.uint8)
+    layer_arr[24:36, 29:35] = (150, 150, 150)  # bare grey mannequin gap
+    layer_out = Image.fromarray(layer_arr, mode="RGB")
+
+    pose = {
+        "bodies": {
+            "candidate": [[0.5, 0.14], [0.5, 0.20], [0.35, 0.22], [0.3, 0.35], [0.3, 0.45], [0.65, 0.22]],
+            "subset": [[0, 1, 2, 3, 4, 5]],
+        }
+    }
+    out = _preserve_inner_placket(layer_out, shirt_img, None, pose, layer_garment=jacket_flat)
+    out_arr = np.asarray(out)
+    # Center bare grey gap should be restored toward shirt color (R > 120)
+    assert out_arr[30, 32, 0] > 120
+    # Navy jacket lapel pixel (away from gap) must NOT be overwritten by brown shirt
+    assert out_arr[30, 20, 2] > out_arr[30, 20, 0]
+    assert tuple(int(c) for c in out_arr[30, 20]) == (20, 30, 70)

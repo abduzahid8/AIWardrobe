@@ -135,7 +135,7 @@ function makeWorkerRenderPayload(
     requestId: body.requestId || idempotencyKey || crypto.randomUUID(),
     mannequinBucketId: bucketId,
     photoProcessingConsent: body.photoProcessingConsent === true,
-    numTimesteps: body.numTimesteps ?? 12,
+    numTimesteps: body.numTimesteps ?? 10,
     ...(proxyVerifiedAuth ? { proxyVerifiedAuth } : {}),
     garments,
   }

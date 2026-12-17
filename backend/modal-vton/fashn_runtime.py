@@ -108,6 +108,8 @@ def batch_drape_pair(pipeline, person_image, person_pose, items, num_timesteps, 
 
     def _to_tensor(img):
         t = numpy_to_torch(img).unsqueeze(0)
+        if t.ndim == 3:
+            t = t.unsqueeze(1)
         return normalize_uint8_to_neg1_1(t).to(device=pipeline.device, dtype=pipeline.inference_dtype)
 
     ca_list = []

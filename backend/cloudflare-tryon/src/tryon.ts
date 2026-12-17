@@ -38,7 +38,7 @@ export async function parseTryOnInput(value: unknown): Promise<TryOnInput> {
   if (body.photoProcessingConsent !== true) {
     throw new InputError('Explicit photoProcessingConsent is required');
   }
-  const steps = body.numTimesteps === undefined ? 12 : body.numTimesteps;
+  const steps = body.numTimesteps === undefined ? 10 : body.numTimesteps;
   if (typeof steps !== 'number' || !Number.isInteger(steps) || steps < 8 || steps > 20) {
     throw new InputError('numTimesteps must be an integer from 8 to 20');
   }

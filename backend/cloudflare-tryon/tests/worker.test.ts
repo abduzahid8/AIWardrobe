@@ -609,3 +609,95 @@ it('uses HMAC-signed proxyVerifiedAuth to skip duplicate Supabase auth roundtrip
   expect(await denied.json()).toMatchObject({ code: 'UPGRADE_REQUIRED' });
   expect(fetchSpy).not.toHaveBeenCalled();
 });
+
+it('shares canonical studio_male R2 catalog cache across different m_* bucket IDs', async () => {
+  const bucketA = 'm_h0_sh0_wt0_b0';
+  const bucketB = 'm_h2_sh2_wt2_b3';
+  const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+  const env = testEnv();
+  await env.MANNEQUIN_BANK.put('mannequins/v2/studio_male/front_rgb.png', png);
+  await env.MANNEQUIN_BANK.put('mannequins/v2/studio_male/dwpose.json', JSON.stringify({}));
+  await env.MANNEQUIN_BANK.put('mannequins/v2/studio_male/front_mask.png', png);
+  const { sha256Hex } = await import('../src/crypto');
+  const pants = {
+    id: 'pants',
+    source: 'catalog',
+    category: 'bottoms',
+    imageUrl: 'https://images.example.com/pants.png',
+  };
+  await env.MANNEQUIN_BANK.put(
+    'catalog-tryon/approved/v1/pants.json',
+    JSON.stringify({
+      skuId: 'pants',
+      category: 'bottoms',
+      publicInferenceAllowed: true,
+      rightsBasis: 'test fixture',
+      imageUrl: pants.imageUrl,
+      sourceImageSha256: await sha256Hex(png),
+    })
+  );
+  let modalCalls = 0;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith('/auth/v1/user')) return Response.json({ id: USER_ID });
+      if (url.endsWith('/rest/v1/rpc/get_subscription_status')) return Response.json({ tier: 'premium' });
+      if (url.endsWith('/pants.png')) return new Response(png, { headers: { 'content-type': 'image/png' } });
+      if (url.includes('modal.example.test')) {
+        modalCalls += 1;
+        const rawBody = typeof init?.body === 'string' ? init.body : new TextDecoder().decode(init?.body as Uint8Array);
+        const body = JSON.parse(rawBody);
+        return new Response('RIFF0000WEBP', {
+          status: 200,
+          headers: {
+            'content-type': 'image/webp',
+            'x-modal-telemetry': JSON.stringify({
+              requestId: body.requestId,
+              totalMs: 12000,
+              passes: [{ category: 'bottoms', elapsedMs: 12000 }],
+            }),
+          },
+        });
+      }
+      return new Response('unexpected', { status: 500 });
+    })
+  );
+
+  const firstRes = await worker.fetch(
+    await signedRequest('/v1/tryon/render', {
+      requestId: crypto.randomUUID(),
+      mannequinBucketId: bucketA,
+      photoProcessingConsent: true,
+      garments: [pants],
+    }),
+    env
+  );
+  expect(firstRes.status, await firstRes.clone().text()).toBe(200);
+  const firstJson = (await firstRes.json()) as { cacheHit: boolean; resultUrl: string };
+  expect(firstJson.cacheHit).toBe(false);
+  expect(firstJson.resultUrl).toContain(`/v1/tryon/results/catalog/${bucketA}/`);
+  expect(modalCalls).toBe(1);
+
+  const secondRes = await worker.fetch(
+    await signedRequest('/v1/tryon/render', {
+      requestId: crypto.randomUUID(),
+      mannequinBucketId: bucketB,
+      photoProcessingConsent: true,
+      garments: [pants],
+    }),
+    env
+  );
+  expect(secondRes.status).toBe(200);
+  const secondJson = (await secondRes.json()) as { cacheHit: boolean; resultUrl: string; telemetry: { chargedCents: number } };
+  expect(secondJson.cacheHit).toBe(true);
+  expect(secondJson.telemetry.chargedCents).toBe(0);
+  expect(secondJson.resultUrl).toContain(`/v1/tryon/results/catalog/${bucketB}/`);
+  expect(modalCalls).toBe(1);
+
+  const getRes = await worker.fetch(
+    new Request(secondJson.resultUrl, { headers: { authorization: 'Bearer user-jwt' } }),
+    env
+  );
+  expect(getRes.status).toBe(200);
+});

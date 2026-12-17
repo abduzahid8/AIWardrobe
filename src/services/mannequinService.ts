@@ -397,7 +397,7 @@ export async function renderMultiGarmentOutfit(input: MultiGarmentTryOnRequest) 
       mannequinBucketId,
       photoProcessingConsent: true,
       garments,
-      numTimesteps: input.numTimesteps ?? 12,
+      numTimesteps: input.numTimesteps ?? 10,
     },
     owner
   );
