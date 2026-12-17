@@ -11,10 +11,10 @@ from pathlib import Path
 from contract import ContractError, render_outfit, validate_payload
 from security import AuthenticationError, ReplayWindow, verify_request
 
-MODEL_ID = "fashn-ai/fashn-vton-1.5"
-MODEL_REVISION = "b56146615d758bcdfa0af3083b567c459ac8cde5"
-FASHN_SOURCE_REF = "194a30deb69ebf9acc445a13a8695a0d85aa16ea"
-WEIGHTS_DIR = os.environ.get("FASHN_WEIGHTS_DIR", "/model-cache/fashn-vton-1.5")
+MODEL_ID = "black-forest-labs/FLUX.2-klein-4B"
+MODEL_REVISION = "e7b7dc27f91deacad38e78976d1f2b499d76a294"
+DIFFUSERS_REF = "40992e4044186e292c46c3e4a4c9350d51e1b99e"
+WEIGHTS_DIR = os.environ.get("FLUX2_WEIGHTS_DIR", "/model-cache/flux2-klein-4b")
 MEDIAPIPE_MODEL_URL = (
     "https://storage.googleapis.com/mediapipe-models/pose_landmarker/"
     "pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task"
@@ -40,24 +40,23 @@ class RequestError(ValueError):
 
 def ensure_model_weights(weights_dir=WEIGHTS_DIR):
     path = Path(weights_dir)
-    model_path = path / "model.safetensors"
-    if model_path.is_file():
-        return model_path
+    index_path = path / "model_index.json"
+    if index_path.is_file():
+        return path
     path.mkdir(parents=True, exist_ok=True)
     try:
-        from huggingface_hub import hf_hub_download
+        from huggingface_hub import snapshot_download
 
-        downloaded = hf_hub_download(
+        snapshot_download(
             repo_id=MODEL_ID,
-            filename="model.safetensors",
             revision=MODEL_REVISION,
             local_dir=str(path),
         )
     except Exception as exc:
-        raise RuntimeError("Unable to download pinned Apache-2.0 FASHN VTON weights") from exc
-    if not Path(downloaded).is_file():
-        raise RuntimeError("Pinned FASHN model download did not produce model.safetensors")
-    return Path(downloaded)
+        raise RuntimeError("Unable to download pinned Apache-2.0 FLUX.2-klein-4B weights") from exc
+    if not index_path.is_file():
+        raise RuntimeError("Pinned FLUX.2-klein-4B download did not produce model_index.json")
+    return path
 
 
 def check_runtime_licenses(skip_required=False):
@@ -90,13 +89,12 @@ def get_pipeline():
             if torch.cuda.is_available():
                 torch.backends.cuda.matmul.allow_tf32 = True
                 torch.backends.cudnn.allow_tf32 = True
-            from fashn_runtime import create_fashn_pipeline
+            from flux2_runtime import create_flux2_pipeline
 
-            pipeline = create_fashn_pipeline(WEIGHTS_DIR)
-            if str(pipeline.inference_dtype) != "torch.bfloat16":
+            pipeline = create_flux2_pipeline(WEIGHTS_DIR, MODEL_ID, MODEL_REVISION)
+            transformer_dtype = getattr(getattr(pipeline, "transformer", None), "dtype", None)
+            if transformer_dtype is not None and str(transformer_dtype) != "torch.bfloat16":
                 raise RuntimeError("Modal L4 did not enable the required bf16 inference dtype")
-            if not getattr(__import__("sys").modules.get("fashn_human_parser"), "__aiwardrobe_stub__", False):
-                raise RuntimeError("FASHN parser stub was not installed before pipeline import")
             _PIPELINE = pipeline
     return _PIPELINE
 
@@ -159,19 +157,19 @@ def process_signed_request(
             raise
         except Exception as exc:
             logging.getLogger("aiwardrobe.modal_vton").exception(
-                "FASHN inference failed request_id=%s", request_id,
+                "FLUX.2-klein-4B inference failed request_id=%s", request_id,
             )
-            raise RequestError("FASHN inference failed", 502) from exc
+            raise RequestError("FLUX.2-klein-4B inference failed", 502) from exc
     output = io.BytesIO()
     try:
-        image.save(output, format="WEBP", quality=88, method=2)
+        image.save(output, format="WEBP", quality=93, method=2)
     except (OSError, ValueError) as exc:
-        raise RequestError("FASHN output could not be encoded as WebP", 502) from exc
+        raise RequestError("FLUX.2-klein-4B output could not be encoded as WebP", 502) from exc
     telemetry = {
         "requestId": request_id,
         "model": MODEL_ID,
         "modelRevision": MODEL_REVISION,
-        "sourceRevision": FASHN_SOURCE_REF,
+        "sourceRevision": DIFFUSERS_REF,
         "totalMs": round((time.perf_counter() - started) * 1000),
         "passes": pass_timings,
         "dtype": "bf16",
@@ -198,7 +196,7 @@ except ModuleNotFoundError:
 if modal is not None:
     app = modal.App("aiwardrobe-fashn-vton")
     model_volume = modal.Volume.from_name(
-        "aiwardrobe-fashn-vton-weights",
+        "aiwardrobe-flux2-klein-weights",
         create_if_missing=True,
         version=2,
     )
@@ -220,13 +218,13 @@ if modal is not None:
         modal.Image.debian_slim(python_version="3.11")
         .apt_install("git", "libgl1", "libglib2.0-0")
         .pip_install(
-            "torch==2.5.1",
-            "torchvision==0.20.1",
-            extra_options="--index-url https://download.pytorch.org/whl/cu121",
+            "torch==2.6.0",
+            "torchvision==0.21.0",
+            extra_options="--index-url https://download.pytorch.org/whl/cu124",
         )
         .pip_install(*_runtime_reqs)
         .pip_install(
-            f"fashn-vton @ git+https://github.com/fashn-AI/fashn-vton-1.5.git@{FASHN_SOURCE_REF}",
+            f"diffusers @ git+https://github.com/huggingface/diffusers.git@{DIFFUSERS_REF}",
             extra_options="--no-deps",
         )
         .add_local_file(
@@ -242,18 +240,18 @@ if modal is not None:
         .run_commands(
             "python /opt/aiwardrobe/check_licenses.py --policy /opt/aiwardrobe/license_policy.json"
         )
-        .add_local_python_source("contract", "security", "fashn_runtime", "footwear")
+        .add_local_python_source("contract", "security", "flux2_runtime", "prompt_builder")
         .add_local_file(source / "requirements-runtime.txt", "/root/requirements-runtime.txt")
     )
 
     @app.function(image=image, timeout=60)
     def audit_runtime():
         check_runtime_licenses()
-        from fashn_runtime import install_parser_stub
-        install_parser_stub()
-        from fashn_vton.pipeline import TryOnPipeline
-        assert TryOnPipeline and not Path("/model-cache/fashn-human-parser").exists()
-        return "pip-licenses passed, pinned FASHN import passed with parser stub"
+        from diffusers import Flux2KleinPipeline
+        from diffusers.utils import is_torch_available
+        assert is_torch_available(), "diffusers disabled torch"
+        assert Flux2KleinPipeline and not Path("/model-cache/fashn-human-parser").exists()
+        return "pip-licenses passed, pinned Flux2KleinPipeline import passed"
 
     @app.local_entrypoint()
     def verify():
@@ -265,7 +263,7 @@ if modal is not None:
         cpu=(2, 4),
         memory=(16384, 24576),
         timeout=840,
-        startup_timeout=180,
+        startup_timeout=300,
         retries=0,
         max_containers=1,
         scaledown_window=120,

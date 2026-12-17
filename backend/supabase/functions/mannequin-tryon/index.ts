@@ -125,6 +125,7 @@ function makeWorkerRenderPayload(
         .filter((g) => String(g.slot || '') !== 'accessory')
         .map((garment) => ({
           id: garment.id,
+          ...(typeof garment.name === 'string' && garment.name.trim() ? { name: garment.name.trim() } : {}),
           category: CATEGORY_BY_SLOT[String(garment.slot || '')] || garment.category,
           source: garment.source || 'user',
           imageUrl: garment.imageUrl || garment.imageUri,
@@ -135,7 +136,7 @@ function makeWorkerRenderPayload(
     requestId: body.requestId || idempotencyKey || crypto.randomUUID(),
     mannequinBucketId: bucketId,
     photoProcessingConsent: body.photoProcessingConsent === true,
-    numTimesteps: body.numTimesteps ?? 10,
+    numTimesteps: body.numTimesteps ?? 4,
     ...(proxyVerifiedAuth ? { proxyVerifiedAuth } : {}),
     garments,
   }

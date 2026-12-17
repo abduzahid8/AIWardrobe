@@ -25,6 +25,7 @@ function makeWorkerPayload(payload, { idempotencyKey } = {}) {
     ? items.filter(g => g.slot !== 'accessory')
       .map((garment) => ({
         id: garment.id,
+        ...(typeof garment.name === 'string' && garment.name.trim() ? { name: garment.name.trim() } : {}),
         category: CATEGORY_BY_SLOT[garment.slot] || garment.category,
         source: garment.source || 'user',
         imageUrl: garment.imageUrl || garment.imageUri,
@@ -35,7 +36,7 @@ function makeWorkerPayload(payload, { idempotencyKey } = {}) {
     requestId: payload.requestId || idempotencyKey || randomUUID(),
     mannequinBucketId: bucketId,
     photoProcessingConsent: payload.photoProcessingConsent === true,
-    numTimesteps: payload.numTimesteps ?? 12,
+    numTimesteps: payload.numTimesteps ?? 4,
     garments,
   };
 }

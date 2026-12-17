@@ -87,7 +87,7 @@ describe('Cloudflare try-on proxy', () => {
 test('forwards all 4 slots (top, bottom, layer, shoes) without dropping top or shoes', () => {
   const slots = ['top','bottom','shoes','layer'];
   const payload = makeWorkerPayload({ garments: slots.map(slot => ({ slot, id: slot, imageUri: 'https://images.example.com/item.png' })) });
-  expect(payload.numTimesteps).toBe(12);
+  expect(payload.numTimesteps).toBe(4);
   expect(payload.garments.map(g => [g.id, g.category])).toEqual([
     ['top', 'tops'],
     ['bottom', 'bottoms'],

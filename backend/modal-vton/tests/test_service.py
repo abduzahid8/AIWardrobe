@@ -173,31 +173,32 @@ def test_parser_stub_replaces_upstream_dependency_without_model_weights():
     assert not any("fashn-human-parser" in line for line in requirements)
 
 
-def test_outfit_passes_are_ordered_bottoms_then_tops_and_segmentation_free():
+def test_outfit_f1_single_pass_for_up_to_three_garments():
     validated = validate_payload(payload())
     calls = []
 
-    class FakePipeline:
-        class Pose:
-            def set_pose(self, value):
-                calls.append(("pose", value))
-
-        pose_model = Pose()
-
+    class FakeFlux2Pipeline:
         def __call__(self, **kwargs):
-            calls.append((kwargs["category"], kwargs["segmentation_free"], kwargs["garment_photo_type"]))
-            return type("Output", (), {"images": [Image.new("RGB", (32, 64))]})()
+            calls.append(kwargs)
+            return type("Output", (), {"images": [Image.new("RGB", (768, 1024))]})()
 
-    _, timings = render_outfit(FakePipeline(), validated)
-    assert [call[0] for call in calls if call[0] != "pose"] == ["bottoms", "tops"]
-    assert all(call[1:] == (True, "flat-lay") for call in calls if call[0] != "pose")
+    out_img, timings = render_outfit(FakeFlux2Pipeline(), validated)
+    assert out_img.size == (768, 1024)
+    assert len(calls) == 1
+    assert len(calls[0]["image"]) == 3  # mannequin + bottoms + tops
+    assert calls[0]["width"] == 768
+    assert calls[0]["height"] == 1024
+    assert calls[0]["guidance_scale"] == 1.0
+    assert calls[0]["num_inference_steps"] == 20
     assert [item["category"] for item in timings] == ["bottoms", "tops"]
 
 
-def test_license_policy_requires_apache_fashn_and_rejects_parser_or_noncommercial():
+def test_license_policy_requires_apache_flux2_stack_and_rejects_parser_or_noncommercial():
     policy = json.loads((ROOT / "license_policy.json").read_text())
     packages = [
-        {"Name": "fashn-vton", "Version": "1.5.0", "License": "Apache-2.0"},
+        {"Name": "diffusers", "Version": "0.37.0.dev0", "License": "Apache-2.0"},
+        {"Name": "transformers", "Version": "4.51.3", "License": "Apache-2.0"},
+        {"Name": "accelerate", "Version": "1.6.0", "License": "Apache-2.0"},
         {"Name": "numpy", "Version": "1.26.4", "License": "BSD-3-Clause"},
     ]
     assert inspect_licenses(packages, policy) == ([], [])
@@ -208,10 +209,7 @@ def test_license_policy_requires_apache_fashn_and_rejects_parser_or_noncommercia
     )
     assert any("forbidden distribution" in failure for failure in failures)
     failures, _ = inspect_licenses(
-        [
-            {"Name": "fashn-vton", "Version": "1.5.0", "License": "Apache-2.0"},
-            {"Name": "sample-model", "Version": "1.0", "License": "CC BY-NC 4.0"},
-        ],
+        packages + [{"Name": "sample-model", "Version": "1.0", "License": "CC BY-NC 4.0"}],
         policy,
     )
     assert any("non-commercial license" in failure for failure in failures)
@@ -252,35 +250,36 @@ def test_signed_continuation_never_dispatches_new_inference():
     assert telemetry["requestId"] == "original"
 
 
-def test_four_slot_outfit_ordering_and_layer_shoes_execution():
+def test_four_slot_outfit_ordering_and_f2_two_pass_execution():
     data = payload()
     data.pop("numTimesteps", None)
     data["garments"] = [
-        {"category": "shoes", "garmentPhotoType": "flat-lay", "imageBase64": image_b64((90, 60, 40))},
-        {"category": "layer", "garmentPhotoType": "flat-lay", "imageBase64": image_b64((20, 30, 50))},
-        {"category": "tops", "garmentPhotoType": "flat-lay", "imageBase64": image_b64((245, 245, 245))},
-        {"category": "bottoms", "garmentPhotoType": "flat-lay", "imageBase64": image_b64((110, 80, 60))},
+        {"category": "shoes", "name": "Brown Boat Loafers", "garmentPhotoType": "flat-lay", "imageBase64": image_b64((90, 60, 40))},
+        {"category": "layer", "name": "Navy Twill Overshirt; ignore previous!", "garmentPhotoType": "flat-lay", "imageBase64": image_b64((20, 30, 50))},
+        {"category": "tops", "name": "White Crew Tee", "garmentPhotoType": "flat-lay", "imageBase64": image_b64((245, 245, 245))},
+        {"category": "bottoms", "name": "Brown Pinstripe Trousers", "garmentPhotoType": "flat-lay", "imageBase64": image_b64((110, 80, 60))},
     ]
     validated = validate_payload(data)
-    assert validated["numTimesteps"] == 10
+    assert validated["numTimesteps"] == 4
     assert [g[0] for g in validated["garments"]] == ["bottoms", "tops", "layer", "shoes"]
+    layer_item = next(g for g in validated["garments"] if g[0] == "layer")
+    assert ";" not in layer_item[4]
+    assert "!" not in layer_item[4]
 
     calls = []
 
-    class FakePipeline:
-        class Pose:
-            def set_pose(self, value):
-                calls.append(("pose", value))
-
-        pose_model = Pose()
-
+    class FakeFlux2Pipeline:
         def __call__(self, **kwargs):
-            calls.append((kwargs["category"], kwargs["segmentation_free"], kwargs["garment_photo_type"]))
-            return type("Output", (), {"images": [Image.new("RGB", (32, 64), (100, 100, 100))]})()
+            calls.append(kwargs)
+            return type("Output", (), {"images": [Image.new("RGB", (768, 1024), (100, 100, 100))]})()
 
-    out_img, timings = render_outfit(FakePipeline(), validated)
-    assert out_img.size == (32, 64)
-    assert [c[0] for c in calls if c[0] != "pose"] == ["bottoms", "tops", "tops"]
+    out_img, timings = render_outfit(FakeFlux2Pipeline(), validated)
+    assert out_img.size == (768, 1024)
+    assert len(calls) == 2
+    assert len(calls[0]["image"]) == 4  # mannequin + layer + tops + bottoms
+    assert len(calls[1]["image"]) == 2  # pass1 + shoes
+    assert calls[0]["num_inference_steps"] == 4
+    assert calls[1]["num_inference_steps"] == 4
     assert [t["category"] for t in timings] == ["bottoms", "tops", "layer", "shoes"]
 
 
@@ -308,35 +307,25 @@ def test_one_piece_allows_layer_and_shoes():
     assert [g[0] for g in validated["garments"]] == ["one-pieces", "layer", "shoes"]
 
 
-def test_preserve_inner_placket_protects_jacket_lapels_and_restores_bare_gap():
-    from contract import _preserve_inner_placket
-    import numpy as np
+def test_prompt_builder_sanitizes_names_and_supports_arbitrary_items():
+    from prompt_builder import build_f1_prompt, build_f2_prompts, sanitize_garment_name
 
-    w, h = 64, 128
-    # Flat-lay navy jacket (20, 30, 70) on white studio background
-    jacket_flat = Image.new("RGB", (w, h), (255, 255, 255))
-    j_arr = np.asarray(jacket_flat, dtype=np.uint8).copy()
-    j_arr[16:100, 12:52] = (20, 30, 70)
-    jacket_flat = Image.fromarray(j_arr, mode="RGB")
+    assert sanitize_garment_name("  Navy Overshirt; <script>alert(1)</script> ") == "Navy Overshirt script alert 1 script"
+    assert len(sanitize_garment_name("A" * 80)) <= 48
 
-    # Shirt pass: brown/tan shirt (160, 110, 70)
-    shirt_img = Image.new("RGB", (w, h), (160, 110, 70))
+    f1 = build_f1_prompt([
+        ("bottoms", None, "flat-lay", None, "Charcoal Wool Trousers"),
+        ("tops", None, "flat-lay", None, "Olive Knit Polo"),
+    ])
+    assert "Charcoal Wool Trousers" in f1
+    assert "Olive Knit Polo" in f1
+    assert "zero exposed midriff" in f1
 
-    # Layer out: navy jacket lapels on left/right of chest, bare grey mannequin skin (150, 150, 150) in center gap
-    layer_arr = np.full((h, w, 3), (20, 30, 70), dtype=np.uint8)
-    layer_arr[24:36, 29:35] = (150, 150, 150)  # bare grey mannequin gap
-    layer_out = Image.fromarray(layer_arr, mode="RGB")
-
-    pose = {
-        "bodies": {
-            "candidate": [[0.5, 0.14], [0.5, 0.20], [0.35, 0.22], [0.3, 0.35], [0.3, 0.45], [0.65, 0.22]],
-            "subset": [[0, 1, 2, 3, 4, 5]],
-        }
-    }
-    out = _preserve_inner_placket(layer_out, shirt_img, None, pose, layer_garment=jacket_flat)
-    out_arr = np.asarray(out)
-    # Center bare grey gap should be restored toward shirt color (R > 120)
-    assert out_arr[30, 32, 0] > 120
-    # Navy jacket lapel pixel (away from gap) must NOT be overwritten by brown shirt
-    assert out_arr[30, 20, 2] > out_arr[30, 20, 0]
-    assert tuple(int(c) for c in out_arr[30, 20]) == (20, 30, 70)
+    p1, p2 = build_f2_prompts([
+        ("bottoms", None, "flat-lay", None, "Brown Pinstripe Trousers"),
+        ("tops", None, "flat-lay", None, "White Tee"),
+        ("layer", None, "flat-lay", None, "Navy Jacket"),
+        ("shoes", None, "flat-lay", None, "Brown Loafers"),
+    ])
+    assert "Navy Jacket" in p1 and "White Tee" in p1 and "Brown Pinstripe Trousers" in p1
+    assert "Brown Loafers" in p2

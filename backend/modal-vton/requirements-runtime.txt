@@ -1,15 +1,13 @@
-# Modal image runtime. Keep fashn-human-parser excluded: app.py injects a no-weight
-# compatibility module before importing FASHN's pipeline.
-torch==2.5.1
-torchvision==0.20.1
-safetensors==0.5.2
-huggingface_hub==0.27.1
+# Modal image runtime for FLUX.2-klein-4B.
+# Keep fashn-human-parser excluded: license_policy.json forbids it.
+safetensors>=0.5.3
+huggingface_hub>=1.32.0,<3.0
+transformers>=4.51.3
+accelerate==1.5.2
+sentencepiece>=0.2.0
+protobuf>=5.29.4
 pillow==11.1.0
 numpy==1.26.4
-opencv-python-headless==4.10.0.84
-tqdm==4.67.1
-einops==0.8.0
-onnxruntime==1.20.1
-matplotlib==3.10.0
 fastapi==0.115.8
+requests>=2.32.0
 pip-licenses==5.0.0

@@ -240,9 +240,7 @@ async function renderTryOn(
     frontAsset.version === 'studio-male-v2' &&
     dwposeAsset.version === 'studio-male-v2';
   const hasStudioMask = usingStudioV2 && maskAsset.version === 'studio-male-v2';
-  const mannequinSalt = usingStudioV2
-    ? `studio-male-v4-4slot${hasStudioMask ? '-mask' : ''}`
-    : undefined;
+  const mannequinSalt = usingStudioV2 ? 'studio-male-v5-flux2-klein' : undefined;
   const resultBucket = input.mannequinBucketId;
   const visibility = garments.every((garment) => garment.source === 'catalog') ? 'catalog' : 'private';
   const cacheBucket = usingStudioV2 && visibility === 'catalog' ? 'studio_male' : resultBucket;
@@ -340,6 +338,7 @@ async function renderTryOn(
       Promise.all(
         garments.map(async (g) => ({
           id: g.id,
+          ...(g.name ? { name: g.name } : {}),
           category: g.category,
           garmentPhotoType: g.garmentPhotoType,
           imageBytes: await g.loadBytes(),

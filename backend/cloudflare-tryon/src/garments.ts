@@ -10,6 +10,7 @@ export type GarmentPhotoType = 'flat-lay' | 'model' | 'auto';
 
 export interface RequestedGarment {
   id: string;
+  name?: string;
   category: GarmentCategory;
   source: 'catalog' | 'user';
   imageUrl: string;

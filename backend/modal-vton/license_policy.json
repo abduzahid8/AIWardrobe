@@ -1,6 +1,8 @@
 {
   "required_packages": {
-    "fashn-vton": "1.5.0"
+    "diffusers": "*",
+    "transformers": "*",
+    "accelerate": "*"
   },
   "forbidden_packages": [
     "fashn-human-parser",

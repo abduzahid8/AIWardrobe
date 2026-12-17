@@ -3,6 +3,7 @@ import type { WorkerSecrets } from './auth';
 
 export interface ModalGarment {
   id: string;
+  name?: string;
   category: 'bottoms' | 'tops' | 'layer' | 'shoes' | 'one-pieces';
   garmentPhotoType?: 'flat-lay' | 'model' | 'auto';
   imageBytes: Uint8Array;
@@ -94,6 +95,7 @@ export async function callModal(
     ...(input.dwpose !== undefined ? { precomputedDwpose: input.dwpose } : {}),
     garments: input.garments.map((garment) => ({
       category: garment.category,
+      ...(garment.name ? { name: garment.name } : {}),
       garmentPhotoType: garment.garmentPhotoType ?? 'flat-lay',
       imageBase64: bytesToBase64(garment.imageBytes),
     })),

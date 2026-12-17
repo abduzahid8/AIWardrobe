@@ -51,7 +51,10 @@ def inspect_licenses(packages, policy, check_required=True):
     if check_required:
         for raw_name, expected_version in policy["required_packages"].items():
             name = normalize_name(raw_name)
-            if found.get(name) != expected_version:
+            if expected_version in ("*", None, ""):
+                if name not in found:
+                    failures.append(f"required distribution {name} is absent")
+            elif found.get(name) != expected_version:
                 failures.append(f"required distribution {name}=={expected_version} is absent or mismatched")
     return failures, sorted(set(platform_exceptions))
 

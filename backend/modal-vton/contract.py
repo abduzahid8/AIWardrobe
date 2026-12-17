@@ -174,9 +174,9 @@ def validate_payload(payload):
         raise ContractError("mannequinBucketId is invalid")
     if payload.get("photoProcessingConsent") is not True:
         raise ContractError("photoProcessingConsent must be true")
-    steps = payload.get("numTimesteps", 10)
-    if not isinstance(steps, int) or isinstance(steps, bool) or not 8 <= steps <= 20:
-        raise ContractError("numTimesteps must be an integer from 8 to 20")
+    steps = payload.get("numTimesteps", 4)
+    if not isinstance(steps, int) or isinstance(steps, bool) or not 4 <= steps <= 20:
+        raise ContractError("numTimesteps must be an integer from 4 to 20")
     person = decode_image(payload.get("personImageBase64"), "personImageBase64", max_dim=1024)
     person_mask = decode_mask(payload.get("personMaskBase64"), person.size)
     pose_document = payload.get("precomputedDwpose")
@@ -207,8 +207,14 @@ def validate_payload(payload):
             pad_ratio=not is_shoes,
             preserve_alpha=is_shoes,
         )
+        raw_name = item.get("name")
+        if raw_name is not None and not isinstance(raw_name, str):
+            raise ContractError("garment.name must be a string")
+        from prompt_builder import sanitize_garment_name
+
+        garment_name = sanitize_garment_name(raw_name)
         garment_pose = item.get("garmentPose")
-        normalized.append((category, garment_img, photo_type, garment_pose))
+        normalized.append((category, garment_img, photo_type, garment_pose, garment_name))
         seen.add(category)
     if "one-pieces" in seen and ("tops" in seen or "bottoms" in seen):
         raise ContractError("one-pieces cannot be combined with separate tops or bottoms")
@@ -444,9 +450,9 @@ def _single_drape(pipeline, person_img, pose, category, garment_img, photo_type,
 
 
 def render_outfit(pipeline, validated):
-    import time
+    from flux2_runtime import render_flux2_outfit
 
-    from footwear import apply_shoes_pass
+    return render_flux2_outfit(pipeline, validated)
 
     base_person = validated["personImage"]
     person_mask = validated.get("personMask")

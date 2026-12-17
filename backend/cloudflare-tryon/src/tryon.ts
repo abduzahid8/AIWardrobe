@@ -4,7 +4,7 @@ import type { GarmentCategory, GarmentPhotoType, RequestedGarment, ResolvedGarme
 
 export const BUCKET_ID_RE = /^m_h[0-2]_sh[0-2]_wt[0-2]_b[0-3]$/;
 export const RENDER_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-export const MODEL_VERSION = 'fashn-vton-1.5@b56146615d758bcdfa0af3083b567c459ac8cde5';
+export const MODEL_VERSION = 'flux2-klein-4b@e7b7dc27f91deacad38e78976d1f2b499d76a294';
 
 export interface TryOnInput {
   requestId: string;
@@ -38,9 +38,9 @@ export async function parseTryOnInput(value: unknown): Promise<TryOnInput> {
   if (body.photoProcessingConsent !== true) {
     throw new InputError('Explicit photoProcessingConsent is required');
   }
-  const steps = body.numTimesteps === undefined ? 10 : body.numTimesteps;
-  if (typeof steps !== 'number' || !Number.isInteger(steps) || steps < 8 || steps > 20) {
-    throw new InputError('numTimesteps must be an integer from 8 to 20');
+  const steps = body.numTimesteps === undefined ? 4 : body.numTimesteps;
+  if (typeof steps !== 'number' || !Number.isInteger(steps) || steps < 4 || steps > 20) {
+    throw new InputError('numTimesteps must be an integer from 4 to 20');
   }
   if (!Array.isArray(body.garments) || body.garments.length < 1 || body.garments.length > 4) {
     throw new InputError('garments must contain one to four items');
@@ -82,8 +82,22 @@ export async function parseTryOnInput(value: unknown): Promise<TryOnInput> {
     if (source !== 'user' && source !== 'catalog') {
       throw new InputError('Garment source must be user or catalog');
     }
+    let name: string | undefined;
+    if (item.name !== undefined && item.name !== null) {
+      if (typeof item.name !== 'string') {
+        throw new InputError('Garment name must be a string');
+      }
+      const sanitized = item.name
+        .replace(/[^a-zA-Z0-9\s-]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 48)
+        .trim();
+      if (sanitized) name = sanitized;
+    }
     garments.push({
       id: item.id,
+      ...(name ? { name } : {}),
       category,
       source,
       imageUrl: item.imageUrl,
