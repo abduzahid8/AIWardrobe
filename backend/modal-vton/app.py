@@ -232,7 +232,7 @@ if modal is not None:
         create_if_missing=True,
         version=2,
     )
-    source = Path(__file__).parent
+    source = Path(__file__).resolve().parent
     stage1_source = source.parent / "mannequin-stage1"
 
     _req_file = Path(__file__).with_name("requirements-runtime.txt")

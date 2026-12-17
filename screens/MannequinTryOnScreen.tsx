@@ -406,7 +406,7 @@ export default function MannequinTryOnScreen() {
       if (inProgress.current) return;
       inProgress.current = true;
       try {
-        const genderModel = await consentToPhotoAnalysis(false);
+        const genderModel = await consentToPhotoAnalysis(false, t);
         if (!genderModel) return;
         if (camera && !(await ImagePicker.requestCameraPermissionsAsync()).granted) {
           setError(t('mannequinTryOn.cameraPermission'));
@@ -599,7 +599,10 @@ export default function MannequinTryOnScreen() {
                 setError('');
               }}
             >
-              <Text style={[s.modePillText, tryOnMode === 'studio' && s.modePillTextActive]}>
+              <Text
+                numberOfLines={1}
+                style={[s.modePillText, tryOnMode === 'studio' && s.modePillTextActive]}
+              >
                 {t('mannequinTryOn.modeStudio')}
               </Text>
             </Pressable>
@@ -615,7 +618,10 @@ export default function MannequinTryOnScreen() {
                 setError('');
               }}
             >
-              <Text style={[s.modePillText, tryOnMode === 'personal' && s.modePillTextActive]}>
+              <Text
+                numberOfLines={1}
+                style={[s.modePillText, tryOnMode === 'personal' && s.modePillTextActive]}
+              >
                 {t('mannequinTryOn.modePersonal')}
               </Text>
             </Pressable>
@@ -632,7 +638,10 @@ export default function MannequinTryOnScreen() {
                   style={[s.genderChip, spec.genderModel === g && s.genderChipActive]}
                   onPress={() => apply(adjustFit(spec, { genderModel: g }))}
                 >
-                  <Text style={[s.genderText, spec.genderModel === g && s.genderTextActive]}>
+                  <Text
+                    numberOfLines={1}
+                    style={[s.genderText, spec.genderModel === g && s.genderTextActive]}
+                  >
                     {t(`mannequinTryOn.${g}`)}
                   </Text>
                 </Pressable>
@@ -711,8 +720,16 @@ export default function MannequinTryOnScreen() {
               )}
               {spec.source !== 'manual' && (
                 <Text testID="mannequinUnknownsBanner" style={s.note}>
-                  {t('mannequinTryOn.fit.lowerBodyConfidence', { level: spec.confidence.lowerBody })}
-                  {spec.unknowns.length ? '\n' + spec.unknowns.join(' ') : ''}
+                  {t('mannequinTryOn.fit.lowerBodyConfidence', {
+                    level: t(
+                      spec.confidence.lowerBody === 'high'
+                        ? 'mannequinTryOn.confidenceHigh'
+                        : spec.confidence.lowerBody === 'medium'
+                          ? 'mannequinTryOn.confidenceMedium'
+                          : 'mannequinTryOn.confidenceLow'
+                    ),
+                  })}
+                  {spec.unknowns.length ? '\n' + t('mannequinTryOn.fitAccuracyNote') : ''}
                 </Text>
               )}
             </>
@@ -953,38 +970,40 @@ const s = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
+    gap: 6,
   },
   modeSwitcher: {
     flexDirection: 'row',
+    flexShrink: 1,
     backgroundColor: '#EDF1F4',
     borderRadius: 999,
-    padding: 3,
+    padding: 2,
   },
   modePill: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
     borderRadius: 999,
   },
   modePillActive: {
     backgroundColor: '#122F45',
   },
-  modePillText: { fontSize: 13, fontWeight: '600', color: '#475F70' },
+  modePillText: { fontSize: 12, fontWeight: '600', color: '#475F70' },
   modePillTextActive: { color: '#FFF' },
   genderToggle: {
     flexDirection: 'row',
+    flexShrink: 0,
     gap: 4,
   },
   genderChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 7,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
     borderRadius: 999,
     backgroundColor: '#F2F5F7',
   },
   genderChipActive: {
     backgroundColor: '#DCE8F0',
   },
-  genderText: { fontSize: 12, fontWeight: '600', color: '#475F70' },
+  genderText: { fontSize: 11.5, fontWeight: '600', color: '#475F70' },
   genderTextActive: { color: '#122F45' },
   section: { gap: 12 },
   tabs: { flexDirection: 'row', borderBottomWidth: 1, borderColor: '#DFE5E8' },

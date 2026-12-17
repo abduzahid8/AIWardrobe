@@ -195,7 +195,8 @@ export default function MannequinCanvas({
 
   return (
     <View testID={testID} style={styles.wrap}>
-      <View style={[styles.photo, { width, height }]}>
+      <View style={[styles.studioCard, { width }]}>
+        <View style={[styles.photo, { width, height }]}>
         {mode === 'personal' && !personPhotoUri ? (
           <View style={styles.placeholder} testID="personalPhotoPlaceholder">
             <View style={styles.placeholderIcon}>
@@ -296,9 +297,10 @@ export default function MannequinCanvas({
             )}
           </Animated.View>
         )}
+        </View>
 
         {showDressedActions && !isBusy && (
-          <View style={styles.floatingBar}>
+          <View testID="dressedActionTray" style={styles.actionTray}>
             <View style={styles.comparePill}>
               <Pressable
                 testID="compareBare"
@@ -399,14 +401,18 @@ export default function MannequinCanvas({
 
 const styles = StyleSheet.create({
   wrap: { alignItems: 'center', gap: 10 },
-  photo: {
-    justifyContent: 'center',
-    alignItems: 'center',
+  studioCard: {
     backgroundColor: '#F4F5F7',
     borderRadius: 22,
     overflow: 'hidden',
     borderWidth: 1,
     borderColor: '#E6EBEF',
+  },
+  photo: {
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: '#F4F5F7',
+    overflow: 'hidden',
   },
   loading: {
     backgroundColor: 'rgba(255,255,255,0.88)',
@@ -484,25 +490,22 @@ const styles = StyleSheet.create({
   },
   progressText: { color: '#FFF', fontSize: 13, fontWeight: '600' },
   progressTimer: { color: '#CBD9E4', fontSize: 12, fontWeight: '600' },
-  floatingBar: {
-    position: 'absolute',
-    bottom: 12,
-    left: 12,
-    right: 12,
+  actionTray: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    backgroundColor: '#FFFFFF',
+    borderTopWidth: 1,
+    borderTopColor: '#E6EBEF',
   },
   comparePill: {
     flexDirection: 'row',
-    backgroundColor: 'rgba(255,255,255,0.94)',
+    backgroundColor: '#EDF1F4',
     borderRadius: 999,
     padding: 3,
-    shadowColor: '#0F2434',
-    shadowOpacity: 0.12,
-    shadowRadius: 6,
-    elevation: 2,
   },
   compareOption: {
     paddingHorizontal: 12,
@@ -522,14 +525,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: 'rgba(255,255,255,0.94)',
+    backgroundColor: '#F2F5F7',
     paddingHorizontal: 11,
     paddingVertical: 7,
     borderRadius: 999,
-    shadowColor: '#0F2434',
-    shadowOpacity: 0.12,
-    shadowRadius: 6,
-    elevation: 2,
   },
   actionChipSaved: {
     backgroundColor: '#EAF7F0',

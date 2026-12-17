@@ -459,18 +459,42 @@ export async function renderMultiGarmentOutfit(input: MultiGarmentTryOnRequest) 
   return { ...result, resultUrl, resultImage: resultUrl };
 }
 
-export function consentToPhotoAnalysis(refine = false) {
+function consentText(
+  t: ((key: string, defaultValue: string) => string) | undefined,
+  key: string,
+  fallback: string
+): string {
+  if (!t) return fallback;
+  const translated = t(key, fallback);
+  return translated && translated !== key ? translated : fallback;
+}
+
+export function consentToPhotoAnalysis(
+  _refine = false,
+  t?: (key: string, defaultValue: string) => string
+) {
   return new Promise<MannequinGenderModel | null>((resolve) => {
     Alert.alert(
-      'Choose your 3D model',
-      'Allow AIWardrobe to analyze a photo for visual proportions? Only your fit settings are saved. ' +
-        (refine
-          ? 'OpenRouter will also receive the photo for optional refinement.'
-          : 'The photo is processed in memory on the AIWardrobe server.'),
+      consentText(t, 'mannequinTryOn.photoConsentTitle', 'Choose your 3D model'),
+      consentText(
+        t,
+        'mannequinTryOn.photoConsentBody',
+        'Allow AIWardrobe to analyze a photo for visual proportions? Only your fit settings are saved. The photo is processed in memory on the AIWardrobe server.'
+      ),
       [
-        { text: 'Cancel', style: 'cancel', onPress: () => resolve(null) },
-        { text: 'Male model', onPress: () => resolve('male') },
-        { text: 'Female model', onPress: () => resolve('female') },
+        {
+          text: consentText(t, 'mannequinTryOn.cancel', 'Cancel'),
+          style: 'cancel',
+          onPress: () => resolve(null),
+        },
+        {
+          text: consentText(t, 'mannequinTryOn.maleModel', 'Male model'),
+          onPress: () => resolve('male'),
+        },
+        {
+          text: consentText(t, 'mannequinTryOn.femaleModel', 'Female model'),
+          onPress: () => resolve('female'),
+        },
       ],
       { cancelable: true, onDismiss: () => resolve(null) }
     );

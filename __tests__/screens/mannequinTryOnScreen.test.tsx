@@ -291,7 +291,7 @@ describe('MannequinTryOnScreen', () => {
     expect(ui.getByTestId('mannequinBare').props.source.uri).toContain('f_h2_sh1_wt1_b1');
   });
 
-  it('uses consent and a selected model in Fit tab, defaults to CPU and displays unknowns', async () => {
+  it('uses consent and a selected model in Fit tab, defaults to CPU and displays localized accuracy note', async () => {
     mockedLaunchLibrary.mockResolvedValue({ canceled: false, assets: [{ uri: 'file:///photo.jpg' }] });
     mockedDerive.mockResolvedValue({
       bodySpec: { ...manualSpec('female'), source: 'mediapipe_cpu', unknowns: ['Lower legs cropped'] },
@@ -299,7 +299,11 @@ describe('MannequinTryOnScreen', () => {
     const ui = render(<MannequinTryOnScreen />);
     fireEvent.press(ui.getByTestId('fitTab'));
     fireEvent.press(ui.getByTestId('mannequinUploadPhotoBtn'));
-    await ui.findByText(/Lower legs cropped/);
+    await ui.findByText(/Full-body framing in even lighting improves proportion accuracy\./);
+    expect(ui.queryByText(/Lower legs cropped/)).toBeNull();
+    expect(ui.getByTestId('mannequinUnknownsBanner').props.children).toContain(
+      'Lower-body confidence: low'
+    );
     expect(mockedDerive).toHaveBeenCalledWith(
       expect.objectContaining({
         photoProcessingConsent: true,

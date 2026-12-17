@@ -1,3 +1,4 @@
+import { Alert } from 'react-native';
 import axios from 'axios';
 import * as ImageManipulator from 'expo-image-manipulator';
 import { supabase } from '../../lib/supabase';
@@ -6,6 +7,7 @@ import useBodyProfileStore, {
   selectActiveProfile,
 } from '../../store/bodyProfileStore';
 import {
+  consentToPhotoAnalysis,
   resolveMannequin,
   viewUrls,
   tryOnMessage,
@@ -396,6 +398,47 @@ describe('mannequinService', () => {
 
       const un = tryOnUnavailable(r1, 'offline');
       expect(syntheticFitDisclaimer(un)).toMatch(/never feeds FitEvidence/i);
+    });
+  });
+
+  describe('consentToPhotoAnalysis', () => {
+    it('uses clean English defaults without OpenRouter wording when t is omitted', async () => {
+      const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation((_title, _msg, buttons) => {
+        buttons?.find((b) => b.text === 'Male model')?.onPress?.();
+      });
+
+      const result = await consentToPhotoAnalysis(true);
+
+      expect(result).toBe('male');
+      expect(alertSpy).toHaveBeenCalledTimes(1);
+      const [title, message, buttons] = alertSpy.mock.calls[0];
+      expect(title).toBe('Choose your 3D model');
+      expect(message).not.toMatch(/OpenRouter/i);
+      expect(buttons?.map((b) => b.text)).toEqual(['Cancel', 'Male model', 'Female model']);
+      alertSpy.mockRestore();
+    });
+
+    it('uses localized strings from t when provided', async () => {
+      const translations: Record<string, string> = {
+        'mannequinTryOn.photoConsentTitle': 'Выберите 3D-модель',
+        'mannequinTryOn.photoConsentBody': 'Локализованный текст согласия.',
+        'mannequinTryOn.cancel': 'Отмена',
+        'mannequinTryOn.maleModel': 'Мужская модель',
+        'mannequinTryOn.femaleModel': 'Женская модель',
+      };
+      const t = (key: string, defaultValue?: string) => translations[key] ?? defaultValue ?? key;
+      const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation((_title, _msg, buttons) => {
+        buttons?.find((b) => b.text === 'Женская модель')?.onPress?.();
+      });
+
+      const result = await consentToPhotoAnalysis(false, t);
+
+      expect(result).toBe('female');
+      const [title, message, buttons] = alertSpy.mock.calls[0];
+      expect(title).toBe('Выберите 3D-модель');
+      expect(message).toBe('Локализованный текст согласия.');
+      expect(buttons?.map((b) => b.text)).toEqual(['Отмена', 'Мужская модель', 'Женская модель']);
+      alertSpy.mockRestore();
     });
   });
 });
