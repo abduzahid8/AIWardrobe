@@ -22,6 +22,96 @@ export type { DigitizationStats };
 
 const logger = createLogger('useVideoAnalysis');
 
+export const CLASSIFICATION_PREVIEW_MAX_EDGE = 768;
+
+async function encodeCompactClassificationBase64(
+  sourceUri: string,
+  current: () => boolean,
+  knownWidth?: number,
+  knownHeight?: number,
+): Promise<string> {
+  if (sourceUri.startsWith('data:')) {
+    return sourceUri;
+  }
+
+  if (
+    typeof knownWidth === 'number' &&
+    knownWidth > 0 &&
+    typeof knownHeight === 'number' &&
+    knownHeight > 0 &&
+    Math.max(knownWidth, knownHeight) <= CLASSIFICATION_PREVIEW_MAX_EDGE
+  ) {
+    return FileSystem.readAsStringAsync(sourceUri, { encoding: 'base64' });
+  }
+
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { ImageManipulator, SaveFormat } = require('expo-image-manipulator') as typeof import('expo-image-manipulator');
+    if (typeof ImageManipulator?.manipulate === 'function') {
+      const context = ImageManipulator.manipulate(sourceUri);
+      let rendered: Awaited<ReturnType<typeof context.renderAsync>> | undefined;
+      let temporaryUri: string | undefined;
+      try {
+        if (
+          typeof knownWidth === 'number' &&
+          knownWidth > 0 &&
+          typeof knownHeight === 'number' &&
+          knownHeight > 0
+        ) {
+          if (Math.max(knownWidth, knownHeight) > CLASSIFICATION_PREVIEW_MAX_EDGE) {
+            context.resize(
+              knownWidth >= knownHeight
+                ? { width: CLASSIFICATION_PREVIEW_MAX_EDGE }
+                : { height: CLASSIFICATION_PREVIEW_MAX_EDGE }
+            );
+          }
+          rendered = await context.renderAsync();
+        } else {
+          rendered = await context.renderAsync();
+          if (!current()) return '';
+          if (
+            typeof rendered.width === 'number' &&
+            typeof rendered.height === 'number' &&
+            Math.max(rendered.width, rendered.height) > CLASSIFICATION_PREVIEW_MAX_EDGE
+          ) {
+            const width = rendered.width;
+            const height = rendered.height;
+            rendered.release();
+            rendered = undefined;
+            context.resize(
+              width >= height
+                ? { width: CLASSIFICATION_PREVIEW_MAX_EDGE }
+                : { height: CLASSIFICATION_PREVIEW_MAX_EDGE }
+            );
+            rendered = await context.renderAsync();
+          }
+        }
+        if (!current()) return '';
+        const saved = await rendered.saveAsync({
+          format: SaveFormat.JPEG,
+          compress: 0.85,
+          base64: true,
+        });
+        temporaryUri = saved.uri && saved.uri !== sourceUri ? saved.uri : undefined;
+        if (saved.base64) {
+          return saved.base64;
+        }
+      } finally {
+        rendered?.release();
+        context.release();
+        if (temporaryUri) {
+          await FileSystem.deleteAsync(temporaryUri, { idempotent: true }).catch(() => undefined);
+        }
+      }
+    }
+  } catch {
+    // Fall back to direct base64 read when native ImageManipulator bridge is unavailable (e.g. Jest mocks).
+  }
+
+  if (!current()) return '';
+  return FileSystem.readAsStringAsync(sourceUri, { encoding: 'base64' });
+}
+
 export interface WardrobeDigitizationProgress {
   stage: 'sampling' | 'filtering' | 'analyzing' | 'deduplicating' | 'complete' | string;
   message: string;

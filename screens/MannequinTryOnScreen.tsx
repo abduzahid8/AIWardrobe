@@ -4,6 +4,7 @@ import {
   Alert,
   Pressable,
   ScrollView,
+  ScrollViewInstance,
   StyleSheet,
   Switch,
   Text,
@@ -172,7 +173,7 @@ export default function MannequinTryOnScreen() {
   const [error, setError] = useState('');
   const [saveNotice, setSaveNotice] = useState('');
   const [render, setRender] = useState<{ key: string; data: MultiGarmentTryOnResult }>();
-  const scroll = useRef<ScrollView>(null);
+  const scroll = useRef<ScrollViewInstance>(null);
   const inProgress = useRef(false);
   const autoOpened = useRef(false);
   const latestEdit = useRef(0);
