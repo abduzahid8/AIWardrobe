@@ -4,7 +4,6 @@ import {
   Modal,
   Pressable,
   ScrollView,
-  ScrollViewInstance,
   Share,
   StyleSheet,
   Text,
@@ -17,7 +16,6 @@ import { useRoute, type RouteProp } from '@react-navigation/native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Haptics from 'expo-haptics';
-import * as ImagePicker from 'expo-image-picker';
 import * as MediaLibrary from 'expo-media-library';
 import { useTranslation } from 'react-i18next';
 import { Image as MediaImage } from '../src/components/MediaImage';
@@ -26,13 +24,11 @@ import MannequinFitControls from '../src/components/MannequinFitControls';
 import { useAppNavigation } from '../hooks/useAppNavigation';
 import type { MannequinTryOnInputItem, RootStackParamList } from '../navigation/types';
 import {
-  consentToPhotoAnalysis,
-  deriveMannequinFromPhoto,
   mapCategoryToTryOnSlot,
   renderMultiGarmentOutfit,
   tryOnMessage,
 } from '../src/services/mannequinService';
-import { adjustFit, manualSpec, outfitPasses, toggleGarment, validSpec } from '../src/services/mannequinFit';
+import { coerceMaleSpec, manualSpec, outfitPasses, toggleGarment } from '../src/services/mannequinFit';
 import { saveMannequin, restoreMannequin, syncProfile } from '../src/services/mannequinProfile';
 import { wardrobeMediaReference } from '../src/services/wardrobeMedia';
 import type {
@@ -40,7 +36,6 @@ import type {
   GarmentTryOnInput,
   MultiGarmentTryOnResult,
   TryOnGarmentSlot,
-  TryOnMode,
 } from '../src/types/mannequin';
 import useAuthStore from '../store/auth';
 import useBodyProfileStore, { selectActiveProfile } from '../store/bodyProfileStore';
@@ -48,8 +43,19 @@ import useWardrobeStore from '../store/wardrobeStore';
 import { useSubscriptionGate } from '../src/hooks/useSubscriptionGate';
 
 type Choice = GarmentTryOnInput & { preview: string | number };
+type DockSlot = 'layer' | 'top' | 'bottom' | 'shoes';
 type SourceTab = 'closet' | 'studio';
-type SlotFilter = 'all' | 'top' | 'bottom' | 'layer' | 'dress';
+type UnverifiedSlotPreview = { slot: DockSlot; preview?: string | number; name?: string };
+
+const DOCK_SLOTS: readonly DockSlot[] = ['layer', 'top', 'bottom', 'shoes'];
+const PASS_SEQUENCE: readonly DockSlot[] = ['bottom', 'top', 'layer', 'shoes'];
+
+const DOCK_ICONS: Record<DockSlot, keyof typeof Ionicons.glyphMap> = {
+  layer: 'layers-outline',
+  top: 'shirt-outline',
+  bottom: 'albums-outline',
+  shoes: 'footsteps-outline',
+};
 
 const SUPABASE_WARDROBE_PATH_RE =
   /\/storage\/v1\/(?:object|render\/image)\/(?:authenticated|public|sign)\/wardrobe-images\//i;
@@ -61,7 +67,7 @@ function isVerifiedWardrobeUri(uri: string): boolean {
   return SUPABASE_WARDROBE_PATH_RE.test(uri);
 }
 
-function basic(id: string, name: string, slot: TryOnGarmentSlot, preview: number): Choice {
+function basic(id: string, name: string, slot: DockSlot, preview: number): Choice {
   return {
     id,
     name,
@@ -74,21 +80,48 @@ function basic(id: string, name: string, slot: TryOnGarmentSlot, preview: number
 }
 
 const STUDIO_SAMPLES: Choice[] = [
-  basic('basic_white_tshirt', 'White tee', 'top', require('../assets/images/basic_white_tshirt.png')),
-  basic('basic_brown_pants', 'Brown trousers', 'bottom', require('../assets/images/basic_brown_pants.png')),
-  basic('basic_polo_navy', 'Navy polo', 'top', require('../assets/images/basic_polo_navy.png')),
+  basic('basic_navy_jacket', 'Navy jacket', 'layer', require('../assets/images/basic_navy_jacket.png')),
   basic('basic_cardigan', 'Cardigan', 'layer', require('../assets/images/basic_cardigan.png')),
-  basic(
-    'basic_white_trousers',
-    'Ivory trousers',
-    'bottom',
-    require('../assets/images/basic_white_trousers.png')
-  ),
-  basic('basic_sweater', 'Sweater', 'top', require('../assets/images/basic_sweater.png')),
   basic('basic_zip_hoodie', 'Zip hoodie', 'layer', require('../assets/images/basic_zip_hoodie.png')),
-  basic('basic_polo_argyle', 'Argyle polo', 'top', require('../assets/images/basic_polo_argyle.png')),
+  basic('basic_white_tshirt', 'White tee', 'top', require('../assets/images/basic_white_tshirt.png')),
+  basic('basic_polo_navy', 'Navy polo', 'top', require('../assets/images/basic_polo_navy.png')),
   basic('basic_polo_brown', 'Brown polo', 'top', require('../assets/images/basic_polo_brown.png')),
+  basic('basic_polo_argyle', 'Argyle polo', 'top', require('../assets/images/basic_polo_argyle.png')),
+  basic('basic_sweater', 'Sweater', 'top', require('../assets/images/basic_sweater.png')),
+  basic('basic_brown_pants', 'Brown trousers', 'bottom', require('../assets/images/basic_brown_pants.png')),
+  basic('basic_white_trousers', 'Ivory trousers', 'bottom', require('../assets/images/basic_white_trousers.png')),
+  basic('basic_brown_loafers', 'Brown loafers', 'shoes', require('../assets/images/basic_brown_loafers.png')),
+  basic('basic_grey_loafers', 'Grey loafers', 'shoes', require('../assets/images/basic_grey_loafers.png')),
+  basic('basic_white_sneakers', 'White sneakers', 'shoes', require('../assets/images/basic_white_sneakers.png')),
 ];
+
+const DEFAULT_STUDIO_KIT_IDS: Record<DockSlot, string> = {
+  layer: 'basic_navy_jacket',
+  top: 'basic_white_tshirt',
+  bottom: 'basic_brown_pants',
+  shoes: 'basic_brown_loafers',
+};
+
+function defaultBasicForSlot(slot: DockSlot): Choice | undefined {
+  return STUDIO_SAMPLES.find((s) => s.id === DEFAULT_STUDIO_KIT_IDS[slot]);
+}
+
+function withDefaultComplements(verified: Choice[], hasUnverified: boolean): Choice[] {
+  const passes = outfitPasses(verified);
+  if (hasUnverified) return passes;
+  if (passes.some((p) => p.slot === 'dress')) return passes;
+  if (passes.length >= 2) return passes;
+
+  const filledSlots = new Set(passes.map((p) => p.slot));
+  const next = [...passes];
+  for (const slot of DOCK_SLOTS) {
+    if (!filledSlots.has(slot)) {
+      const fallback = defaultBasicForSlot(slot);
+      if (fallback) next.push(fallback);
+    }
+  }
+  return outfitPasses(next);
+}
 
 function resolveInitialItemImage(item: MannequinTryOnInputItem): string | number | undefined {
   const candidates = [item.imageUrl, item.thumbnailUrl, item.image];
@@ -141,12 +174,15 @@ function resolveSlotForInputItem(item: MannequinTryOnInputItem): TryOnGarmentSlo
   );
 }
 
-function toVerifiedChoice(item: MannequinTryOnInputItem, source?: 'user' | 'catalog'): {
+function toVerifiedChoice(
+  item: MannequinTryOnInputItem,
+  source?: 'user' | 'catalog'
+): {
   choice?: Choice;
-  unverifiedShop?: boolean;
+  unverified?: UnverifiedSlotPreview;
 } {
   const slot = resolveSlotForInputItem(item);
-  if (slot === 'shoes' || slot === 'accessory') return {};
+  if (slot === 'accessory') return {};
   const preview = resolveInitialItemImage(item);
   if (typeof preview === 'number') {
     const sample = STUDIO_SAMPLES.find((g) => g.preview === preview);
@@ -170,13 +206,15 @@ function toVerifiedChoice(item: MannequinTryOnInputItem, source?: 'user' | 'cata
       },
     };
   }
-  // Unverified third-party shop catalog URL: never pre-select or send to Worker.
-  return { unverifiedShop: true };
+  if (slot === 'layer' || slot === 'top' || slot === 'bottom' || slot === 'shoes') {
+    return { unverified: { slot, preview, name: item.name } };
+  }
+  return {};
 }
 
 function parseRouteItems(params: RootStackParamList['MannequinTryOn']) {
   const verified: Choice[] = [];
-  let hasUnverifiedShop = false;
+  const unverifiedBySlot: Partial<Record<DockSlot, UnverifiedSlotPreview>> = {};
 
   for (const g of params?.initialGarments ?? []) {
     const basicSample = STUDIO_SAMPLES.find((s) => s.imageUri === g.imageUri);
@@ -186,19 +224,21 @@ function parseRouteItems(params: RootStackParamList['MannequinTryOn']) {
     }
     const res = toVerifiedChoice({ ...g, imageUrl: g.imageUri }, g.source);
     if (res.choice) verified.push(res.choice);
-    if (res.unverifiedShop) hasUnverifiedShop = true;
+    if (res.unverified) unverifiedBySlot[res.unverified.slot] = res.unverified;
   }
 
   for (const item of params?.initialItems ?? []) {
     const res = toVerifiedChoice(item);
     if (res.choice) verified.push(res.choice);
-    if (res.unverifiedShop) hasUnverifiedShop = true;
+    if (res.unverified) unverifiedBySlot[res.unverified.slot] = res.unverified;
   }
 
-  return { verified, hasUnverifiedShop };
+  return {
+    verified,
+    unverifiedBySlot,
+    hasRouteItems: (params?.initialItems?.length ?? 0) + (params?.initialGarments?.length ?? 0) > 0,
+  };
 }
-
-const slotFilters: SlotFilter[] = ['all', 'top', 'bottom', 'layer', 'dress'];
 
 export default function MannequinTryOnScreen() {
   const { t } = useTranslation();
@@ -217,7 +257,7 @@ export default function MannequinTryOnScreen() {
       manualSpec('male', profile?.bodyType, profile?.heightConfirmed ? profile.height.valueCm : undefined),
     [profile?.bodyType, profile?.heightConfirmed, profile?.height.valueCm]
   );
-  const spec = validSpec(profile?.mannequinSpec) ? profile.mannequinSpec : defaults;
+  const spec = coerceMaleSpec(profile?.mannequinSpec) ?? defaults;
 
   const routeParsed = useMemo(() => parseRouteItems(params), [params]);
   const closetChoices = useMemo(() => {
@@ -252,16 +292,18 @@ export default function MannequinTryOnScreen() {
     [t]
   );
 
-  const [tryOnMode, setTryOnMode] = useState<TryOnMode>('studio');
-  const [personPhotoUri, setPersonPhotoUri] = useState<string | null>(null);
-  const [pieces, setPieces] = useState<Choice[]>(() => outfitPasses(routeParsed.verified));
-  const [single, setSingle] = useState(false);
-  const [tab, setTab] = useState<'outfit' | 'fit'>('outfit');
+  const [unverifiedBySlot, setUnverifiedBySlot] = useState<Partial<Record<DockSlot, UnverifiedSlotPreview>>>(
+    () => routeParsed.unverifiedBySlot
+  );
+  const [pieces, setPieces] = useState<Choice[]>(() =>
+    withDefaultComplements(routeParsed.verified, Object.keys(routeParsed.unverifiedBySlot).length > 0)
+  );
+  const [pickerSlot, setPickerSlot] = useState<DockSlot | null>(null);
+  const [fitModalVisible, setFitModalVisible] = useState(false);
   const [sourceTab, setSourceTab] = useState<SourceTab>(() =>
     closetChoices.length > 0 ? 'closet' : 'studio'
   );
-  const [slotFilter, setSlotFilter] = useState<SlotFilter>('all');
-  const [busyMode, setBusyMode] = useState<'drape' | 'derive' | null>(null);
+  const [isBusy, setIsBusy] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [error, setError] = useState('');
   const [saveNotice, setSaveNotice] = useState('');
@@ -269,21 +311,22 @@ export default function MannequinTryOnScreen() {
   const [savedUrl, setSavedUrl] = useState('');
   const [isSavingLook, setIsSavingLook] = useState(false);
   const [isSharingLook, setIsSharingLook] = useState(false);
-  const [consentPrompt, setConsentPrompt] = useState<'studio' | 'personal' | null>(null);
+  const [consentOpen, setConsentOpen] = useState(false);
 
-  const scroll = useRef<ScrollViewInstance>(null);
   const inProgress = useRef(false);
-  const autoOpened = useRef(false);
+  const autoDrapedRef = useRef(false);
   const latestEdit = useRef(0);
   const consentResolver = useRef<((accepted: boolean) => void) | null>(null);
   const cachedShareFile = useRef<{ url: string; localUri: string } | null>(null);
 
   useEffect(() => {
-    setPieces(outfitPasses(routeParsed.verified));
-    setSingle(false);
+    const hasUnverified = Object.keys(routeParsed.unverifiedBySlot).length > 0;
+    setUnverifiedBySlot(routeParsed.unverifiedBySlot);
+    setPieces(withDefaultComplements(routeParsed.verified, hasUnverified));
     setRender(undefined);
     setError('');
-  }, [routeParsed.verified, userId]);
+    autoDrapedRef.current = false;
+  }, [routeParsed, userId]);
 
   useEffect(() => {
     if (closetChoices.length > 0 && routeParsed.verified.every((v) => v.source === 'user')) {
@@ -294,13 +337,13 @@ export default function MannequinTryOnScreen() {
   }, [closetChoices.length, routeParsed.verified]);
 
   useEffect(() => {
-    if (userId && !validSpec(profile?.mannequinSpec)) {
+    if (userId && !coerceMaleSpec(profile?.mannequinSpec)) {
       void restoreMannequin(userId).catch(() => undefined);
     }
   }, [userId, profile?.mannequinSpec]);
 
   useEffect(() => {
-    if (!busyMode) {
+    if (!isBusy) {
       setElapsedSeconds(0);
       return;
     }
@@ -308,15 +351,22 @@ export default function MannequinTryOnScreen() {
       setElapsedSeconds((sec) => sec + 1);
     }, 1000);
     return () => clearInterval(timer);
-  }, [busyMode]);
+  }, [isBusy]);
 
-  const busyLabel = useMemo(() => {
-    if (!busyMode) return '';
-    if (busyMode === 'derive') return t('mannequinTryOn.stages.analyzing');
-    if (elapsedSeconds < 4) return t('mannequinTryOn.stages.preparing');
-    if (elapsedSeconds < 12) return t('mannequinTryOn.stages.styling');
-    return t('mannequinTryOn.stages.finishing');
-  }, [busyMode, elapsedSeconds, t]);
+  const activePassSlot = useMemo<DockSlot | null>(() => {
+    if (!isBusy) return null;
+    const filledOrder = PASS_SEQUENCE.filter((slot) => pieces.some((p) => p.slot === slot));
+    if (!filledOrder.length) return null;
+    const idx = Math.min(filledOrder.length - 1, Math.floor(elapsedSeconds / 3));
+    return filledOrder[idx] ?? null;
+  }, [isBusy, pieces, elapsedSeconds]);
+
+  const completedPassSlots = useMemo(() => {
+    if (!isBusy) return new Set<DockSlot>();
+    const filledOrder = PASS_SEQUENCE.filter((slot) => pieces.some((p) => p.slot === slot));
+    const idx = Math.min(filledOrder.length - 1, Math.floor(elapsedSeconds / 3));
+    return new Set(filledOrder.slice(0, idx));
+  }, [isBusy, pieces, elapsedSeconds]);
 
   const apply = useCallback(
     (next: BodySpec3D) => {
@@ -343,146 +393,88 @@ export default function MannequinTryOnScreen() {
     [userId, t]
   );
 
-  const ensureTryOnConsent = useCallback(
-    async (mode: TryOnMode): Promise<boolean> => {
-      if (!userId) return false;
-      const storageKey =
-        mode === 'personal' ? `tryon_personal_consent_v1_${userId}` : `tryon_consent_v1_${userId}`;
+  const ensureTryOnConsent = useCallback(async (): Promise<boolean> => {
+    if (!userId) return false;
+    const storageKey = `tryon_consent_v1_${userId}`;
+    try {
+      const stored = await AsyncStorage.getItem(storageKey);
+      if (stored === 'true') return true;
+    } catch {
+      // Proceed to explicit prompt if storage read fails.
+    }
+    const accepted = await new Promise<boolean>((resolve) => {
+      consentResolver.current = resolve;
+      setConsentOpen(true);
+    });
+    if (accepted) {
       try {
-        const stored = await AsyncStorage.getItem(storageKey);
-        if (stored === 'true') return true;
+        await AsyncStorage.setItem(storageKey, 'true');
       } catch {
-        // Proceed to explicit prompt if storage read fails.
+        // Non-fatal; user explicitly consented for this session.
       }
-      const accepted = await new Promise<boolean>((resolve) => {
-        consentResolver.current = resolve;
-        setConsentPrompt(mode);
-      });
-      if (accepted) {
-        try {
-          await AsyncStorage.setItem(storageKey, 'true');
-        } catch {
-          // Non-fatal; user explicitly consented for this session.
-        }
-      }
-      return accepted;
-    },
-    [userId]
-  );
+    }
+    return accepted;
+  }, [userId]);
 
   const resolveConsent = useCallback((accepted: boolean) => {
-    setConsentPrompt(null);
+    setConsentOpen(false);
     consentResolver.current?.(accepted);
     consentResolver.current = null;
   }, []);
 
-  const pickPersonalPhoto = useCallback(
-    async (camera = false) => {
-      if (inProgress.current) return;
-      inProgress.current = true;
-      try {
-        if (camera && !(await ImagePicker.requestCameraPermissionsAsync()).granted) {
-          setError(t('mannequinTryOn.cameraPermission'));
-          return;
-        }
-        const launch = camera ? ImagePicker.launchCameraAsync : ImagePicker.launchImageLibraryAsync;
-        const photo = await launch({ mediaTypes: ['images'], quality: 0.9 });
-        if (photo.canceled || !photo.assets[0]?.uri) return;
-        setPersonPhotoUri(photo.assets[0].uri);
-        setTryOnMode('personal');
-        setRender(undefined);
-        setError('');
-      } catch (e) {
-        setError(tryOnMessage(e, t));
-      } finally {
-        inProgress.current = false;
-      }
-    },
-    [t]
-  );
-
-  const analyzePhotoForFit = useCallback(
-    async (camera = false) => {
-      if (inProgress.current) return;
-      inProgress.current = true;
-      try {
-        const genderModel = await consentToPhotoAnalysis(false, t);
-        if (!genderModel) return;
-        if (camera && !(await ImagePicker.requestCameraPermissionsAsync()).granted) {
-          setError(t('mannequinTryOn.cameraPermission'));
-          return;
-        }
-        const launch = camera ? ImagePicker.launchCameraAsync : ImagePicker.launchImageLibraryAsync;
-        const photo = await launch({ mediaTypes: ['images'], quality: 0.9 });
-        if (photo.canceled || !photo.assets[0]?.uri) return;
-        setError('');
-        setBusyMode('derive');
-        const { bodySpec } = await deriveMannequinFromPhoto({
-          photoUri: photo.assets[0].uri,
-          genderModel,
-          heightCm: profile?.heightConfirmed ? profile.height.valueCm : undefined,
-          photoProcessingConsent: true,
-          useVlmRefinement: false,
-        });
-        apply(bodySpec);
-        setTab('fit');
-        scroll.current?.scrollTo({ y: 0 });
-      } catch (e) {
-        setError(tryOnMessage(e, t));
-      } finally {
-        inProgress.current = false;
-        setBusyMode(null);
-      }
-    },
-    [profile?.heightConfirmed, profile?.height.valueCm, apply, t]
-  );
-
-  useEffect(() => {
-    if (params?.autoOpenPhotoPicker && !autoOpened.current) {
-      autoOpened.current = true;
-      void analyzePhotoForFit();
-    }
-  }, [params?.autoOpenPhotoPicker, analyzePhotoForFit]);
-
   const key = JSON.stringify([
     userId,
-    tryOnMode,
-    tryOnMode === 'personal' ? personPhotoUri : spec.mannequinBucketId,
+    spec.mannequinBucketId,
     pieces.map((g) => [g.id, g.slot, g.source, g.imageUri]),
   ]);
   const result = render?.key === key ? render.data : null;
 
-  const drape = async () => {
-    if (inProgress.current || !pieces.length || !requireFeature('tryOns')) return;
-    if (tryOnMode === 'personal' && !personPhotoUri) {
-      void pickPersonalPhoto(false);
+  const drape = useCallback(
+    async (overridePieces?: Choice[]) => {
+      const targetPieces = overridePieces ?? pieces;
+      if (inProgress.current || !targetPieces.length || !requireFeature('tryOns')) return;
+      inProgress.current = true;
+      try {
+        const allowed = await ensureTryOnConsent();
+        if (!allowed || useAuthStore.getState().user?.id !== userId) return;
+        setIsBusy(true);
+        setError('');
+        const data = await renderMultiGarmentOutfit({
+          mannequinSpec: spec,
+          photoProcessingConsent: true,
+          garments: targetPieces,
+        });
+        setRender({ key, data });
+        setSavedUrl('');
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
+      } catch (e) {
+        setError(tryOnMessage(e, t));
+      } finally {
+        inProgress.current = false;
+        setIsBusy(false);
+      }
+    },
+    [pieces, requireFeature, ensureTryOnConsent, userId, spec, key, t]
+  );
+
+  // Auto-drape on mount when opened with a multi-item look containing >= 1 runnable item and prior consent
+  useEffect(() => {
+    if (autoDrapedRef.current || !routeParsed.hasRouteItems || routeParsed.verified.length === 0 || !userId) {
       return;
     }
-    inProgress.current = true;
-    try {
-      const allowed = await ensureTryOnConsent(tryOnMode);
-      if (!allowed || useAuthStore.getState().user?.id !== userId) return;
-      setBusyMode('drape');
-      setError('');
-      scroll.current?.scrollTo({ y: 0 });
-      const data = await renderMultiGarmentOutfit({
-        mannequinSpec: spec,
-        mode: tryOnMode,
-        personPhotoUri: tryOnMode === 'personal' ? personPhotoUri || undefined : undefined,
-        photoProcessingConsent: true,
-        garments: pieces,
-      });
-      setRender({ key, data });
-      setSavedUrl('');
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
-      scroll.current?.scrollTo({ y: 0 });
-    } catch (e) {
-      setError(tryOnMessage(e, t));
-    } finally {
-      inProgress.current = false;
-      setBusyMode(null);
-    }
-  };
+    let cancelled = false;
+    void AsyncStorage.getItem(`tryon_consent_v1_${userId}`)
+      .then((stored) => {
+        if (!cancelled && stored === 'true' && !autoDrapedRef.current && !inProgress.current) {
+          autoDrapedRef.current = true;
+          void drape();
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [routeParsed.hasRouteItems, routeParsed.verified.length, userId, drape]);
 
   const downloadResultToCache = useCallback(
     async (url: string): Promise<string> => {
@@ -534,360 +526,194 @@ export default function MannequinTryOnScreen() {
     }
   }, [result?.resultUrl, isSharingLook, downloadResultToCache, t]);
 
-  function change(items: Choice[]) {
-    setPieces(items);
+  const changePieces = useCallback((next: Choice[]) => {
+    setPieces(next);
     setRender(undefined);
     setError('');
-  }
+  }, []);
 
-  const activeSourceList = useMemo(() => {
+  const handleMatchUnverified = useCallback(() => {
+    const next = [...pieces];
+    const remainingUnverified: Partial<Record<DockSlot, UnverifiedSlotPreview>> = {};
+    for (const slot of DOCK_SLOTS) {
+      if (!unverifiedBySlot[slot]) continue;
+      if (next.some((p) => p.slot === slot)) continue;
+      const closetMatch = closetChoices.find((c) => c.slot === slot);
+      const studioMatch = defaultBasicForSlot(slot);
+      const match = closetMatch ?? studioMatch;
+      if (match) {
+        next.push(match);
+      } else {
+        remainingUnverified[slot] = unverifiedBySlot[slot];
+      }
+    }
+    setUnverifiedBySlot(remainingUnverified);
+    changePieces(outfitPasses(next));
+  }, [pieces, unverifiedBySlot, closetChoices, changePieces]);
+
+  const pickerChoices = useMemo(() => {
+    if (!pickerSlot) return [];
     const base = sourceTab === 'closet' ? closetChoices : localizedSamples;
-    if (slotFilter === 'all') return base;
-    return base.filter((item) => item.slot === slotFilter);
-  }, [sourceTab, closetChoices, localizedSamples, slotFilter]);
+    return base.filter((item) => item.slot === pickerSlot);
+  }, [pickerSlot, sourceTab, closetChoices, localizedSamples]);
 
-  const editing = tab === 'fit';
-  const heroWidth = width - 32;
-  const heroMaxHeight = Math.min(Math.round(height * 0.46), Math.round(heroWidth * 1.25));
-  const canvasHeight = editing ? Math.round(heroMaxHeight * 0.72) : heroMaxHeight;
-  const canvasWidth = editing ? Math.round((canvasHeight * 3) / 4) : heroWidth;
-  const busy = !!busyMode;
+  const hasUnverifiedSlots = useMemo(
+    () => DOCK_SLOTS.some((slot) => !!unverifiedBySlot[slot] && !pieces.some((p) => p.slot === slot)),
+    [unverifiedBySlot, pieces]
+  );
 
-  const ctaLabel =
-    busyLabel ||
-    (tab === 'fit'
-      ? t('mannequinTryOn.chooseOutfit')
-      : single
-        ? t('mannequinTryOn.drapeItem')
-        : t('mannequinTryOn.drapeOutfit'));
+  // Zero-scroll hero geometry targeting ~62-66% viewport height on 393x852
+  const stageWidth = Math.max(280, width - 24);
+  const stageHeight = Math.round(Math.min(height * 0.63, Math.max(360, height - 292)));
 
   return (
     <SafeAreaView style={s.root}>
+      {/* Top Bar (44pt) */}
       <View style={s.header}>
         <Pressable
           testID="mannequinBackBtn"
           accessibilityLabel={t('mannequinTryOn.back')}
           accessibilityRole="button"
-          style={s.icon}
+          style={s.iconBtn}
           onPress={() => (nav.canGoBack() ? nav.goBack() : nav.navigate('BodyProfile'))}
         >
-          <Ionicons name="chevron-back" size={23} color="#152D40" />
+          <Ionicons name="chevron-back" size={22} color="#102A40" />
         </Pressable>
-        <Text style={s.title}>{t('mannequinTryOn.screenTitle')}</Text>
+
+        <Text style={s.title} numberOfLines={1}>
+          {t('mannequinTryOn.screenTitle')}
+        </Text>
+
         <Pressable
-          testID="mannequinBodyProfileBtn"
-          accessibilityLabel={t('mannequinTryOn.bodyProfile')}
+          testID="mannequinFitBtn"
+          accessibilityLabel={t('mannequinTryOn.tabs.fit')}
           accessibilityRole="button"
-          style={s.icon}
-          onPress={() => nav.navigate('BodyProfile')}
+          style={s.iconBtn}
+          onPress={() => setFitModalVisible(true)}
         >
-          <Ionicons name="person-outline" size={21} color="#152D40" />
+          <Ionicons name="options-outline" size={20} color="#102A40" />
         </Pressable>
       </View>
 
-      <ScrollView ref={scroll} contentContainerStyle={s.content}>
-        <View style={s.modeRow}>
-          <View style={s.modeSwitcher}>
-            <Pressable
-              testID="modeStudioBtn"
-              accessibilityRole="button"
-              accessibilityState={{ selected: tryOnMode === 'studio' }}
-              style={[s.modePill, tryOnMode === 'studio' && s.modePillActive]}
-              onPress={() => {
-                setTryOnMode('studio');
-                setRender(undefined);
-                setError('');
-              }}
-            >
-              <Text
-                numberOfLines={1}
-                style={[s.modePillText, tryOnMode === 'studio' && s.modePillTextActive]}
-              >
-                {t('mannequinTryOn.modeStudio')}
-              </Text>
-            </Pressable>
-            <Pressable
-              testID="modePersonalBtn"
-              accessibilityRole="button"
-              accessibilityState={{ selected: tryOnMode === 'personal' }}
-              style={[s.modePill, tryOnMode === 'personal' && s.modePillActive]}
-              onPress={() => {
-                setTryOnMode('personal');
-                setTab('outfit');
-                setRender(undefined);
-                setError('');
-              }}
-            >
-              <Text
-                numberOfLines={1}
-                style={[s.modePillText, tryOnMode === 'personal' && s.modePillTextActive]}
-              >
-                {t('mannequinTryOn.modePersonal')}
-              </Text>
-            </Pressable>
-          </View>
-
-          {tryOnMode === 'studio' ? (
-            <View style={s.genderToggle}>
-              {(['male', 'female'] as const).map((g) => (
-                <Pressable
-                  key={g}
-                  testID={`quickModel-${g}`}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: spec.genderModel === g }}
-                  style={[s.genderChip, spec.genderModel === g && s.genderChipActive]}
-                  onPress={() => apply(adjustFit(spec, { genderModel: g }))}
-                >
-                  <Text
-                    numberOfLines={1}
-                    style={[s.genderText, spec.genderModel === g && s.genderTextActive]}
-                  >
-                    {t(`mannequinTryOn.${g}`)}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-          ) : (
-            <View style={s.genderToggle}>
-              <Pressable
-                testID="personalPickPhotoBtn"
-                style={s.genderChip}
-                onPress={() => void pickPersonalPhoto(false)}
-              >
-                <Text style={s.genderText}>
-                  {personPhotoUri ? t('mannequinTryOn.changePhoto') : t('mannequinTryOn.choosePhoto')}
-                </Text>
-              </Pressable>
-            </View>
-          )}
-        </View>
-
+      {/* Main Zero-Scroll Atelier Body */}
+      <View style={s.main}>
         <MannequinCanvas
           testID="mannequin-tryon-canvas"
           mannequinSpec={spec}
-          mode={tryOnMode}
-          personPhotoUri={personPhotoUri}
-          compositeUri={editing ? null : result?.resultUrl}
-          width={canvasWidth}
-          height={canvasHeight}
-          prefetchFit={tab === 'fit'}
-          isBusy={busy}
-          busyLabel={busyLabel}
+          compositeUri={result?.resultUrl}
+          width={stageWidth}
+          height={stageHeight}
+          prefetchFit={fitModalVisible}
+          isBusy={isBusy}
           elapsedSeconds={elapsedSeconds}
           isSaving={isSavingLook}
           isSaved={!!result?.resultUrl && savedUrl === result.resultUrl}
           isSharing={isSharingLook}
           onSaveLook={() => void handleSaveLook()}
           onShareLook={() => void handleShareLook()}
-          onPickPhoto={() => void pickPersonalPhoto(false)}
-          onTakePhoto={() => void pickPersonalPhoto(true)}
         />
 
-        <View style={s.tabs}>
-          {(['outfit', 'fit'] as const).map((keyName) => (
+        {/* Compact 1-tap Match pill when unverified third-party shop items are present */}
+        {hasUnverifiedSlots && (
+          <View style={s.matchRow}>
             <Pressable
-              key={keyName}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: tab === keyName }}
-              testID={keyName === 'outfit' ? 'outfitTab' : 'fitTab'}
-              onPress={() => {
-                setTab(keyName);
-                scroll.current?.scrollTo({ y: 0 });
-              }}
-              style={[s.tab, tab === keyName && s.underline]}
+              testID="matchUnverifiedBtn"
+              accessibilityRole="button"
+              style={s.matchPill}
+              onPress={handleMatchUnverified}
             >
-              <Text style={[s.heading, tab !== keyName && s.muted]}>
-                {t(`mannequinTryOn.tabs.${keyName}`)}
-              </Text>
+              <Ionicons name="sparkles-outline" size={14} color="#122F45" />
+              <Text style={s.matchPillText}>{t('mannequinTryOn.matchAction')}</Text>
             </Pressable>
-          ))}
-        </View>
+          </View>
+        )}
 
-        <View pointerEvents={busy ? 'none' : 'auto'} style={s.section}>
-          {tab === 'fit' ? (
-            <>
-              <MannequinFitControls
-                spec={spec}
-                onChange={apply}
-                busy={busy}
-                onAnalyzePhoto={() => void analyzePhotoForFit(false)}
-                onAnalyzeCamera={() => void analyzePhotoForFit(true)}
-              />
-              {!!saveNotice && (
-                <Pressable onPress={() => nav.navigate('BodyProfile')}>
-                  <Text style={s.link}>{saveNotice}</Text>
-                </Pressable>
-              )}
-              {spec.source !== 'manual' && (
-                <Text testID="mannequinUnknownsBanner" style={s.note}>
-                  {t('mannequinTryOn.fit.lowerBodyConfidence', {
-                    level: t(
-                      spec.confidence.lowerBody === 'high'
-                        ? 'mannequinTryOn.confidenceHigh'
-                        : spec.confidence.lowerBody === 'medium'
-                          ? 'mannequinTryOn.confidenceMedium'
-                          : 'mannequinTryOn.confidenceLow'
-                    ),
-                  })}
-                  {spec.unknowns.length ? '\n' + t('mannequinTryOn.fitAccuracyNote') : ''}
-                </Text>
-              )}
-            </>
-          ) : (
-            <>
-              {routeParsed.hasUnverifiedShop && (
-                <View style={s.banner} testID="shopRightsBanner">
-                  <Ionicons name="information-circle-outline" size={18} color="#173A55" />
-                  <View style={s.bannerBody}>
-                    <Text style={s.bannerText}>{t('mannequinTryOn.shopRightsBanner')}</Text>
-                    <View style={s.bannerActions}>
-                      <Pressable
-                        style={s.bannerBtn}
-                        onPress={() => setSourceTab('closet')}
-                      >
-                        <Text style={s.bannerBtnText}>{t('mannequinTryOn.jumpToCloset')}</Text>
-                      </Pressable>
-                      <Pressable
-                        style={s.bannerBtn}
-                        onPress={() => setSourceTab('studio')}
-                      >
-                        <Text style={s.bannerBtnText}>{t('mannequinTryOn.jumpToStudio')}</Text>
-                      </Pressable>
-                    </View>
-                  </View>
-                </View>
-              )}
+        {/* 4-Slot Visual Outfit Dock (84pt) */}
+        <View style={s.dock} testID="outfitDock">
+          {DOCK_SLOTS.map((slot) => {
+            const item = pieces.find((p) => p.slot === slot);
+            const unverified = !item ? unverifiedBySlot[slot] : undefined;
+            const isSlotActive = isBusy && activePassSlot === slot;
+            const isSlotDone = isBusy && completedPassSlots.has(slot);
+            const isSlotDimmed = isBusy && !isSlotActive && !isSlotDone;
 
-              <View style={s.between}>
-                <View style={s.segment}>
-                  {(['closet', 'studio'] as const).map((src) => (
-                    <Pressable
-                      key={src}
-                      testID={src === 'closet' ? 'sourceClosetTab' : 'sourceStudioTab'}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: sourceTab === src }}
-                      style={[s.mode, sourceTab === src && s.modeActive]}
-                      onPress={() => setSourceTab(src)}
-                    >
-                      <Text style={s.label}>{t(`mannequinTryOn.sources.${src}`)}</Text>
-                    </Pressable>
-                  ))}
-                </View>
-
-                <View style={s.rightTools}>
-                  <View style={s.segment}>
-                    {[true, false].map((isSingle) => (
+            return (
+              <Pressable
+                key={slot}
+                testID={`outfitSlot-${slot}`}
+                accessibilityRole="button"
+                disabled={isBusy}
+                onPress={() => {
+                  setSourceTab(item?.source === 'user' || (!item && closetChoices.length > 0) ? 'closet' : 'studio');
+                  setPickerSlot(slot);
+                }}
+                style={[
+                  s.dockTile,
+                  item && s.dockTileFilled,
+                  isSlotActive && s.dockTilePulse,
+                  isSlotDimmed && s.dockTileDimmed,
+                ]}
+              >
+                {item ? (
+                  <>
+                    <MediaImage
+                      style={s.dockThumb}
+                      source={typeof item.preview === 'string' ? { uri: item.preview } : item.preview}
+                      resizeMode="contain"
+                    />
+                    {!isBusy && (
                       <Pressable
-                        key={String(isSingle)}
-                        testID={isSingle ? 'singleMode' : 'multiMode'}
-                        accessibilityRole="button"
-                        accessibilityState={{ selected: single === isSingle }}
-                        style={[s.modeCompact, single === isSingle && s.modeActive]}
-                        onPress={() => {
-                          setSingle(isSingle);
-                          if (isSingle) change(pieces.slice(-1));
+                        testID={`clearSlot-${slot}`}
+                        hitSlop={8}
+                        style={s.dockClear}
+                        onPress={(e) => {
+                          e?.stopPropagation?.();
+                          changePieces(pieces.filter((p) => p.id !== item.id));
                         }}
                       >
-                        <Text style={s.labelSmall}>
-                          {isSingle ? t('mannequinTryOn.singleItem') : t('mannequinTryOn.multiOutfit')}
-                        </Text>
+                        <Ionicons name="close" size={11} color="#FFFFFF" />
                       </Pressable>
-                    ))}
-                  </View>
-                  <Pressable testID="mannequinClearAllBtn" onPress={() => change([])} hitSlop={10}>
-                    <Text style={s.link}>{t('mannequinTryOn.clear')}</Text>
-                  </Pressable>
-                </View>
-              </View>
-
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.filterRow}>
-                {slotFilters.map((slot) => (
-                  <Pressable
-                    key={slot}
-                    testID={`slotFilter-${slot}`}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: slotFilter === slot }}
-                    style={[s.filterPill, slotFilter === slot && s.filterPillActive]}
-                    onPress={() => setSlotFilter(slot)}
-                  >
-                    <Text style={[s.filterText, slotFilter === slot && s.filterTextActive]}>
-                      {t(`mannequinTryOn.filters.${slot}`)}
-                    </Text>
-                  </Pressable>
-                ))}
-              </ScrollView>
-
-              {activeSourceList.length > 0 ? (
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.rail}>
-                  {activeSourceList.map((item) => {
-                    const selected = pieces.some((p) => p.id === item.id);
-                    return (
-                      <Pressable
-                        key={item.id}
-                        testID={'mannequinPickGarment-' + item.id}
-                        accessibilityRole="button"
-                        accessibilityState={{ selected }}
-                        style={s.choice}
-                        onPress={() => change(toggleGarment(pieces, item, single))}
-                      >
-                        <View style={[s.tile, selected && s.chosen]}>
-                          <MediaImage
-                            style={s.thumb}
-                            source={typeof item.preview === 'string' ? { uri: item.preview } : item.preview}
-                            resizeMode="contain"
-                          />
-                          {selected && (
-                            <View style={s.check}>
-                              <Ionicons name="checkmark" size={15} color="#FFF" />
-                            </View>
-                          )}
-                        </View>
-                        <Text style={s.itemName} numberOfLines={2}>
-                          {item.name}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
-              ) : (
-                <View style={s.emptyBox}>
-                  <Text style={s.note}>
-                    {sourceTab === 'closet' && closetChoices.length === 0
-                      ? t('mannequinTryOn.emptyCloset')
-                      : t('mannequinTryOn.emptyFilter')}
-                  </Text>
-                </View>
-              )}
-
-              <View style={s.chips} testID="mannequinActiveGarmentChips">
-                {pieces.length ? (
-                  pieces.map((item) => (
-                    <Pressable
-                      key={item.id}
-                      style={s.chip}
-                      testID={'mannequinActiveChip-' + item.slot}
-                      onPress={() => change(pieces.filter((g) => g.id !== item.id))}
-                    >
-                      <Text numberOfLines={1} style={s.label}>
-                        {item.name} ×
-                      </Text>
-                    </Pressable>
-                  ))
+                    )}
+                    {isSlotDone && (
+                      <View style={s.dockDoneBadge}>
+                        <Ionicons name="checkmark" size={11} color="#FFFFFF" />
+                      </View>
+                    )}
+                  </>
+                ) : unverified ? (
+                  <>
+                    {unverified.preview ? (
+                      <MediaImage
+                        style={[s.dockThumb, s.dockThumbDimmed]}
+                        source={
+                          typeof unverified.preview === 'string'
+                            ? { uri: unverified.preview }
+                            : unverified.preview
+                        }
+                        resizeMode="contain"
+                      />
+                    ) : (
+                      <Ionicons name={DOCK_ICONS[slot]} size={22} color="#8A9BA8" />
+                    )}
+                    <View style={s.swapBadge}>
+                      <Text style={s.swapBadgeText}>{t('mannequinTryOn.swapBadge')}</Text>
+                    </View>
+                  </>
                 ) : (
-                  <Text style={s.note}>{t('mannequinTryOn.pickGarmentHint')}</Text>
+                  <>
+                    <Ionicons name={DOCK_ICONS[slot]} size={22} color="#8A9BA8" />
+                    <Text style={s.dockEmptyLabel} numberOfLines={1}>
+                      {t(`mannequinTryOn.slots.${slot}`)}
+                    </Text>
+                  </>
                 )}
-              </View>
-
-              <Text style={s.note}>{t('mannequinTryOn.layeringNote')}</Text>
-            </>
-          )}
-
-          <Text style={s.note} testID="mannequinFitDisclaimer">
-            {t('mannequinTryOn.fitDisclaimer')}
-          </Text>
+              </Pressable>
+            );
+          })}
         </View>
-      </ScrollView>
+      </View>
 
+      {/* Primary CTA */}
       <View style={s.footer}>
         {!!error && (
           <Text accessibilityRole="alert" style={s.error} testID="mannequinRenderError">
@@ -897,33 +723,150 @@ export default function MannequinTryOnScreen() {
         <Pressable
           testID="mannequinRenderCompositeBtn"
           accessibilityRole="button"
-          disabled={busy || (tab === 'outfit' && !pieces.length)}
-          style={[s.primary, !busy && tab === 'outfit' && !pieces.length && s.disabled]}
-          onPress={() => (tab === 'outfit' ? void drape() : setTab('outfit'))}
+          disabled={isBusy || !pieces.length}
+          style={[s.primary, !isBusy && !pieces.length && s.disabled]}
+          onPress={() => void drape()}
         >
-          {busy && <ActivityIndicator color="#FFF" />}
-          <Text style={s.primaryLabel}>{ctaLabel}</Text>
+          {isBusy ? (
+            <ActivityIndicator color="#FFFFFF" />
+          ) : (
+            <Text style={s.primaryLabel}>{t('mannequinTryOn.drapeOutfit')}</Text>
+          )}
         </Pressable>
       </View>
 
+      {/* Slot Picker Bottom Sheet (58% height) */}
       <Modal
-        visible={consentPrompt !== null}
+        visible={pickerSlot !== null}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setPickerSlot(null)}
+      >
+        <View style={s.sheetBackdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setPickerSlot(null)} />
+          <View style={[s.sheetCard, { height: Math.round(height * 0.58) }]} testID="slotPickerModal">
+            <View style={s.sheetHeader}>
+              <Text style={s.sheetTitle}>
+                {pickerSlot ? t(`mannequinTryOn.slots.${pickerSlot}`) : ''}
+              </Text>
+              <Pressable
+                testID="closeSlotPickerBtn"
+                style={s.sheetClose}
+                onPress={() => setPickerSlot(null)}
+              >
+                <Ionicons name="close" size={20} color="#102A40" />
+              </Pressable>
+            </View>
+
+            <View style={s.segment}>
+              {(['closet', 'studio'] as const).map((src) => (
+                <Pressable
+                  key={src}
+                  testID={src === 'closet' ? 'sourceClosetTab' : 'sourceStudioTab'}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: sourceTab === src }}
+                  style={[s.segBtn, sourceTab === src && s.segBtnActive]}
+                  onPress={() => setSourceTab(src)}
+                >
+                  <Text style={[s.segText, sourceTab === src && s.segTextActive]}>
+                    {t(`mannequinTryOn.sources.${src}`)}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+
+            {pickerChoices.length > 0 ? (
+              <ScrollView contentContainerStyle={s.grid} showsVerticalScrollIndicator={false}>
+                {pickerChoices.map((item) => {
+                  const selected = pieces.some((p) => p.id === item.id);
+                  return (
+                    <Pressable
+                      key={item.id}
+                      testID={'mannequinPickGarment-' + item.id}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected }}
+                      style={[s.gridTile, selected && s.gridTileSelected]}
+                      onPress={() => {
+                        changePieces(toggleGarment(pieces, item));
+                        if (pickerSlot) {
+                          setUnverifiedBySlot((prev) => {
+                            const copy = { ...prev };
+                            delete copy[pickerSlot];
+                            return copy;
+                          });
+                        }
+                        setPickerSlot(null);
+                      }}
+                    >
+                      <MediaImage
+                        style={s.gridThumb}
+                        source={typeof item.preview === 'string' ? { uri: item.preview } : item.preview}
+                        resizeMode="contain"
+                      />
+                      {selected && (
+                        <View style={s.gridCheck}>
+                          <Ionicons name="checkmark" size={13} color="#FFFFFF" />
+                        </View>
+                      )}
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            ) : (
+              <View style={s.emptyBox}>
+                <Text style={s.emptyText}>{t('mannequinTryOn.emptyCloset')}</Text>
+              </View>
+            )}
+          </View>
+        </View>
+      </Modal>
+
+      {/* Proportions Modal (Male-only sliders) */}
+      <Modal
+        visible={fitModalVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setFitModalVisible(false)}
+      >
+        <View style={s.sheetBackdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setFitModalVisible(false)} />
+          <View style={s.fitSheetCard} testID="fitModal">
+            <View style={s.sheetHeader}>
+              <Text style={s.sheetTitle}>{t('mannequinTryOn.tabs.fit')}</Text>
+              <Pressable
+                testID="closeFitModalBtn"
+                style={s.sheetClose}
+                onPress={() => setFitModalVisible(false)}
+              >
+                <Ionicons name="close" size={20} color="#102A40" />
+              </Pressable>
+            </View>
+            <MannequinFitControls spec={spec} onChange={apply} />
+            {!!saveNotice && (
+              <Pressable
+                onPress={() => {
+                  setFitModalVisible(false);
+                  nav.navigate('BodyProfile');
+                }}
+              >
+                <Text style={s.saveNoticeLink}>{saveNotice}</Text>
+              </Pressable>
+            )}
+          </View>
+        </View>
+      </Modal>
+
+      {/* One-time Studio Try-On Consent Modal */}
+      <Modal
+        visible={consentOpen}
         transparent
         animationType="fade"
         onRequestClose={() => resolveConsent(false)}
       >
         <View style={s.modalBackdrop}>
           <View style={s.modalCard} testID="tryOnConsentModal">
-            <Text style={s.modalTitle}>
-              {consentPrompt === 'personal'
-                ? t('mannequinTryOn.consent.personalTitle')
-                : t('mannequinTryOn.consent.studioTitle')}
-            </Text>
-            <Text style={s.modalBody}>
-              {consentPrompt === 'personal'
-                ? t('mannequinTryOn.consent.personalBody')
-                : t('mannequinTryOn.consent.studioBody')}
-            </Text>
+            <Text style={s.modalTitle}>{t('mannequinTryOn.consent.studioTitle')}</Text>
+            <Text style={s.modalBody}>{t('mannequinTryOn.consent.studioBody')}</Text>
             <View style={s.modalActions}>
               <Pressable
                 style={s.modalCancel}
@@ -948,16 +891,16 @@ export default function MannequinTryOnScreen() {
 }
 
 const s = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#FFF' },
+  root: { flex: 1, backgroundColor: '#FFFFFF' },
   header: {
+    height: 44,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: 16,
-    paddingVertical: 8,
   },
-  title: { color: '#102A40', fontWeight: '700', fontSize: 20, letterSpacing: -0.4 },
-  icon: {
+  title: { color: '#102A40', fontWeight: '700', fontSize: 18, letterSpacing: -0.3 },
+  iconBtn: {
     height: 40,
     width: 40,
     borderRadius: 20,
@@ -965,174 +908,306 @@ const s = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: '#F2F5F7',
   },
-  content: { paddingHorizontal: 16, paddingVertical: 8, gap: 12 },
-  modeRow: {
+  main: {
+    flex: 1,
+    justifyContent: 'space-between',
+    paddingTop: 6,
+    paddingBottom: 10,
+  },
+  matchRow: {
+    alignItems: 'center',
+    paddingTop: 4,
+  },
+  matchPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: 6,
+    backgroundColor: '#EDF2F6',
+    borderWidth: 1,
+    borderColor: '#D0DCE5',
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+  },
+  matchPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#122F45',
+  },
+  dock: {
+    height: 84,
+    flexDirection: 'row',
+    paddingHorizontal: 16,
+    gap: 8,
+  },
+  dockTile: {
+    flex: 1,
+    height: 82,
+    borderRadius: 16,
+    backgroundColor: '#F7F9FA',
+    borderWidth: 1,
+    borderColor: '#DCE4EA',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    position: 'relative',
+  },
+  dockTileFilled: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.5,
+    borderColor: '#122F45',
+  },
+  dockTilePulse: {
+    borderWidth: 2,
+    borderColor: '#122F45',
+    transform: [{ scale: 1.03 }],
+  },
+  dockTileDimmed: {
+    opacity: 0.45,
+  },
+  dockThumb: {
+    width: 52,
+    height: 52,
+  },
+  dockThumbDimmed: {
+    opacity: 0.4,
+  },
+  dockEmptyLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#6D7E8E',
+  },
+  dockClear: {
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: 'rgba(18, 47, 69, 0.78)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dockDoneBadge: {
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: '#156A43',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  swapBadge: {
+    position: 'absolute',
+    bottom: 6,
+    backgroundColor: '#122F45',
+    borderRadius: 999,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  swapBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  footer: {
+    paddingHorizontal: 16,
+    paddingBottom: 8,
     gap: 6,
   },
-  modeSwitcher: {
-    flexDirection: 'row',
-    flexShrink: 1,
-    backgroundColor: '#EDF1F4',
-    borderRadius: 999,
-    padding: 2,
+  error: {
+    color: '#B42318',
+    fontSize: 12,
+    fontWeight: '600',
+    textAlign: 'center',
   },
-  modePill: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 999,
-  },
-  modePillActive: {
-    backgroundColor: '#122F45',
-  },
-  modePillText: { fontSize: 12, fontWeight: '600', color: '#475F70' },
-  modePillTextActive: { color: '#FFF' },
-  genderToggle: {
-    flexDirection: 'row',
-    flexShrink: 0,
-    gap: 4,
-  },
-  genderChip: {
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-    borderRadius: 999,
-    backgroundColor: '#F2F5F7',
-  },
-  genderChipActive: {
-    backgroundColor: '#DCE8F0',
-  },
-  genderText: { fontSize: 11.5, fontWeight: '600', color: '#475F70' },
-  genderTextActive: { color: '#122F45' },
-  section: { gap: 12 },
-  tabs: { flexDirection: 'row', borderBottomWidth: 1, borderColor: '#DFE5E8' },
-  tab: { alignItems: 'center', flex: 1, paddingVertical: 11 },
-  underline: { borderBottomColor: '#18374D', borderBottomWidth: 2 },
-  heading: { fontSize: 15, color: '#142F43', fontWeight: '700' },
-  muted: { color: '#6D7E8E' },
-  banner: {
-    flexDirection: 'row',
-    gap: 10,
-    backgroundColor: '#F2F6FA',
-    borderRadius: 14,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: '#DCE6EE',
-  },
-  bannerBody: { flex: 1, gap: 8 },
-  bannerText: { fontSize: 13, lineHeight: 18, color: '#243F54' },
-  bannerActions: { flexDirection: 'row', gap: 8 },
-  bannerBtn: {
-    backgroundColor: '#FFF',
-    borderWidth: 1,
-    borderColor: '#C9D6E0',
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  bannerBtnText: { fontSize: 12, fontWeight: '600', color: '#173A55' },
-  between: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    flexWrap: 'wrap',
-  },
-  rightTools: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  segment: { flexDirection: 'row', padding: 3, borderRadius: 18, backgroundColor: '#EDF1F4' },
-  mode: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 15 },
-  modeCompact: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 14 },
-  modeActive: { backgroundColor: 'white' },
-  label: { fontWeight: '600', fontSize: 13, color: '#173A55' },
-  labelSmall: { fontWeight: '600', fontSize: 12, color: '#173A55' },
-  link: { fontSize: 13, fontWeight: '600', color: '#17617C' },
-  filterRow: { gap: 6 },
-  filterPill: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 999,
-    backgroundColor: '#F3F5F7',
-  },
-  filterPillActive: {
-    backgroundColor: '#122F45',
-  },
-  filterText: { fontSize: 12, fontWeight: '600', color: '#475F70' },
-  filterTextActive: { color: '#FFF' },
-  rail: { gap: 10 },
-  choice: { width: 90, gap: 5 },
-  tile: {
-    backgroundColor: '#F3F5F6',
-    height: 98,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 15,
-    borderWidth: 2,
-    borderColor: 'transparent',
-  },
-  thumb: { width: 78, height: 82 },
-  chosen: { borderColor: '#144660' },
-  check: { position: 'absolute', right: 4, top: 4, padding: 3, borderRadius: 20, backgroundColor: '#144660' },
-  itemName: { fontSize: 12, lineHeight: 16, color: '#243F54', textAlign: 'center' },
-  emptyBox: {
-    backgroundColor: '#F6F8FA',
-    borderRadius: 14,
-    padding: 14,
-    alignItems: 'center',
-  },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  chip: {
-    backgroundColor: '#E7EFF3',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 16,
-    maxWidth: '100%',
-  },
-  note: { fontSize: 13, color: '#52697B', lineHeight: 18 },
-  footer: { paddingHorizontal: 16, paddingVertical: 10, borderTopWidth: 1, borderColor: '#EDF1F4', gap: 8 },
   primary: {
-    flexDirection: 'row',
-    gap: 10,
-    backgroundColor: '#122F45',
+    height: 50,
     borderRadius: 16,
+    backgroundColor: '#122F45',
     alignItems: 'center',
     justifyContent: 'center',
-    minHeight: 52,
   },
-  disabled: { backgroundColor: '#738597' },
-  primaryLabel: { color: '#FFF', fontWeight: '700', fontSize: 16 },
-  error: { color: '#9D3623', fontSize: 13, lineHeight: 18 },
-  modalBackdrop: {
+  disabled: {
+    opacity: 0.45,
+  },
+  primaryLabel: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  sheetBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(12, 26, 38, 0.45)',
+    backgroundColor: 'rgba(16, 42, 64, 0.35)',
+    justifyContent: 'flex-end',
+  },
+  sheetCard: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    paddingBottom: 24,
+    gap: 12,
+  },
+  fitSheetCard: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingHorizontal: 20,
+    paddingTop: 16,
+    paddingBottom: 32,
+    gap: 16,
+  },
+  sheetHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  sheetTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: '#102A40',
+  },
+  sheetClose: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#F2F5F7',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  segment: {
+    flexDirection: 'row',
+    backgroundColor: '#EEF2F5',
+    borderRadius: 999,
+    padding: 3,
+    alignSelf: 'flex-start',
+  },
+  segBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 7,
+    borderRadius: 999,
+  },
+  segBtnActive: {
+    backgroundColor: '#122F45',
+  },
+  segText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#475F70',
+  },
+  segTextActive: {
+    color: '#FFFFFF',
+  },
+  grid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    paddingBottom: 16,
+  },
+  gridTile: {
+    width: '31%',
+    aspectRatio: 0.9,
+    borderRadius: 16,
+    backgroundColor: '#F7F9FA',
+    borderWidth: 1,
+    borderColor: '#E1E7EC',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 8,
+    position: 'relative',
+  },
+  gridTileSelected: {
+    borderWidth: 2,
+    borderColor: '#122F45',
+    backgroundColor: '#FFFFFF',
+  },
+  gridThumb: {
+    width: '100%',
+    height: '100%',
+  },
+  gridCheck: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: '#122F45',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyBox: {
+    flex: 1,
+    alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 24,
   },
+  emptyText: {
+    fontSize: 13,
+    color: '#5A6F80',
+    textAlign: 'center',
+  },
+  saveNoticeLink: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#122F45',
+    textAlign: 'center',
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(16, 42, 64, 0.45)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
+  },
   modalCard: {
-    backgroundColor: '#FFF',
+    width: '100%',
+    maxWidth: 360,
+    backgroundColor: '#FFFFFF',
     borderRadius: 20,
     padding: 20,
     gap: 12,
   },
-  modalTitle: { fontSize: 18, fontWeight: '700', color: '#102A40' },
-  modalBody: { fontSize: 14, lineHeight: 20, color: '#475F70' },
-  modalActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 10, marginTop: 6 },
+  modalTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: '#102A40',
+  },
+  modalBody: {
+    fontSize: 14,
+    lineHeight: 20,
+    color: '#475F70',
+  },
+  modalActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 10,
+    marginTop: 6,
+  },
   modalCancel: {
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     paddingVertical: 10,
     borderRadius: 12,
-    backgroundColor: '#EDF1F4',
+    backgroundColor: '#EEF2F5',
   },
-  modalCancelText: { fontSize: 14, fontWeight: '600', color: '#334C5E' },
+  modalCancelText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#334C5E',
+  },
   modalAgree: {
-    paddingHorizontal: 18,
+    paddingHorizontal: 16,
     paddingVertical: 10,
     borderRadius: 12,
     backgroundColor: '#122F45',
   },
-  modalAgreeText: { fontSize: 14, fontWeight: '600', color: '#FFF' },
+  modalAgreeText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
 });

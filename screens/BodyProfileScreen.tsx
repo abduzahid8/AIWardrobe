@@ -19,8 +19,6 @@ import {
 import { useTranslation } from 'react-i18next';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import * as ImagePicker from 'expo-image-picker';
-
 import { useBodyProfileStore, selectActiveProfile } from '../store/bodyProfileStore';
 import { BODY_TYPES, BodyTypeId } from '../src/types/bodyTypes';
 import type { BodyProfile, GenderOption, BodyProfileSource } from '../src/types/bodyProfile';
@@ -28,12 +26,10 @@ import type { MannequinSpec } from '../src/types/mannequin';
 import type { RootStackParamList } from '../navigation/types';
 import useAuthStore from '../store/auth';
 import MannequinCanvas from '../src/components/MannequinCanvas';
-import { consentToPhotoAnalysis, deriveMannequinFromPhoto } from '../src/services/mannequinService';
-import { manualSpec, validSpec } from '../src/services/mannequinFit';
+import { coerceMaleSpec, manualSpec } from '../src/services/mannequinFit';
 import { syncProfile, restoreMannequin } from '../src/services/mannequinProfile';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-const GENDERS: GenderOption[] = ['male', 'female', 'other', 'prefer_not_to_say'];
 const HEIGHT_SOURCES: { id: BodyProfileSource; key: string }[] = [
   { id: 'apple_measure', key: 'heightSourceApple' },
   { id: 'manual', key: 'heightSourceManual' },
@@ -71,10 +67,9 @@ const BodyProfileScreen: React.FC = () => {
   const [heightCm, setHeightCmLocal] = useState('');
   const [weight, setWeightLocal] = useState('70');
   const [bodyType, setBodyTypeLocal] = useState<BodyTypeId>('average');
-  const [gender, setGenderLocal] = useState<GenderOption>('male');
+  const gender: GenderOption = 'male';
   const [heightSource, setHeightSourceLocal] = useState<BodyProfileSource>('manual');
   const [derivedSpec, setDerivedSpec] = useState<MannequinSpec | null>(null);
-  const [derivingPhoto, setDerivingPhoto] = useState(false);
   const [measurements, setMeasurements] = useState<Record<MeasurementKey, string>>({
     shoulderWidth: '',
     chest: '',
@@ -93,7 +88,6 @@ const BodyProfileScreen: React.FC = () => {
     setHeightCmLocal(activeProfile.heightConfirmed === false ? '' : String(activeProfile.height.valueCm));
     setWeightLocal(activeProfile.weightKg != null ? String(activeProfile.weightKg) : '70');
     setBodyTypeLocal((activeProfile.bodyType ?? 'average') as BodyTypeId);
-    setGenderLocal((activeProfile.gender ?? 'male') as GenderOption);
     setHeightSourceLocal(activeProfile.height.source);
     const m = activeProfile.measurements || {};
     setMeasurements({
@@ -114,43 +108,11 @@ const BodyProfileScreen: React.FC = () => {
 
   // Keep the preview in sync on same-profile edits without resetting unsaved form values.
   useEffect(() => {
-    const next = activeProfile?.mannequinSpec;
-    setDerivedSpec(validSpec(next) ? next : null);
+    setDerivedSpec(coerceMaleSpec(activeProfile?.mannequinSpec));
   }, [activeProfile?.id, activeProfile?.mannequinSpec]);
 
   const previewSpec = useMemo(() => derivedSpec ?? manualSpec('male',bodyType,parseFloat(heightCm)),
     [derivedSpec,heightCm,bodyType]);
-  const onAutoDeriveFromPhoto = useCallback(async () => {
-    try {
-      const genderModel = await consentToPhotoAnalysis();
-      if (!genderModel) return;
-      const picked = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        quality: 0.9,
-      });
-      if (picked.canceled || !picked.assets?.[0]?.uri) return;
-
-      setDerivingPhoto(true);
-      const {bodySpec:spec} = await deriveMannequinFromPhoto({
-        photoUri:picked.assets[0].uri, genderModel, photoProcessingConsent:true,
-        heightCm:activeProfile?.heightConfirmed ? parseFloat(heightCm) || undefined : undefined,
-      });
-      if (useAuthStore.getState().user?.id !== user?.id) return;
-      setDerivedSpec(spec);
-      let profileId = activeProfile?.id;
-      if (!profileId && user?.id) {
-        profileId = createProfile(user.id).id;
-      }
-      if (profileId) {
-        setMannequinSpec(profileId, spec);
-        void syncProfile(profileId);
-      }
-    } catch (err) {
-      Alert.alert(t('common.error'), err instanceof Error ? err.message : 'Photo derivation failed');
-    } finally {
-      setDerivingPhoto(false);
-    }
-  }, [activeProfile?.id, activeProfile?.heightConfirmed, createProfile, heightCm, setMannequinSpec, t, user?.id]);
 
   const onSave = useCallback(async () => {
     if (!user?.id) {
@@ -223,7 +185,7 @@ const BodyProfileScreen: React.FC = () => {
         />
         <View style={styles.mannequinMeta}>
           <Text style={styles.mannequinMetaText}>
-            {derivingPhoto ? 'Analyzing 3D proportions…' : previewSpec.source === 'manual' ?
+            {previewSpec.source === 'manual' ?
               'Studio preview' : 'Photo estimate · ' + Math.round(previewSpec.confidence.overall * 100) + '% confidence'}
           </Text>
           {previewSpec.unknowns.length > 0 ? (
@@ -231,21 +193,6 @@ const BodyProfileScreen: React.FC = () => {
           ) : null}
         </View>
         <View style={styles.mannequinActions}>
-          <Pressable
-            testID="bodyProfileDerivePhotoBtn"
-            style={[styles.deriveBtn, derivingPhoto && styles.saveBtnDisabled]}
-            onPress={() => void onAutoDeriveFromPhoto()}
-            disabled={derivingPhoto}
-            accessibilityRole="button"
-          >
-            {derivingPhoto ? (
-              <ActivityIndicator color="#fff" size="small" />
-            ) : (
-              <Text style={styles.deriveBtnLabel}>
-                {t('bodyProfile.autoDerivePhoto', { defaultValue: 'Auto-Derive from Photo' })}
-              </Text>
-            )}
-          </Pressable>
           <Pressable
             testID="bodyProfileTryOnBtn"
             style={styles.tryOnBtn}
@@ -321,32 +268,6 @@ const BodyProfileScreen: React.FC = () => {
             >
               <Text style={[styles.btLabel, isActive && styles.btLabelActive]}>{bt.label}</Text>
               <Text style={[styles.btDesc, isActive && styles.btDescActive]}>{bt.desc}</Text>
-            </Pressable>
-          );
-        })}
-      </View>
-
-      {/* ── Gender ────────────────────────────────────────────────────── */}
-      <Text style={[styles.sectionLabel, styles.spacedLabel]}>{t('bodyProfile.gender')}</Text>
-      <View style={styles.chipRow}>
-        {GENDERS.map((g) => {
-          const labelKey =
-            g === 'male' ? 'genderMale'
-            : g === 'female' ? 'genderFemale'
-            : g === 'other' ? 'genderOther'
-            : 'genderPreferNot';
-          const isActive = gender === g;
-          return (
-            <Pressable
-              key={g}
-              onPress={() => setGenderLocal(g)}
-              accessibilityRole="button"
-              accessibilityState={{ selected: isActive }}
-              style={[styles.chip, isActive && styles.chipActive]}
-            >
-              <Text style={[styles.chipLabel, isActive && styles.chipLabelActive]}>
-                {t(`bodyProfile.${labelKey}`)}
-              </Text>
             </Pressable>
           );
         })}

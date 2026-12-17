@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { ExpoImage as MediaImage } from './MediaImage';
 import useAuthStore from '../../store/auth';
 import { isTryOnResult, optionalViewUrls, resolveMannequin, viewUrls } from '../services/mannequinService';
 import { bucketForFit, readFit, validSpec } from '../services/mannequinFit';
-import type { BodySpec3D, MannequinViews, TryOnMode } from '../types/mannequin';
+import type { BodySpec3D, MannequinViews } from '../types/mannequin';
 
 const coreAngles = ['frontUrl', 'left34Url', 'right34Url'] as const;
 const extraAngles = ['sideUrl', 'backUrl'] as const;
@@ -14,68 +14,34 @@ type Angle = keyof MannequinViews;
 
 interface Props {
   mannequinSpec: BodySpec3D;
-  mode?: TryOnMode;
-  personPhotoUri?: string | null;
   compositeUri?: string | null;
   testID?: string;
   width?: number;
   height?: number;
   prefetchFit?: boolean;
   isBusy?: boolean;
-  busyLabel?: string;
   elapsedSeconds?: number;
   isSaving?: boolean;
   isSaved?: boolean;
   isSharing?: boolean;
   onSaveLook?: () => void;
   onShareLook?: () => void;
-  onPickPhoto?: () => void;
-  onTakePhoto?: () => void;
-}
-
-function Pill({
-  label,
-  selected,
-  onPress,
-  id,
-}: {
-  label: string;
-  selected: boolean;
-  onPress: () => void;
-  id: string;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
-      testID={id}
-      onPress={onPress}
-      style={[styles.pill, selected && styles.active]}
-    >
-      <Text style={[styles.label, selected && styles.selected]}>{label}</Text>
-    </Pressable>
-  );
 }
 
 export default function MannequinCanvas({
   mannequinSpec: spec,
-  mode = 'studio',
-  personPhotoUri,
   compositeUri,
-  width = 320,
-  height = 400,
+  width = 369,
+  height = 540,
   testID = 'mannequinCanvas',
   prefetchFit,
   isBusy = false,
-  busyLabel,
   elapsedSeconds = 0,
   isSaving = false,
   isSaved = false,
   isSharing = false,
   onSaveLook,
   onShareLook,
-  onPickPhoto,
-  onTakePhoto,
 }: Props) {
   const { t } = useTranslation();
   const session = useAuthStore((state) => state.session);
@@ -90,12 +56,12 @@ export default function MannequinCanvas({
   const [dressed, setDressed] = useState(false);
   const [ready, setReady] = useState('');
   const fade = useRef(new Animated.Value(0)).current;
-  const pulse = useRef(new Animated.Value(0.45)).current;
+  const scanY = useRef(new Animated.Value(0)).current;
   const headers = useMemo(() => ({ Authorization: 'Bearer ' + token }), [token]);
 
   const trusted = !!owner && resolved?.owner === owner;
   useEffect(() => {
-    if (mode !== 'studio' || !owner || !id || trusted) return;
+    if (!owner || !id || trusted) return;
     let active = true;
     resolveMannequin(id)
       .then((views) => {
@@ -107,13 +73,13 @@ export default function MannequinCanvas({
     return () => {
       active = false;
     };
-  }, [mode, owner, id, trusted, retry]);
+  }, [owner, id, trusted, retry]);
 
   const views = useMemo(() => {
-    if (mode !== 'studio' || !trusted || !id) return undefined;
+    if (!trusted || !id) return undefined;
     if (resolved?.id === id) return resolved.views;
     const base = viewUrls(id);
-    if (id.startsWith('m_') && (resolved?.views.sideUrl || resolved?.views.backUrl)) {
+    if (resolved?.views.sideUrl || resolved?.views.backUrl) {
       const extras = optionalViewUrls(id);
       return {
         ...base,
@@ -122,19 +88,15 @@ export default function MannequinCanvas({
       };
     }
     return base;
-  }, [mode, trusted, id, resolved]);
+  }, [trusted, id, resolved]);
 
   const availableAngles = useMemo(
-    () => [
-      ...coreAngles,
-      ...extraAngles.filter((key) => Boolean(views?.[key])),
-    ],
+    () => [...coreAngles, ...extraAngles.filter((key) => Boolean(views?.[key]))],
     [views]
   );
   const effectiveAngle: Angle = views?.[angle] ? angle : 'frontUrl';
-  const bare = mode === 'studio' ? views?.[effectiveAngle] : personPhotoUri || undefined;
-  const canShowResult = mode === 'personal' ? !!personPhotoUri : trusted;
-  const result = compositeUri && token && canShowResult && isTryOnResult(compositeUri, id) ? compositeUri : '';
+  const bare = views?.[effectiveAngle];
+  const result = compositeUri && token && trusted && isTryOnResult(compositeUri, id) ? compositeUri : '';
 
   useEffect(() => {
     if (result) setAngle('frontUrl');
@@ -155,25 +117,35 @@ export default function MannequinCanvas({
 
   useEffect(() => {
     if (!isBusy) {
-      pulse.setValue(0.45);
+      scanY.setValue(0);
       return;
     }
+    const travel = Math.max(120, height - 40);
     const loop = Animated.loop(
       Animated.sequence([
-        Animated.timing(pulse, { toValue: 0.9, duration: 800, useNativeDriver: true }),
-        Animated.timing(pulse, { toValue: 0.45, duration: 800, useNativeDriver: true }),
+        Animated.timing(scanY, {
+          toValue: travel,
+          duration: 1800,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+        Animated.timing(scanY, {
+          toValue: 0,
+          duration: 1800,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
       ])
     );
     loop.start();
     return () => loop.stop();
-  }, [isBusy, pulse]);
+  }, [isBusy, scanY, height]);
 
   useEffect(() => {
-    if (mode !== 'studio' || !prefetchFit || !id || !trusted || !token || !bare || loaded !== bare) return;
+    if (!prefetchFit || !id || !trusted || !token || !bare || loaded !== bare) return;
     const timer = setTimeout(() => {
       const fit = readFit(id);
-      const other = fit.genderModel === 'female' ? 'male' : 'female';
-      const urls = [viewUrls(bucketForFit({ ...fit, genderModel: other })).frontUrl];
+      const urls: string[] = [];
       for (const key of ['height', 'shoulders', 'taper', 'build'] as const) {
         for (const next of [fit[key] - 1, fit[key] + 1]) {
           if (next < 0 || next > (key === 'build' ? 3 : 2)) continue;
@@ -185,151 +157,91 @@ export default function MannequinCanvas({
           if (nextUrl) urls.push(nextUrl);
         }
       }
-      void MediaImage.prefetch(urls, { headers, cachePolicy: 'memory' }).catch(() => undefined);
+      if (urls.length) {
+        void MediaImage.prefetch(urls, { headers, cachePolicy: 'memory' }).catch(() => undefined);
+      }
     }, 280);
     return () => clearTimeout(timer);
-  }, [mode, id, bare, loaded, trusted, prefetchFit, token, headers, effectiveAngle]);
+  }, [id, bare, loaded, trusted, prefetchFit, token, headers, effectiveAngle]);
 
-  const studioError = mode === 'studio' && (!id || !token || failed === id || (!!bare && failed === bare));
+  const studioError = !id || !token || failed === id || (!!bare && failed === bare);
   const showDressedActions = !!result && failed !== result && ready === result;
 
   return (
     <View testID={testID} style={styles.wrap}>
-      <View style={[styles.studioCard, { width }]}>
-        <View style={[styles.photo, { width, height }]}>
-        {mode === 'personal' && !personPhotoUri ? (
-          <View style={styles.placeholder} testID="personalPhotoPlaceholder">
-            <View style={styles.placeholderIcon}>
-              <Ionicons name="person-circle-outline" size={44} color="#173A55" />
-            </View>
-            <Text style={styles.placeholderTitle}>
-              {t('mannequinTryOn.personalPhotoPlaceholderTitle')}
-            </Text>
-            <Text style={styles.placeholderHint}>
-              {t('mannequinTryOn.personalPhotoPlaceholderHint')}
-            </Text>
-            <View style={styles.placeholderActions}>
-              {onPickPhoto && (
-                <Pressable style={styles.placeholderPrimary} testID="canvasPickPhotoBtn" onPress={onPickPhoto}>
-                  <Ionicons name="image-outline" size={16} color="#FFF" />
-                  <Text style={styles.placeholderPrimaryText}>{t('mannequinTryOn.choosePhoto')}</Text>
-                </Pressable>
-              )}
-              {onTakePhoto && (
-                <Pressable style={styles.placeholderOutline} testID="canvasTakePhotoBtn" onPress={onTakePhoto}>
-                  <Ionicons name="camera-outline" size={16} color="#173A55" />
-                  <Text style={styles.placeholderOutlineText}>{t('mannequinTryOn.camera')}</Text>
-                </Pressable>
-              )}
-            </View>
-          </View>
-        ) : (
-          <>
-            {bare && token && !studioError && (
+      <View style={[styles.studioCard, { width, height }]}>
+        <View style={styles.stageFrame}>
+          {bare && token && !studioError && (
+            <MediaImage
+              key={bare + retry}
+              testID="mannequinBare"
+              source={{ uri: bare, headers }}
+              style={styles.stageImage}
+              contentFit="contain"
+              cachePolicy="memory"
+              transition={prefetchFit ? 0 : 100}
+              onLoad={() => setLoaded(bare)}
+              onError={() => setFailed(bare)}
+            />
+          )}
+          {result && failed !== result && (
+            <Animated.View pointerEvents="none" style={[styles.stageImage, { opacity: fade }]}>
               <MediaImage
-                key={bare + retry}
-                testID={mode === 'personal' ? 'mannequinPersonalPhoto' : 'mannequinBare'}
-                source={mode === 'personal' ? { uri: bare } : { uri: bare, headers }}
+                key={result}
+                testID="mannequinDressed"
+                source={{ uri: result, headers }}
                 style={StyleSheet.absoluteFill}
-                contentFit="contain"
                 cachePolicy="memory"
-                transition={prefetchFit ? 0 : 100}
-                onLoad={() => setLoaded(bare)}
-                onError={() => setFailed(bare)}
-              />
-            )}
-            {result && failed !== result && (
-              <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: fade }]}>
-                <MediaImage
-                  key={result}
-                  testID="mannequinDressed"
-                  source={{ uri: result, headers }}
-                  style={StyleSheet.absoluteFill}
-                  cachePolicy="memory"
-                  contentFit="contain"
-                  onLoad={() => setReady(result)}
-                  onError={() => {
-                    setDressed(false);
-                    setFailed(result);
-                  }}
-                />
-              </Animated.View>
-            )}
-            {studioError ? (
-              <Pressable
-                testID="retryMannequin"
-                onPress={() => {
-                  setFailed('');
-                  setResolved(undefined);
-                  setRetry((n) => n + 1);
+                contentFit="contain"
+                onLoad={() => setReady(result)}
+                onError={() => {
+                  setDressed(false);
+                  setFailed(result);
                 }}
-              >
-                <Text style={styles.hint}>
-                  {token ? t('mannequinTryOn.modelUnavailable') : t('mannequinTryOn.signInToView')}
-                </Text>
-              </Pressable>
-            ) : (
-              (!bare || loaded !== bare || (dressed && ready !== result)) && (
-                <View style={styles.loading}>
-                  <ActivityIndicator color="#243D55" />
-                  <Text style={styles.hint}>
-                    {dressed && ready !== result
-                      ? t('mannequinTryOn.loadingResult')
-                      : t('mannequinTryOn.loadingModel')}
-                  </Text>
-                </View>
-              )
-            )}
-          </>
-        )}
-
-        {isBusy && !!busyLabel && (
-          <Animated.View
-            style={[styles.progressOverlay, { opacity: pulse }]}
-            testID="drapeProgressOverlay"
-          >
-            <ActivityIndicator size="small" color="#FFF" />
-            <Text style={styles.progressText}>{busyLabel}</Text>
-            {elapsedSeconds > 0 && (
-              <Text style={styles.progressTimer}>
-                {t('mannequinTryOn.elapsedSeconds', { seconds: elapsedSeconds })}
+              />
+            </Animated.View>
+          )}
+          {studioError ? (
+            <Pressable
+              testID="retryMannequin"
+              style={styles.centerFallback}
+              onPress={() => {
+                setFailed('');
+                setResolved(undefined);
+                setRetry((n) => n + 1);
+              }}
+            >
+              <Ionicons name="refresh-outline" size={22} color="#122F45" />
+              <Text style={styles.hint}>
+                {token ? t('mannequinTryOn.modelUnavailable') : t('mannequinTryOn.signInToView')}
               </Text>
-            )}
-          </Animated.View>
-        )}
+            </Pressable>
+          ) : (
+            (!bare || loaded !== bare || (dressed && ready !== result)) && (
+              <View style={styles.loading}>
+                <ActivityIndicator color="#122F45" />
+              </View>
+            )
+          )}
         </View>
 
-        {showDressedActions && !isBusy && (
-          <View testID="dressedActionTray" style={styles.actionTray}>
-            <View style={styles.comparePill}>
-              <Pressable
-                testID="compareBare"
-                accessibilityRole="button"
-                accessibilityState={{ selected: !dressed }}
-                onPress={() => setDressed(false)}
-                style={[styles.compareOption, !dressed && styles.compareActive]}
-              >
-                <Text style={[styles.compareLabel, !dressed && styles.compareLabelActive]}>
-                  {t('mannequinTryOn.compareBefore')}
-                </Text>
-              </Pressable>
-              <Pressable
-                testID="compareDressed"
-                accessibilityRole="button"
-                accessibilityState={{ selected: dressed }}
-                onPress={() => {
-                  setAngle('frontUrl');
-                  setDressed(true);
-                }}
-                style={[styles.compareOption, dressed && styles.compareActive]}
-              >
-                <Text style={[styles.compareLabel, dressed && styles.compareLabelActive]}>
-                  {t('mannequinTryOn.compareAfter')}
-                </Text>
-              </Pressable>
-            </View>
+        {isBusy && (
+          <View pointerEvents="none" style={styles.busyVeil} testID="drapeProgressOverlay">
+            <Animated.View
+              testID="drapeScanline"
+              style={[styles.scanline, { transform: [{ translateY: scanY }] }]}
+            />
+            {elapsedSeconds > 0 && (
+              <View style={styles.elapsedPill}>
+                <Text style={styles.elapsedText}>{`${elapsedSeconds}s`}</Text>
+              </View>
+            )}
+          </View>
+        )}
 
-            <View style={styles.floatingActions}>
+        {showDressedActions && !isBusy && (
+          <>
+            <View style={styles.floatingTopRight}>
               {onSaveLook && (
                 <Pressable
                   testID="saveLookBtn"
@@ -337,20 +249,17 @@ export default function MannequinCanvas({
                   accessibilityLabel={t('mannequinTryOn.saveLook')}
                   disabled={isSaving}
                   onPress={onSaveLook}
-                  style={[styles.actionChip, isSaved && styles.actionChipSaved]}
+                  style={[styles.circleAction, isSaved && styles.circleActionSaved]}
                 >
                   {isSaving ? (
-                    <ActivityIndicator size="small" color="#173A55" />
+                    <ActivityIndicator size="small" color="#122F45" />
                   ) : (
                     <Ionicons
-                      name={isSaved ? 'checkmark-circle' : 'download-outline'}
-                      size={16}
-                      color={isSaved ? '#156A43' : '#173A55'}
+                      name={isSaved ? 'checkmark' : 'bookmark-outline'}
+                      size={18}
+                      color={isSaved ? '#156A43' : '#122F45'}
                     />
                   )}
-                  <Text style={[styles.actionChipText, isSaved && styles.actionChipTextSaved]}>
-                    {isSaved ? t('mannequinTryOn.savedLook') : t('mannequinTryOn.saveLook')}
-                  </Text>
                 </Pressable>
               )}
               {onShareLook && (
@@ -360,37 +269,76 @@ export default function MannequinCanvas({
                   accessibilityLabel={t('mannequinTryOn.shareLook')}
                   disabled={isSharing}
                   onPress={onShareLook}
-                  style={styles.actionChip}
+                  style={styles.circleAction}
                 >
                   {isSharing ? (
-                    <ActivityIndicator size="small" color="#173A55" />
+                    <ActivityIndicator size="small" color="#122F45" />
                   ) : (
-                    <Ionicons name="share-outline" size={16} color="#173A55" />
+                    <Ionicons name="share-outline" size={18} color="#122F45" />
                   )}
-                  <Text style={styles.actionChipText}>{t('mannequinTryOn.shareLook')}</Text>
                 </Pressable>
               )}
+            </View>
+
+            <View testID="dressedActionTray" style={styles.bottomFloorCenter}>
+              <View style={styles.glassPill}>
+                <Pressable
+                  testID="compareBare"
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: !dressed }}
+                  onPress={() => setDressed(false)}
+                  style={[styles.pillOption, !dressed && styles.pillOptionActive]}
+                >
+                  <Text style={[styles.pillText, !dressed && styles.pillTextActive]}>
+                    {t('mannequinTryOn.compareBefore')}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  testID="compareDressed"
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: dressed }}
+                  onPress={() => {
+                    setAngle('frontUrl');
+                    setDressed(true);
+                  }}
+                  style={[styles.pillOption, dressed && styles.pillOptionActive]}
+                >
+                  <Text style={[styles.pillText, dressed && styles.pillTextActive]}>
+                    {t('mannequinTryOn.compareAfter')}
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+          </>
+        )}
+
+        {(!dressed || !result) && !isBusy && !studioError && (
+          <View style={styles.bottomFloorCenter}>
+            <View style={styles.glassPill}>
+              {availableAngles.map((key) => {
+                const selected = effectiveAngle === key;
+                return (
+                  <Pressable
+                    key={key}
+                    testID={'angle-' + key}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    onPress={() => {
+                      setDressed(false);
+                      setAngle(key);
+                    }}
+                    style={[styles.pillOption, selected && styles.pillOptionActive]}
+                  >
+                    <Text style={[styles.pillText, selected && styles.pillTextActive]}>
+                      {t(`mannequinTryOn.angles.${key}`)}
+                    </Text>
+                  </Pressable>
+                );
+              })}
             </View>
           </View>
         )}
       </View>
-
-      {mode === 'studio' && (!dressed || !result) && (
-        <View style={styles.row}>
-          {availableAngles.map((key) => (
-            <Pill
-              key={key}
-              id={'angle-' + key}
-              label={t(`mannequinTryOn.angles.${key}`)}
-              selected={effectiveAngle === key}
-              onPress={() => {
-                setDressed(false);
-                setAngle(key);
-              }}
-            />
-          ))}
-        </View>
-      )}
 
       {!!result && failed === result && (
         <Text style={styles.hint}>{t('mannequinTryOn.resultUnavailable')}</Text>
@@ -400,149 +348,131 @@ export default function MannequinCanvas({
 }
 
 const styles = StyleSheet.create({
-  wrap: { alignItems: 'center', gap: 10 },
+  wrap: { alignItems: 'center' },
   studioCard: {
     backgroundColor: '#F4F5F7',
-    borderRadius: 22,
+    borderRadius: 28,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: '#E6EBEF',
+    borderColor: 'rgba(16, 42, 64, 0.06)',
+    position: 'relative',
   },
-  photo: {
+  stageFrame: {
+    flex: 1,
+    paddingTop: 10,
+    paddingBottom: 48,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#F4F5F7',
-    overflow: 'hidden',
+  },
+  stageImage: {
+    position: 'absolute',
+    top: 10,
+    bottom: 48,
+    left: 8,
+    right: 8,
+  },
+  centerFallback: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 20,
   },
   loading: {
-    backgroundColor: 'rgba(255,255,255,0.88)',
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    alignItems: 'center',
-    gap: 6,
+    backgroundColor: 'rgba(255,255,255,0.85)',
+    borderRadius: 999,
+    padding: 10,
   },
-  hint: { fontSize: 13, color: '#475F70', textAlign: 'center', paddingHorizontal: 14 },
-  placeholder: {
-    paddingHorizontal: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-  },
-  placeholderIcon: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
-    backgroundColor: '#E8EFF4',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  placeholderTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#142F43',
-    textAlign: 'center',
-  },
-  placeholderHint: {
-    fontSize: 13,
-    lineHeight: 18,
-    color: '#52697B',
-    textAlign: 'center',
-  },
-  placeholderActions: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 6,
-  },
-  placeholderPrimary: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#122F45',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 14,
-  },
-  placeholderPrimaryText: { color: '#FFF', fontSize: 13, fontWeight: '600' },
-  placeholderOutline: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#FFF',
-    borderWidth: 1,
-    borderColor: '#CED8E0',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 14,
-  },
-  placeholderOutlineText: { color: '#173A55', fontSize: 13, fontWeight: '600' },
-  progressOverlay: {
+  hint: { fontSize: 12, color: '#475F70', textAlign: 'center' },
+  busyVeil: {
     position: 'absolute',
-    bottom: 16,
-    alignSelf: 'center',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(244, 245, 247, 0.28)',
+  },
+  scanline: {
+    position: 'absolute',
+    top: 12,
+    left: 16,
+    right: 16,
+    height: 2,
+    borderRadius: 1,
+    backgroundColor: '#122F45',
+    shadowColor: '#122F45',
+    shadowOpacity: 0.45,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 0 },
+  },
+  elapsedPill: {
+    position: 'absolute',
+    top: 12,
+    left: 12,
+    backgroundColor: 'rgba(18, 47, 69, 0.85)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  elapsedText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  floatingTopRight: {
+    position: 'absolute',
+    top: 12,
+    right: 12,
+    flexDirection: 'row',
+    gap: 8,
+  },
+  circleAction: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(255, 255, 255, 0.86)',
+    borderWidth: 1,
+    borderColor: 'rgba(16, 42, 64, 0.08)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  circleActionSaved: {
+    backgroundColor: 'rgba(234, 247, 240, 0.94)',
+    borderColor: 'rgba(21, 106, 67, 0.25)',
+  },
+  bottomFloorCenter: {
+    position: 'absolute',
+    bottom: 10,
+    left: 12,
+    right: 12,
+    alignItems: 'center',
+  },
+  glassPill: {
+    height: 32,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    backgroundColor: 'rgba(18, 47, 69, 0.9)',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
+    backgroundColor: 'rgba(255, 255, 255, 0.84)',
+    borderWidth: 1,
+    borderColor: 'rgba(16, 42, 64, 0.08)',
     borderRadius: 999,
+    padding: 2,
+    gap: 2,
   },
-  progressText: { color: '#FFF', fontSize: 13, fontWeight: '600' },
-  progressTimer: { color: '#CBD9E4', fontSize: 12, fontWeight: '600' },
-  actionTray: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+  pillOption: {
+    height: 26,
+    paddingHorizontal: 10,
+    borderRadius: 999,
+    justifyContent: 'center',
     alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    backgroundColor: '#FFFFFF',
-    borderTopWidth: 1,
-    borderTopColor: '#E6EBEF',
   },
-  comparePill: {
-    flexDirection: 'row',
-    backgroundColor: '#EDF1F4',
-    borderRadius: 999,
-    padding: 3,
-  },
-  compareOption: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 999,
-  },
-  compareActive: {
+  pillOptionActive: {
     backgroundColor: '#122F45',
   },
-  compareLabel: { fontSize: 12, fontWeight: '600', color: '#3E5566' },
-  compareLabelActive: { color: '#FFF' },
-  floatingActions: {
-    flexDirection: 'row',
-    gap: 6,
+  pillText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#334C5E',
   },
-  actionChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#F2F5F7',
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    borderRadius: 999,
+  pillTextActive: {
+    color: '#FFFFFF',
   },
-  actionChipSaved: {
-    backgroundColor: '#EAF7F0',
-  },
-  actionChipText: { fontSize: 12, fontWeight: '600', color: '#173A55' },
-  actionChipTextSaved: { color: '#156A43' },
-  row: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 6 },
-  pill: {
-    backgroundColor: '#EEF2F5',
-    borderRadius: 999,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-  },
-  active: { backgroundColor: '#122F45' },
-  label: { color: '#334C5E', fontSize: 12, fontWeight: '600' },
-  selected: { color: 'white' },
 });

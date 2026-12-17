@@ -19,9 +19,8 @@ import useAvatarStore from "../store/avatarStore";
 import useAuthStore from "../store/auth";
 import useBodyProfileStore, { selectActiveMannequinSpec, selectActiveProfile } from "../store/bodyProfileStore";
 import MannequinCanvas from "../src/components/MannequinCanvas";
-import { manualSpec } from "../src/services/mannequinFit";
+import { coerceMaleSpec, manualSpec } from "../src/services/mannequinFit";
 import { syncProfile } from "../src/services/mannequinProfile";
-import { consentToPhotoAnalysis, deriveMannequinFromPhoto } from "../src/services/mannequinService";
 import type { MannequinSpec } from "../src/types/mannequin";
 
 export default function CreateAvatarScreen() {
@@ -56,46 +55,12 @@ export default function CreateAvatarScreen() {
         activeProfile?.weightKg ? String(Math.round(activeProfile.weightKg)) : (storedWeight || "70")
     );
     const [bodyType, setBodyType] = useState<BodyTypeId>((activeProfile?.bodyType as BodyTypeId) || storedBodyType || "average");
-    const [gender] = useState<"male" | "female">(
-        activeProfile?.gender === 'female' ? 'female' : (storedGender || "male")
-    );
-    const [derivedSpec, setDerivedSpec] = useState<MannequinSpec | null>(activeMannequinSpec ?? null);
-    const [derivingPhoto, setDerivingPhoto] = useState(false);
+    const gender = "male" as const;
+    const [derivedSpec, setDerivedSpec] = useState<MannequinSpec | null>(() => coerceMaleSpec(activeMannequinSpec));
 
-    useEffect(() => setDerivedSpec(activeMannequinSpec ?? null), [activeMannequinSpec]);
+    useEffect(() => setDerivedSpec(coerceMaleSpec(activeMannequinSpec)), [activeMannequinSpec]);
     const previewSpec = useMemo(() => derivedSpec ?? manualSpec('male',bodyType,parseInt(heightCm,10)),
         [derivedSpec,bodyType,heightCm]);
-
-    const handleUploadPhotoToDerive = useCallback(async () => {
-        try {
-            const genderModel = await consentToPhotoAnalysis();
-            if (!genderModel) return;
-            const picked = await ImagePicker.launchImageLibraryAsync({
-                mediaTypes: ['images'],
-                quality: 0.9,
-            });
-            if (picked.canceled || !picked.assets?.[0]?.uri) return;
-
-            setDerivingPhoto(true);
-            const {bodySpec:spec} = await deriveMannequinFromPhoto({
-                photoUri:picked.assets[0].uri, genderModel, photoProcessingConsent:true,
-                heightCm:activeProfile?.heightConfirmed ? parseInt(heightCm,10) || undefined : undefined,
-            });
-            if (useAuthStore.getState().user?.id !== user?.id) return;
-            setDerivedSpec(spec);
-            let profileId = activeProfile?.id;
-            if (!profileId) {
-                profileId = createProfile(user?.id || 'local-user').id;
-            }
-            setMannequinSpec(profileId, spec);
-            void syncProfile(profileId);
-            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        } catch (err) {
-            Alert.alert(t('common.error'), err instanceof Error ? err.message : 'Photo derivation failed.');
-        } finally {
-            setDerivingPhoto(false);
-        }
-    }, [heightCm, activeProfile?.heightConfirmed, activeProfile?.id, createProfile, setMannequinSpec, t, user?.id]);
 
     const handleContinue = () => {
         // Save back to store
@@ -204,27 +169,8 @@ export default function CreateAvatarScreen() {
                         </View>
                     </View>
 
-                    {/* Primary Photo Derivation & Try-On Actions */}
+                    {/* Try-On Action */}
                     <View style={styles.photoDeriveRow}>
-                        <TouchableOpacity
-                            testID="createAvatarUploadPhotoBtn"
-                            style={styles.photoDeriveButton}
-                            onPress={() => void handleUploadPhotoToDerive()}
-                            disabled={derivingPhoto}
-                            activeOpacity={0.85}
-                            accessibilityRole="button"
-                        >
-                            {derivingPhoto ? (
-                                <ActivityIndicator size="small" color="#FFFFFF" />
-                            ) : (
-                                <Ionicons name="camera-outline" size={18} color="#FFFFFF" />
-                            )}
-                            <ScaledText style={styles.photoDeriveButtonText}>
-                                {derivingPhoto
-                                    ? 'Analyzing 3D proportions…'
-                                    : t('createAvatar.uploadPhotoDerive', { defaultValue: 'Upload Photo to Derive Mannequin' })}
-                            </ScaledText>
-                        </TouchableOpacity>
                         <TouchableOpacity
                             testID="createAvatarTryOnBtn"
                             style={styles.tryOnOpenButton}

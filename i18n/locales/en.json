@@ -2761,7 +2761,7 @@
     "renderFailed": "HD composite render is temporarily unavailable; live mannequin preview remains active.",
     "fitEmpty": "Add garments above to inspect estimated fit zones against your body profile.",
     "seedProxyNote": "Estimated using standard category sizing (exact brand chart unknown).",
-    "screenTitle": "Fitting Room",
+    "screenTitle": "Atelier",
     "back": "Back",
     "bodyProfile": "Body profile",
     "modeStudio": "Studio Model",
@@ -2831,7 +2831,11 @@
       "basic_sweater": "Sweater",
       "basic_zip_hoodie": "Zip hoodie",
       "basic_polo_argyle": "Argyle polo",
-      "basic_polo_brown": "Brown polo"
+      "basic_polo_brown": "Brown polo",
+      "basic_navy_jacket": "Navy jacket",
+      "basic_brown_loafers": "Brown loafers",
+      "basic_grey_loafers": "Grey loafers",
+      "basic_white_sneakers": "White sneakers"
     },
     "consent": {
       "studioTitle": "Virtual Try-On",
@@ -2864,15 +2868,32 @@
       "shoulders": "Shoulder-to-hip",
       "taper": "Waist taper",
       "build": "Build / mass",
-      "heightLabels": ["Shorter", "Medium", "Taller"],
-      "shouldersLabels": ["Narrow", "Balanced", "Broad"],
-      "taperLabels": ["Straight", "Medium", "Defined"],
-      "buildLabels": ["Light", "Medium", "Athletic", "Full"],
+      "heightLabels": [
+        "Shorter",
+        "Medium",
+        "Taller"
+      ],
+      "shouldersLabels": [
+        "Narrow",
+        "Balanced",
+        "Broad"
+      ],
+      "taperLabels": [
+        "Straight",
+        "Medium",
+        "Defined"
+      ],
+      "buildLabels": [
+        "Light",
+        "Medium",
+        "Athletic",
+        "Full"
+      ],
       "lowerBodyConfidence": "Lower-body confidence: {{level}}"
     },
     "fitDisclaimer": "This visual preview cannot predict garment size or guarantee fit.",
     "drapeItem": "Drape item",
-    "drapeOutfit": "Drape outfit",
+    "drapeOutfit": "Try On",
     "chooseOutfit": "Choose outfit",
     "cameraPermission": "Enable camera access or choose a photo.",
     "mediaPermission": "Allow photo library access to save your look.",
@@ -2887,6 +2908,14 @@
       "requiresPremium": "Try-on requires Premium or an active trial.",
       "signInRequired": "Sign in again to use the fitting room.",
       "unavailable": "Try-on is unavailable right now."
+    },
+    "swapBadge": "Swap",
+    "matchAction": "Match",
+    "slots": {
+      "layer": "Jacket",
+      "top": "Shirt",
+      "bottom": "Trousers",
+      "shoes": "Shoes"
     }
   }
 }

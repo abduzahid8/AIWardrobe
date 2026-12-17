@@ -1,5 +1,5 @@
 /** A selected studio model and a visual fit estimate, never a sizing guarantee. */
-export type MannequinGenderModel = 'male' | 'female';
+export type MannequinGenderModel = 'male';
 export type MannequinBodyType = 'ectomorph' | 'average' | 'mesomorph' | 'endomorph' | 'hourglass' | 'pear';
 export type MannequinViews = {
   frontUrl: string;
@@ -32,8 +32,6 @@ export type MannequinSpec = BodySpec3D;
 
 export type TryOnGarmentSlot = 'top' | 'layer' | 'bottom' | 'dress' | 'shoes' | 'accessory';
 
-export type TryOnMode = 'studio' | 'personal';
-
 export type GarmentPhotoType = 'flat-lay' | 'model' | 'auto';
 
 export type GarmentFitIntent = 'compression' | 'slim' | 'regular' | 'relaxed' | 'oversized';
@@ -55,8 +53,6 @@ export interface GarmentTryOnInput {
 
 export interface MultiGarmentTryOnRequest {
   mannequinSpec: BodySpec3D;
-  mode?: TryOnMode;
-  personPhotoUri?: string;
   photoProcessingConsent: true;
   garments: GarmentTryOnInput[];
   numTimesteps?: number;
