@@ -2780,6 +2780,8 @@
     "saveLook": "Save",
     "savedLook": "Saved",
     "shareLook": "Share",
+    "zoomInspect": "Inspect full screen",
+    "closeZoom": "Close zoom",
     "loadingModel": "Loading model…",
     "loadingResult": "Loading look…",
     "modelUnavailable": "Model unavailable. Tap to retry.",

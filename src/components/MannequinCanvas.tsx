@@ -1,5 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Animated,
+  Easing,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { ExpoImage as MediaImage } from './MediaImage';
@@ -55,6 +66,8 @@ export default function MannequinCanvas({
   const [loaded, setLoaded] = useState('');
   const [dressed, setDressed] = useState(false);
   const [ready, setReady] = useState('');
+  const [zoomOpen, setZoomOpen] = useState(false);
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const fade = useRef(new Animated.Value(0)).current;
   const scanY = useRef(new Animated.Value(0)).current;
   const headers = useMemo(() => ({ Authorization: 'Bearer ' + token }), [token]);
@@ -102,6 +115,7 @@ export default function MannequinCanvas({
     if (result) setAngle('frontUrl');
     setDressed(!!result);
     setReady('');
+    setZoomOpen(false);
     fade.setValue(0);
   }, [fade, result]);
 
@@ -171,6 +185,9 @@ export default function MannequinCanvas({
     <View testID={testID} style={styles.wrap}>
       <View style={[styles.studioCard, { width, height }]}>
         <View style={styles.stageFrame}>
+          {!studioError && ((bare && loaded === bare) || (showDressedActions && dressed)) && (
+            <View pointerEvents="none" style={styles.floorShadow} />
+          )}
           {bare && token && !studioError && (
             <MediaImage
               key={bare + retry}
@@ -185,21 +202,28 @@ export default function MannequinCanvas({
             />
           )}
           {result && failed !== result && (
-            <Animated.View pointerEvents="none" style={[styles.stageImage, { opacity: fade }]}>
-              <MediaImage
-                key={result}
-                testID="mannequinDressed"
-                source={{ uri: result, headers }}
-                style={StyleSheet.absoluteFill}
-                cachePolicy="memory"
-                contentFit="contain"
-                onLoad={() => setReady(result)}
-                onError={() => {
-                  setDressed(false);
-                  setFailed(result);
-                }}
-              />
-            </Animated.View>
+            <Pressable
+              testID="mannequinZoomTrigger"
+              disabled={!showDressedActions || !dressed || isBusy}
+              onPress={() => setZoomOpen(true)}
+              style={styles.stageImage}
+            >
+              <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: fade }]}>
+                <MediaImage
+                  key={result}
+                  testID="mannequinDressed"
+                  source={{ uri: result, headers }}
+                  style={StyleSheet.absoluteFill}
+                  cachePolicy="memory"
+                  contentFit="contain"
+                  onLoad={() => setReady(result)}
+                  onError={() => {
+                    setDressed(false);
+                    setFailed(result);
+                  }}
+                />
+              </Animated.View>
+            </Pressable>
           )}
           {studioError ? (
             <Pressable
@@ -241,6 +265,16 @@ export default function MannequinCanvas({
 
         {showDressedActions && !isBusy && (
           <>
+            <Pressable
+              testID="expandZoomBtn"
+              accessibilityRole="button"
+              accessibilityLabel={t('mannequinTryOn.zoomInspect')}
+              onPress={() => setZoomOpen(true)}
+              style={styles.floatingTopLeft}
+            >
+              <Ionicons name="expand-outline" size={17} color="#122F45" />
+            </Pressable>
+
             <View style={styles.floatingTopRight}>
               {onSaveLook && (
                 <Pressable
@@ -343,6 +377,44 @@ export default function MannequinCanvas({
       {!!result && failed === result && (
         <Text style={styles.hint}>{t('mannequinTryOn.resultUnavailable')}</Text>
       )}
+
+      {!!result && failed !== result && (
+        <Modal
+          visible={zoomOpen}
+          transparent={false}
+          animationType="fade"
+          onRequestClose={() => setZoomOpen(false)}
+        >
+          <View testID="mannequinZoomModal" style={styles.zoomBackdrop}>
+            <ScrollView
+              testID="zoomScrollView"
+              maximumZoomScale={3}
+              minimumZoomScale={1}
+              centerContent
+              showsHorizontalScrollIndicator={false}
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={styles.zoomContent}
+            >
+              <MediaImage
+                testID="zoomedMannequinImage"
+                source={{ uri: result, headers }}
+                style={{ width: windowWidth, height: Math.round(windowHeight * 0.86) }}
+                contentFit="contain"
+                cachePolicy="memory"
+              />
+            </ScrollView>
+            <Pressable
+              testID="closeZoomModalBtn"
+              accessibilityRole="button"
+              accessibilityLabel={t('mannequinTryOn.closeZoom')}
+              onPress={() => setZoomOpen(false)}
+              style={styles.zoomCloseBtn}
+            >
+              <Ionicons name="close" size={22} color="#102A40" />
+            </Pressable>
+          </View>
+        </Modal>
+      )}
     </View>
   );
 }
@@ -350,7 +422,7 @@ export default function MannequinCanvas({
 const styles = StyleSheet.create({
   wrap: { alignItems: 'center' },
   studioCard: {
-    backgroundColor: '#F4F5F7',
+    backgroundColor: '#ECEEF0',
     borderRadius: 28,
     overflow: 'hidden',
     borderWidth: 1,
@@ -359,17 +431,26 @@ const styles = StyleSheet.create({
   },
   stageFrame: {
     flex: 1,
-    paddingTop: 10,
-    paddingBottom: 48,
+    paddingTop: 6,
+    paddingBottom: 42,
     justifyContent: 'center',
     alignItems: 'center',
   },
   stageImage: {
     position: 'absolute',
-    top: 10,
-    bottom: 48,
-    left: 8,
-    right: 8,
+    top: 6,
+    bottom: 42,
+    left: 4,
+    right: 4,
+  },
+  floorShadow: {
+    position: 'absolute',
+    bottom: 42,
+    alignSelf: 'center',
+    width: '42%',
+    height: 10,
+    borderRadius: 999,
+    backgroundColor: 'rgba(18, 47, 69, 0.08)',
   },
   centerFallback: {
     alignItems: 'center',
@@ -389,7 +470,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: 'rgba(244, 245, 247, 0.28)',
+    backgroundColor: 'rgba(236, 238, 240, 0.28)',
   },
   scanline: {
     position: 'absolute',
@@ -417,6 +498,19 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 11,
     fontWeight: '700',
+  },
+  floatingTopLeft: {
+    position: 'absolute',
+    top: 12,
+    left: 12,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255, 255, 255, 0.86)',
+    borderWidth: 1,
+    borderColor: 'rgba(16, 42, 64, 0.08)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   floatingTopRight: {
     position: 'absolute',
@@ -474,5 +568,28 @@ const styles = StyleSheet.create({
   },
   pillTextActive: {
     color: '#FFFFFF',
+  },
+  zoomBackdrop: {
+    flex: 1,
+    backgroundColor: '#ECEEF0',
+    position: 'relative',
+  },
+  zoomContent: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  zoomCloseBtn: {
+    position: 'absolute',
+    top: 52,
+    right: 16,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255, 255, 255, 0.92)',
+    borderWidth: 1,
+    borderColor: 'rgba(16, 42, 64, 0.1)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

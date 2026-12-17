@@ -2790,6 +2790,8 @@
     "saveLook": "Saqlash",
     "savedLook": "Saqlandi",
     "shareLook": "Ulashish",
+    "zoomInspect": "To‘liq ekranda ko‘rish",
+    "closeZoom": "Kattalashtirishni yopish",
     "loadingModel": "Model yuklanmoqda…",
     "loadingResult": "Obraz yuklanmoqda…",
     "modelUnavailable": "Model mavjud emas. Qayta urinish uchun bosing.",
