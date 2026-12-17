@@ -312,7 +312,7 @@ export default function MannequinCanvas({
           </>
         )}
 
-        {(!dressed || !result) && !isBusy && !studioError && (
+        {(!result || failed === result) && !isBusy && !studioError && (
           <View style={styles.bottomFloorCenter}>
             <View style={styles.glassPill}>
               {availableAngles.map((key) => {

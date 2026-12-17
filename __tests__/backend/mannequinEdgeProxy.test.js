@@ -118,7 +118,7 @@ test('Edge direct worker mode signs HMAC payload, normalizes garments, and retur
     requestId: 'req-123',
     mannequinBucketId: 'm_h1_sh1_wt1_b1',
     photoProcessingConsent: true,
-    numTimesteps: 12,
+    numTimesteps: 10,
     garments: [
       { id: 'basic_white_tshirt', category: 'tops', source: 'catalog', imageUrl: 'asset://basic_white_tshirt', garmentPhotoType: 'flat-lay' },
       { id: 'basic_navy_jacket', category: 'layer', source: 'catalog', imageUrl: 'asset://basic_navy_jacket', garmentPhotoType: 'flat-lay' },

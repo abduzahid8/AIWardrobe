@@ -44,7 +44,7 @@ it('compares only the front and invalidates stale dressed views on a bucket chan
   fireEvent(await ui.findByTestId('mannequinDressed'), 'load');
   fireEvent.press(ui.getByTestId('compareBare'));
   expect(ui.getByTestId('compareBare').props.accessibilityState.selected).toBe(true);
-  fireEvent.press(ui.getByTestId('angle-left34Url'));
+  expect(ui.queryByTestId('angle-left34Url')).toBeNull();
   fireEvent.press(ui.getByTestId('compareDressed'));
   expect(ui.getByTestId('compareDressed').props.accessibilityState.selected).toBe(true);
   ui.rerender(<MannequinCanvas mannequinSpec={adjustFit(spec, { build: 3 })} compositeUri={url} />);
