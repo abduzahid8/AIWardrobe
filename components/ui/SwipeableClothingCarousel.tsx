@@ -1,5 +1,6 @@
 import React, { useCallback, useRef } from 'react';
-import { View, FlatList, StyleSheet, Dimensions, ViewToken,  } from 'react-native'
+import { View, FlatList, StyleSheet, Dimensions,  } from 'react-native'
+import type { ListViewToken as ViewToken } from 'react-native';
 import { ScaledText } from '../ui/ScaledText';
 import Animated, {
     useSharedValue,

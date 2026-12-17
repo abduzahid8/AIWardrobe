@@ -183,7 +183,7 @@ export const LiquidGlassCard: React.FC<LiquidGlassCardProps> = ({
 
     // High contrast mode: Use solid background instead of blur
     if (isHighContrastEnabled) {
-        const Container = pressable ? AnimatedPressable : Animated.View;
+        const Container: React.ComponentType<any> = pressable ? AnimatedPressable : Animated.View;
 
         return (
             <Container
@@ -214,7 +214,7 @@ export const LiquidGlassCard: React.FC<LiquidGlassCardProps> = ({
     }
 
     // Standard glass rendering
-    const Container = pressable ? AnimatedPressable : Animated.View;
+    const Container: React.ComponentType<any> = pressable ? AnimatedPressable : Animated.View;
 
     // Glass gradient overlay for light reflection effect
     const GlassOverlay = () => (

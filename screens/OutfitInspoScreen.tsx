@@ -5,7 +5,7 @@
  */
 
 import React, { useState, useCallback, useRef } from 'react';
-import { View, ScrollView, TouchableOpacity, StyleSheet, Dimensions, ActivityIndicator, Share, Alert,  } from 'react-native'
+import { View, ScrollView, ScrollViewInstance, TouchableOpacity, StyleSheet, Dimensions, ActivityIndicator, Share, Alert,  } from 'react-native'
 import { ScaledText } from '../components/ui/ScaledText';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
@@ -91,7 +91,7 @@ const OutfitInspoScreen = () => {
     const [outfitDescription, setOutfitDescription] = useState<string>('');
     const [error, setError] = useState<string | null>(null);
     const [expandedItem, setExpandedItem] = useState<number | null>(0);
-    const scrollViewRef = useRef<ScrollView>(null);
+    const scrollViewRef = useRef<ScrollViewInstance>(null);
 
     // ── Image Picking ────────────────────────────────────────────────────────
 

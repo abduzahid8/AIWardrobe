@@ -71,8 +71,6 @@ export const ScreenWrapper: React.FC<ScreenWrapperProps> = ({
             {statusBar && (
                 <StatusBar
                     barStyle={isDark ? 'light-content' : 'dark-content'}
-                    backgroundColor="transparent"
-                    translucent
                 />
             )}
 

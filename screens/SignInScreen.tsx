@@ -3,6 +3,7 @@ import {
   Platform,
   StyleSheet,
   TextInput,
+  TextInputInstance,
   TouchableOpacity,
   View,
   KeyboardAvoidingView,
@@ -43,7 +44,7 @@ const SignInScreen = () => {
   const { login, signInWithApple, signInWithGoogle } = useAuthStore();
   const [appleAuthAvailable, setAppleAuthAvailable] = useState(false);
   const authRequestInFlight = useRef(false);
-  const passwordRef = useRef<TextInput>(null);
+  const passwordRef = useRef<TextInputInstance>(null);
 
   const normalizedEmail = email.trim().toLowerCase();
   const isEmailValid = EMAIL_RE.test(normalizedEmail);

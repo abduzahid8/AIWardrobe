@@ -428,7 +428,7 @@ const StyleQuizScreen = () => {
 
     return (
         <View style={s.root}>
-            <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
+            <StatusBar barStyle="dark-content" />
             {/* Background gradient */}
             <LinearGradient
                 colors={['#F6FAFF', '#EEF4FF', '#FFFFFF']}

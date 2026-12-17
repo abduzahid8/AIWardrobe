@@ -2,7 +2,7 @@ import {savedQuartetReason} from '../src/services/savedOutfitContract';
 import * as ImageManipulator from 'expo-image-manipulator';
 import readinessLogger from '../src/utils/logger';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { View, TouchableOpacity, StyleSheet, Dimensions, ScrollView, FlatList, ActivityIndicator, Alert, TextInput, StatusBar, Platform, Linking, Modal, Pressable,  } from 'react-native'
+import { View, TouchableOpacity, StyleSheet, Dimensions, ScrollView, FlatList, ActivityIndicator, Alert, TextInput, TextInputInstance, StatusBar, Platform, Linking, Modal, Pressable,  } from 'react-native'
 import { ScaledText } from '../components/ui/ScaledText';
 import { OutfitCollagePreview } from '../components/ui/OutfitCollagePreview';
 
@@ -392,7 +392,7 @@ const MyClosetScreen = () => {
     const [isSearching, setIsSearching] = useState(false);
     // Ref for explicit keyboard dismissal — without it the keyboard covers
     // the tab bar with no escape (submit did nothing, drag didn't dismiss).
-    const searchInputRef = React.useRef<TextInput>(null);
+    const searchInputRef = React.useRef<TextInputInstance>(null);
     const dismissSearchKeyboard = React.useCallback(() => {
         searchInputRef.current?.blur();
     }, []);

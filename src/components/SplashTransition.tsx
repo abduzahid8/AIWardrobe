@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, AppState, type AppStateStatus, Easing, StyleSheet, useWindowDimensions } from 'react-native';
+import { AccessibilityInfo, Animated, AppState, Easing, StyleSheet, useWindowDimensions } from 'react-native';
 import * as SplashScreen from 'expo-splash-screen';
 import { onAppReady } from '../lib/appReady';
 import { recordStartupVisible } from '../lib/startupTiming';
@@ -37,7 +37,7 @@ const SplashTransition: React.FC = () => {
   const [overlayLaidOut, setOverlayLaidOut] = useState(false);
   const [reduceMotion, setReduceMotion] = useState(true);
   const logoPulse = useRef(new Animated.Value(0)).current;
-  const appState = useRef<AppStateStatus>(AppState.currentState);
+  const appState = useRef<string | null>(AppState.currentState ?? null);
   const handOffStarted = useRef(false);
   const fadedInForBackground = useRef(false);
   const startupRecorded = useRef(false);

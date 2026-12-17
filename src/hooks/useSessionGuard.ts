@@ -36,7 +36,7 @@ export function useSessionGuard(): void {
         const handleAppStateChange = async (nextAppState: AppStateStatus) => {
             // Only check when coming back to foreground
             if (
-                appState.current.match(/inactive|background/) &&
+                appState.current?.match(/inactive|background/) &&
                 nextAppState === 'active'
             ) {
                 const { isAuthenticated } = useAuthStore.getState();

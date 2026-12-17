@@ -26,9 +26,9 @@ import {
     Text,
     StyleSheet,
     Dimensions,
-    ViewToken,
     Alert,
 } from 'react-native';
+import type { ListViewToken as ViewToken } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { LiquidGlass2026Theme } from '../../constants/LiquidGlass2026Theme';
@@ -90,8 +90,9 @@ const OutfitSuggestionCarousel = React.memo(({
 
     const handleViewableItemsChanged = useCallback(
         ({ viewableItems }: { viewableItems: ViewToken[] }) => {
-            if (viewableItems.length > 0 && viewableItems[0].index !== null) {
-                setActiveIndex(viewableItems[0].index);
+            const first = viewableItems[0];
+            if (first && first.index != null) {
+                setActiveIndex(first.index);
             }
         },
         []

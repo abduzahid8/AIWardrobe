@@ -153,7 +153,7 @@ function Audit() {
     try {
       await FileSystem.deleteAsync(imageDirectory, { idempotent: true });
       await FileSystem.makeDirectoryAsync(imageDirectory, { intermediates: true });
-      const source = Image.resolveAssetSource(fixturePhoto).uri;
+      const source = Image.resolveAssetSource(fixturePhoto)?.uri ?? '';
       if (!source.startsWith('file:') && !source.startsWith('/'))
         throw new Error('Photo fixture is not bundled locally');
       const uris: string[] = [];
