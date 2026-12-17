@@ -117,8 +117,8 @@ describe('mannequinService', () => {
     mannequinSpec: makeSpec(),
     photoProcessingConsent: true as const,
     garments: [
-      { slot: 'top' as const, id: 'tee', imageUri: 'https://test/tee.png' },
-      { slot: 'layer' as const, id: 'hoodie', imageUri: 'https://test/hoodie.png' },
+      { slot: 'top' as const, id: 'tee', name: 'White Tee', imageUri: 'https://test/tee.png' },
+      { slot: 'layer' as const, id: 'hoodie', name: 'Navy Hoodie', imageUri: 'https://test/hoodie.png' },
       { slot: 'bottom' as const, id: 'pants', imageUri: 'https://test/pants.png' },
       { slot: 'shoes' as const, id: 'loafers', imageUri: 'https://test/loafers.png' },
     ],
@@ -129,16 +129,16 @@ describe('mannequinService', () => {
     '/' +
     'a'.repeat(64) +
     '.webp';
-  it('forwards bucket and all 4 ordered garment slots with default 10 timesteps and accepts a private dressed URL', async () => {
+  it('forwards bucket and all 4 ordered garment slots with default 4 timesteps, optional name, and accepts a private dressed URL', async () => {
     mockedAxios.post = jest.fn().mockResolvedValue({ data: { success: true, resultUrl } });
     expect((await renderMultiGarmentOutfit(request)).resultImage).toBe(resultUrl);
     const [url, payload] = mockedAxios.post.mock.calls[0];
     expect(url).toContain('/api/tryon/render');
-    expect((payload as { numTimesteps: number }).numTimesteps).toBe(10);
-    expect((payload as { garments: { id: string; garmentPhotoType: string }[] }).garments).toEqual([
+    expect((payload as { numTimesteps: number }).numTimesteps).toBe(4);
+    expect((payload as { garments: { id: string; name?: string; garmentPhotoType: string }[] }).garments).toEqual([
       expect.objectContaining({ id: 'pants', garmentPhotoType: 'auto' }),
-      expect.objectContaining({ id: 'tee', garmentPhotoType: 'auto' }),
-      expect.objectContaining({ id: 'hoodie', garmentPhotoType: 'auto' }),
+      expect.objectContaining({ id: 'tee', name: 'White Tee', garmentPhotoType: 'auto' }),
+      expect.objectContaining({ id: 'hoodie', name: 'Navy Hoodie', garmentPhotoType: 'auto' }),
       expect.objectContaining({ id: 'loafers', garmentPhotoType: 'auto' }),
     ]);
     expect(payload).not.toHaveProperty('mannequinSpec');

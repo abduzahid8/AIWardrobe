@@ -368,7 +368,7 @@ export async function renderMultiGarmentOutfit(input: MultiGarmentTryOnRequest) 
   const owner = await currentOwner();
   const mannequinBucketId = input.mannequinSpec.mannequinBucketId;
   const garments = await Promise.all(
-    outfitPasses(input.garments).map(async ({ id, slot, imageUri, source, garmentPhotoType }) => {
+    outfitPasses(input.garments).map(async ({ id, name, slot, imageUri, source, garmentPhotoType }) => {
       const resolvedSource = source || 'user';
       if (imageUri.startsWith('file://') && resolvedSource === 'user') {
         const local = resolvePendingWardrobeImage(imageUri, owner);
@@ -382,6 +382,7 @@ export async function renderMultiGarmentOutfit(input: MultiGarmentTryOnRequest) 
       }
       return {
         id,
+        ...(name ? { name } : {}),
         slot,
         imageUri,
         source: resolvedSource,
@@ -397,7 +398,7 @@ export async function renderMultiGarmentOutfit(input: MultiGarmentTryOnRequest) 
       mannequinBucketId,
       photoProcessingConsent: true,
       garments,
-      numTimesteps: input.numTimesteps ?? 10,
+      numTimesteps: input.numTimesteps ?? 4,
     },
     owner
   );

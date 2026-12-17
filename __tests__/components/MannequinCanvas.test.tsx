@@ -74,3 +74,28 @@ it('allows a failed resolve to be retried through AvatarDisplay', async () => {
   fireEvent.press(await ui.findByTestId('retryMannequin'));
   await waitFor(() => expect(ui.getByTestId('mannequinBare')).toBeTruthy());
 });
+
+it('opens and closes the full-screen pinch-to-zoom modal from the dressed mannequin and expand button', async () => {
+  const ui = render(<MannequinCanvas mannequinSpec={spec} compositeUri={url} />);
+  expect(ui.queryByTestId('expandZoomBtn')).toBeNull();
+  fireEvent(await ui.findByTestId('mannequinDressed'), 'load');
+
+  expect(ui.getByTestId('expandZoomBtn')).toBeTruthy();
+  fireEvent.press(ui.getByTestId('mannequinZoomTrigger'));
+
+  const scroll = ui.getByTestId('zoomScrollView');
+  expect(scroll.props.maximumZoomScale).toBe(3);
+  expect(scroll.props.minimumZoomScale).toBe(1);
+  expect(scroll.props.centerContent).toBe(true);
+  expect(scroll.props.showsHorizontalScrollIndicator).toBe(false);
+  expect(scroll.props.showsVerticalScrollIndicator).toBe(false);
+  expect(ui.getByTestId('zoomedMannequinImage').props.source.uri).toBe(url);
+
+  fireEvent.press(ui.getByTestId('closeZoomModalBtn'));
+  expect(ui.queryByTestId('mannequinZoomModal')).toBeNull();
+
+  fireEvent.press(ui.getByTestId('expandZoomBtn'));
+  expect(ui.getByTestId('mannequinZoomModal')).toBeTruthy();
+  fireEvent.press(ui.getByTestId('closeZoomModalBtn'));
+  expect(ui.queryByTestId('mannequinZoomModal')).toBeNull();
+});
