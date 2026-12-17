@@ -275,6 +275,7 @@ const ClothingGridItem = React.memo(({
                             style={styles.itemImage}
                             contentFit="cover"
                             cachePolicy="memory-disk"
+                            recyclingKey={finalImageSource}
                         />
                     ) : (
                         <View style={styles.itemPlaceholder}>
@@ -295,6 +296,12 @@ const ClothingGridItem = React.memo(({
 }, (prevProps, nextProps) => {
     return (
         (prevProps.item.id || prevProps.item._id) === (nextProps.item.id || nextProps.item._id) &&
+        compactClothingImage(prevProps.item) === compactClothingImage(nextProps.item) &&
+        prevProps.item.image === nextProps.item.image &&
+        prevProps.item.imageUrl === nextProps.item.imageUrl &&
+        prevProps.item.thumbnailUrl === nextProps.item.thumbnailUrl &&
+        prevProps.item.category === nextProps.item.category &&
+        prevProps.item.color === nextProps.item.color &&
         prevProps.isAnchorSelected === nextProps.isAnchorSelected &&
         prevProps.onGenerateOutfit === nextProps.onGenerateOutfit
     );
