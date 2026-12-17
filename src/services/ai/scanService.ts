@@ -6,12 +6,13 @@
  * - Video frame analysis with temporal ensemble
  * - Ensemble detection for max accuracy
  * - Multi-frame segmentation with voting
- * - Virtual try-on via Replicate
+ * - Virtual try-on via the authenticated mannequin proxy
  */
 
 import axios from 'axios';
+import { randomUUID } from 'expo-crypto';
 import Config from '../../config/env';
-import { withRetry, handleAPIError, getAuthHeaders } from './shared';
+import { withRetry, getAuthHeaders } from './shared';
 import type {
     AIAnalysisResult,
     VirtualTryOnResult,
@@ -62,39 +63,98 @@ export function generateLocalAnalysis(): AIAnalysisResult[] {
     ];
 }
 
+
+
+function extractStatusAndDetails(error: unknown): {
+    status?: number;
+    message?: string;
+    code?: string;
+} {
+    const errObj = error as {
+        status?: number;
+        code?: string;
+        message?: string;
+        response?: {
+            status?: number;
+            data?: { error?: string; message?: string; code?: string };
+        };
+    } | null;
+    const status = errObj?.response?.status ?? errObj?.status;
+    const data = errObj?.response?.data;
+    return {
+        status: typeof status === 'number' ? status : undefined,
+        message:
+            (typeof data?.error === 'string' && data.error) ||
+            (typeof data?.message === 'string' && data.message) ||
+            (errObj instanceof Error ? errObj.message : undefined),
+        code:
+            (typeof data?.code === 'string' && data.code) ||
+            (typeof errObj?.code === 'string' ? errObj.code : undefined),
+    };
+}
+
+function buildStructuredHttpError(status: number, message?: string, code?: string): Error & {
+    status: number;
+    code?: string;
+    nonRetryable: boolean;
+} {
+    const err = new Error(message || `Virtual try-on failed (HTTP ${status})`) as Error & {
+        status: number;
+        code?: string;
+        nonRetryable: boolean;
+    };
+    err.status = status;
+    if (code) err.code = code;
+    err.nonRetryable = true;
+    return err;
+}
+
 export async function virtualTryOn(
     humanImageBase64: string,
-    garmentImageBase64: string
+    garmentImageBase64: string,
+    options?: {
+        garmentType?: 'upper_body' | 'lower_body' | 'dresses' | 'shoes' | 'top' | 'bottom' | 'dress' | 'layer';
+        description?: string;
+        photoProcessingConsent?: boolean;
+        genderModel?: 'male' | 'female';
+        mannequinBucketId?: string;
+    }
 ): Promise<VirtualTryOnResult> {
     const startTime = Date.now();
+    const payload = {
+        requestId: randomUUID(),
+        photoProcessingConsent: options?.photoProcessingConsent === true,
+        genderModel: options?.genderModel,
+        mannequinBucketId: options?.mannequinBucketId,
+        ...(options?.mannequinBucketId ? {} : { human_image: humanImageBase64 }),
+        garment_image: garmentImageBase64,
+        description: options?.description ?? 'clothing',
+        ...(options?.garmentType ? { garment_type: options.garmentType } : {}),
+    };
 
-    return withRetry(async () => {
+    if (!payload.photoProcessingConsent || (!payload.genderModel && !payload.mannequinBucketId)) {
+        throw buildStructuredHttpError(400, 'Choose a model and allow photo analysis first.', 'CONSENT_REQUIRED');
+    }
+    const headers = await getAuthHeaders();
+    const endpoint = Config.supabase?.url;
+    try {
+        let response;
         try {
-            const response = await axios.post(
-                `${API_URL}/try-on`,
-                {
-                    human_image: humanImageBase64,
-                    garment_image: garmentImageBase64,
-                    description: 'clothing',
-                },
-                {
-                    headers: await getAuthHeaders(),
-                    timeout: 120000,
-                }
-            );
-
-            if (response.data.image) {
-                return {
-                    success: true,
-                    imageUrl: response.data.image,
-                    processingTime: Date.now() - startTime,
-                };
-            }
-            throw new Error('No image returned');
+            response = await axios.post(API_URL + '/try-on', payload, {headers,timeout:935000});
         } catch (error) {
-            handleAPIError(error, 'Virtual try-on');
+            const {status,code} = extractStatusAndDetails(error);
+            if (code || (status !== 404 && status !== 410) || !endpoint || endpoint.includes('placeholder.supabase.co')) throw error;
+            response = await axios.post(endpoint + '/functions/v1/mannequin-tryon',{action:'legacy',...payload},
+                {headers:{...headers,apikey:Config.supabase.anonKey},timeout:150000});
         }
-    });
+        const imageUrl = response.data?.image || response.data?.resultUrl;
+        if (!imageUrl) throw new Error('No image returned');
+        return {success:true,imageUrl,processingTime:response.data.processingTimeMs ?? Date.now() - startTime};
+    } catch (error) {
+        const {status,message,code} = extractStatusAndDetails(error);
+        if (status) throw buildStructuredHttpError(status,message,code);
+        throw error;
+    }
 }
 
 export async function analyzeVideoFrames(

@@ -45,7 +45,10 @@ yarn-error.*
 __pycache__/
 *.py[cod]
 venv/
+backend/modal-vton/.venv/
 .venv-hf-test/
+backend/mannequin-stage1/.venv/
+backend/mannequin-stage1/models/
 
 # AI Data & Weights
 alicevision-service/weights/
@@ -71,6 +74,8 @@ test/
 tests/
 !backend/mobile-vton-service/tests/
 !backend/api/tests/
+!backend/modal-vton/tests/
+!backend/modal-vton/tests/**
 !backend/stylist-node/test/
 !backend/alicevision-video/tests/
 !backend/alicevision-video/tests/**
@@ -173,3 +178,12 @@ style_references_private/
 
 # Private staging evidence, probe credentials, env snapshots & cached images
 .private/
+
+# Mannequin try-on evaluation dataset & generated outputs (downloaded/generated locally)
+scripts/mannequin-eval/dataset/
+scripts/mannequin-eval/output/
+scripts/mannequin-v2-bakeoff/output/
+scripts/mannequin-3d/output/
+
+!backend/cloudflare-tryon/tests/
+!backend/cloudflare-tryon/tests/**

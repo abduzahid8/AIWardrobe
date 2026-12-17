@@ -17,6 +17,8 @@ import { authenticateToken } from '../middleware/auth.js';
 import { handleValidationErrors } from '../middleware/validators.js';
 import { body, param } from 'express-validator';
 import logger from '../utils/logger.js';
+import { buildBodySpecProfileUpdate } from '../services/bodyProfilePersistence.js';
+import { isBodySpec3D } from '../../mannequin-stage1/bodySpec3d.js';
 
 const router = express.Router();
 
@@ -24,7 +26,7 @@ const router = express.Router();
 
 const BODY_TYPES = ['ectomorph', 'average', 'mesomorph', 'endomorph', 'hourglass', 'pear'];
 const GENDERS = ['male', 'female', 'other', 'prefer_not_to_say'];
-const SOURCES = ['manual', 'apple_measure', 'photo_sam_3d_body', 'arkit_height', 'hybrid'];
+const SOURCES = ['manual', 'apple_measure', 'photo_sam_3d_body', 'arkit_height', 'hybrid', 'photo_mannequin_v1'];
 const CONFIDENCES = ['low', 'medium', 'high'];
 const STATUSES = ['draft', 'analyzing', 'ready', 'failed'];
 
@@ -53,6 +55,7 @@ function rowToProfile(row) {
     bodyType: row.body_type,
     measurements: row.measurements || {},
     mesh: row.mesh || undefined,
+    mannequinSpec: row.mannequin_spec || undefined,
     privacy: row.privacy || { retainSourcePhoto: false, retainMesh: true },
     version: row.version,
     createdAt: row.created_at,
@@ -64,12 +67,36 @@ function rowToProfile(row) {
 
 const validateCreate = [
   body('height.valueCm')
+    .optional()
     .isFloat({ min: 80, max: 250 })
     .withMessage('height.valueCm must be 80-250 cm'),
+  body().custom((val) => {
+    const hasHeight = val?.height?.valueCm !== undefined && val?.height?.valueCm !== null;
+    const specHeight = val?.mannequinSpec?.estimatedMeasurementsCm?.heightCm;
+    const hasMannequinHeight = specHeight !== null && specHeight !== undefined &&
+      Number.isFinite(Number(specHeight)) && Number(specHeight) >= 80 && Number(specHeight) <= 250;
+    if (val?.mannequinSpec?.version === '3d_v1' && !hasHeight && !hasMannequinHeight) {
+      throw new Error('Provide height.valueCm to create a profile with an unknown-height 3D body spec');
+    }
+    if (!hasHeight && !hasMannequinHeight && !val?.mannequinSpec) {
+      throw new Error('height.valueCm (80-250 cm) or mannequinSpec is required');
+    }
+    return true;
+  }),
   body('height.source')
     .optional()
     .isIn(SOURCES)
     .withMessage('invalid height.source'),
+  body('mannequinSpec')
+    .optional()
+    .isObject()
+    .withMessage('mannequinSpec must be an object'),
+  body('mannequinSpec').optional().custom((value) => {
+    if (value?.version === '3d_v1' && !isBodySpec3D(value)) {
+      throw new Error('mannequinSpec must match the BodySpec3D contract');
+    }
+    return true;
+  }),
   body('weightKg')
     .optional()
     .isFloat({ min: 20, max: 300 })
@@ -108,6 +135,13 @@ const validatePatch = [
   body('measurements.*.valueCm').optional().isFloat({ min: 0, max: 300 }),
   body('measurements.*.confidence').optional().isIn(CONFIDENCES),
   body('measurements.*.source').optional().isIn(SOURCES),
+  body('mannequinSpec').optional().isObject(),
+  body('mannequinSpec').optional().custom((value) => {
+    if (value?.version === '3d_v1' && !isBodySpec3D(value)) {
+      throw new Error('mannequinSpec must match the BodySpec3D contract');
+    }
+    return true;
+  }),
   handleValidationErrors,
 ];
 
@@ -127,7 +161,7 @@ const validateId = [
 router.post('/', authenticateToken, validateCreate, async (req, res) => {
   try {
     const userId = req.user.id;
-    const { height, weightKg, bodyType, gender, measurements, privacy, name } = req.body;
+    const { height, weightKg, bodyType, gender, measurements, privacy, name, mannequinSpec } = req.body;
 
     // If a profile will be active, deactivate any existing active ones.
     const wantsActive = req.body.isActive !== false;
@@ -140,19 +174,28 @@ router.post('/', authenticateToken, validateCreate, async (req, res) => {
         .eq('is_active', true);
     }
 
+    const rawHeight = height?.valueCm ?? mannequinSpec?.estimatedMeasurementsCm?.heightCm ?? 175;
+    const resolvedHeightCm = Math.max(80, Math.min(250, Number(rawHeight) || 175));
+
+    const isBodySpec3d = mannequinSpec?.version === '3d_v1';
     const insertRow = {
       user_id: userId,
       name: name || null,
-      status: 'draft',
+      status: mannequinSpec ? 'ready' : 'draft',
       is_active: wantsActive,
       gender: gender || null,
-      height_value_cm: height?.valueCm ?? null,
-      height_confidence: height?.confidence || 'medium',
-      height_source: height?.source || 'manual',
+      height_value_cm: resolvedHeightCm,
+      height_confidence: height?.confidence ||
+        (isBodySpec3d ? 'medium' : null) ||
+        (mannequinSpec ? mannequinSpec?.confidence?.overall : null) || 'medium',
+      height_source: height?.source || (isBodySpec3d ? 'manual' : mannequinSpec ? 'photo_mannequin_v1' : 'manual'),
       weight_kg: weightKg ?? null,
-      body_type: bodyType || null,
+      body_type: bodyType || mannequinSpec?.bodyType || null,
       measurements: measurements || {},
-      privacy: privacy || { retainSourcePhoto: false, retainMesh: true },
+      ...(mannequinSpec ? { mannequin_spec: mannequinSpec } : {}),
+      privacy: isBodySpec3d
+        ? { retainMesh: true, ...(privacy || {}), retainSourcePhoto: false }
+        : privacy || { retainSourcePhoto: false, retainMesh: true },
       version: 1,
     };
 
@@ -255,6 +298,7 @@ router.patch('/:id', authenticateToken, validatePatch, async (req, res) => {
     if (patch.bodyType !== undefined) updates.body_type = patch.bodyType;
     if (patch.status !== undefined) updates.status = patch.status;
     if (patch.privacy) updates.privacy = patch.privacy;
+    if (patch.mannequinSpec !== undefined) updates.mannequin_spec = patch.mannequinSpec;
 
     if (patch.height) {
       if (patch.height.valueCm !== undefined) updates.height_value_cm = patch.height.valueCm;
@@ -270,10 +314,13 @@ router.patch('/:id', authenticateToken, validatePatch, async (req, res) => {
 
     // Bump version
     updates.version = (existing.version || 1) + 1;
+    const finalUpdates = patch.mannequinSpec?.version === '3d_v1'
+      ? buildBodySpecProfileUpdate(existing, patch.mannequinSpec, updates)
+      : updates;
 
     const { data, error } = await supabase
       .from('body_profiles')
-      .update(updates)
+      .update(finalUpdates)
       .eq('id', id)
       .eq('user_id', userId)
       .select()

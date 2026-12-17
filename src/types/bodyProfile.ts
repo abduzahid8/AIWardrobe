@@ -24,11 +24,14 @@
  * with size-variant support.
  */
 
+import type { MannequinSpec } from './mannequin';
+
 /** Where a measurement came from. */
 export type BodyProfileSource =
   | 'manual'
   | 'apple_measure'
   | 'photo_sam_3d_body'
+  | 'photo_mannequin_v1'
   | 'arkit_height'
   | 'hybrid';
 
@@ -101,6 +104,11 @@ export interface BodyProfile {
     version: string;
   };
 
+  // User-controlled studio mannequin. The local profile ID may predate cloud sync.
+  mannequinSpec?: MannequinSpec;
+  remoteId?: string;
+  heightConfirmed?: boolean;
+
   // ── Privacy ─────────────────────────────────────────────────────────────
   privacy: {
     retainSourcePhoto: boolean;
@@ -121,6 +129,7 @@ export function createEmptyBodyProfile(userId: string): BodyProfile {
     userId,
     status: 'draft',
     isActive: true,
+    heightConfirmed: false,
     height: { valueCm: 175, confidence: 'medium', source: 'manual', updatedAt: now },
     weightKg: 70,
     bodyType: 'average',

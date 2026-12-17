@@ -1,0 +1,6 @@
+modal>=1.1,<2
+pytest>=8.3,<9
+Pillow>=11,<12
+numpy>=1.26,<2
+fastapi==0.115.8
+pip-licenses==5.0.0

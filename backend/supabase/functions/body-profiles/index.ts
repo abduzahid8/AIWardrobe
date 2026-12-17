@@ -25,7 +25,7 @@ const corsHeaders = {
 
 const BODY_TYPES = ['ectomorph', 'average', 'mesomorph', 'endomorph', 'hourglass', 'pear'];
 const GENDERS = ['male', 'female', 'other', 'prefer_not_to_say'];
-const SOURCES = ['manual', 'apple_measure', 'photo_sam_3d_body', 'arkit_height', 'hybrid'];
+const SOURCES = ['manual', 'apple_measure', 'photo_sam_3d_body', 'arkit_height', 'hybrid', 'photo_mannequin_v1'];
 const CONFIDENCES = ['low', 'medium', 'high'];
 const STATUSES = ['draft', 'analyzing', 'ready', 'failed'];
 
@@ -48,6 +48,7 @@ function rowToProfile(row: any): any {
         bodyType: row.body_type,
         measurements: row.measurements || {},
         mesh: row.mesh || undefined,
+        mannequinSpec: row.mannequin_spec || undefined,
         privacy: row.privacy || { retainSourcePhoto: false, retainMesh: true },
         version: row.version,
         createdAt: row.created_at,
@@ -67,6 +68,9 @@ function validProfile(p: any): string | null {
     }
     if (p.bodyType && !BODY_TYPES.includes(p.bodyType)) return 'invalid bodyType';
     if (p.gender && !GENDERS.includes(p.gender)) return 'invalid gender';
+    if (p.mannequinSpec !== undefined && p.mannequinSpec !== null && typeof p.mannequinSpec !== 'object') {
+        return 'mannequinSpec must be an object';
+    }
     return null;
 }
 
@@ -127,18 +131,21 @@ serve(async (req) => {
             if (wantsActive) {
                 await tbl().update({ is_active: false }).eq('user_id', user.id).eq('is_active', true)
             }
+            const rawHeight = p.height?.valueCm ?? p.mannequinSpec?.estimatedMeasurementsCm?.heightCm ?? 175
+            const resolvedHeightCm = Math.max(80, Math.min(250, Number(rawHeight) || 175))
             const { data, error } = await tbl().insert([{
                 user_id: user.id,
                 name: p.name || null,
-                status: 'draft',
+                status: p.mannequinSpec ? 'ready' : 'draft',
                 is_active: wantsActive,
                 gender: p.gender || null,
-                height_value_cm: p.height?.valueCm ?? null,
-                height_confidence: p.height?.confidence || 'medium',
-                height_source: p.height?.source || 'manual',
+                height_value_cm: resolvedHeightCm,
+                height_confidence: p.height?.confidence || p.mannequinSpec?.confidence?.overall || 'medium',
+                height_source: p.height?.source || (p.mannequinSpec ? 'photo_mannequin_v1' : 'manual'),
                 weight_kg: p.weightKg ?? null,
-                body_type: p.bodyType || null,
+                body_type: p.bodyType || p.mannequinSpec?.bodyType || null,
                 measurements: p.measurements || {},
+                ...(p.mannequinSpec ? { mannequin_spec: p.mannequinSpec } : {}),
                 privacy: p.privacy || { retainSourcePhoto: false, retainMesh: true },
                 version: 1,
             }]).select().single()
@@ -170,6 +177,12 @@ serve(async (req) => {
                 updates.status = patch.status
             }
             if (patch.privacy) updates.privacy = patch.privacy
+            if (patch.mannequinSpec !== undefined) {
+                if (patch.mannequinSpec !== null && typeof patch.mannequinSpec !== 'object') {
+                    return json({ error: 'mannequinSpec must be an object' }, 400)
+                }
+                updates.mannequin_spec = patch.mannequinSpec
+            }
             if (patch.height) {
                 if (patch.height.valueCm !== undefined) updates.height_value_cm = patch.height.valueCm
                 if (patch.height.confidence) {

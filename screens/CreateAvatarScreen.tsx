@@ -1,14 +1,14 @@
-import React, { useState, useCallback } from "react";
-import { View, StyleSheet, TouchableOpacity, Dimensions, Platform, ScrollView, TextInput, KeyboardAvoidingView, Keyboard } from 'react-native';
+import React, { useState, useMemo, useCallback, useEffect } from "react";
+import { View, StyleSheet, TouchableOpacity, Dimensions, Platform, ScrollView, TextInput, KeyboardAvoidingView, Keyboard, ActivityIndicator, Alert } from 'react-native';
 import { ScaledText } from '../components/ui/ScaledText';
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { useAppNavigation } from '../hooks/useAppNavigation';
 import * as Haptics from "expo-haptics";
+import * as ImagePicker from "expo-image-picker";
 import { BlurView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
 
-import AppColors from "../constants/AppColors";
 import LiquidGlass2026Theme from "../constants/LiquidGlass2026Theme";
 import { useTranslation } from 'react-i18next';
 
@@ -16,9 +16,13 @@ const { width } = Dimensions.get("window");
 
 import { BODY_TYPES, BodyTypeId } from "../src/types/bodyTypes";
 import useAvatarStore from "../store/avatarStore";
-// Mannequin photo is not distributable (untracked, git-ignored), so the
-// preview renders a neutral bundled-icon placeholder instead of a static
-// image require that breaks clean-clone bundling.
+import useAuthStore from "../store/auth";
+import useBodyProfileStore, { selectActiveMannequinSpec, selectActiveProfile } from "../store/bodyProfileStore";
+import MannequinCanvas from "../src/components/MannequinCanvas";
+import { manualSpec } from "../src/services/mannequinFit";
+import { syncProfile } from "../src/services/mannequinProfile";
+import { consentToPhotoAnalysis, deriveMannequinFromPhoto } from "../src/services/mannequinService";
+import type { MannequinSpec } from "../src/types/mannequin";
 
 export default function CreateAvatarScreen() {
     const { t } = useTranslation();
@@ -32,29 +36,97 @@ export default function CreateAvatarScreen() {
     const setMeasurements = useAvatarStore((s) => s.setMeasurements);
     const setStoreGender = useAvatarStore((s) => s.setGender);
 
+    const user = useAuthStore((s) => s.user);
+    const current = useBodyProfileStore(selectActiveProfile);
+    const activeProfile = current?.userId === user?.id ? current : undefined;
+    const saved = useBodyProfileStore(selectActiveMannequinSpec);
+    const activeMannequinSpec = activeProfile ? saved : undefined;
+    const createProfile = useBodyProfileStore((s) => s.createProfile);
+    const setMannequinSpec = useBodyProfileStore((s) => s.setMannequinSpec);
+    const setBpHeight = useBodyProfileStore((s) => s.setHeight);
+    const setBpWeight = useBodyProfileStore((s) => s.setWeight);
+    const setBpBodyType = useBodyProfileStore((s) => s.setBodyType);
+    const setBpGender = useBodyProfileStore((s) => s.setGender);
+
     // Local State for real measurements
-    const [heightCm, setHeightCm] = useState(storedHeight || "175");
-    const [weightKg, setWeightKg] = useState(storedWeight || "70");
-    const [bodyType, setBodyType] = useState<BodyTypeId>(storedBodyType || "average");
-    const [gender, setGender] = useState<"male" | "female">(storedGender || "male");
+    const [heightCm, setHeightCm] = useState(
+        activeProfile?.height?.valueCm ? String(Math.round(activeProfile.height.valueCm)) : (storedHeight || "175")
+    );
+    const [weightKg, setWeightKg] = useState(
+        activeProfile?.weightKg ? String(Math.round(activeProfile.weightKg)) : (storedWeight || "70")
+    );
+    const [bodyType, setBodyType] = useState<BodyTypeId>((activeProfile?.bodyType as BodyTypeId) || storedBodyType || "average");
+    const [gender] = useState<"male" | "female">(
+        activeProfile?.gender === 'female' ? 'female' : (storedGender || "male")
+    );
+    const [derivedSpec, setDerivedSpec] = useState<MannequinSpec | null>(activeMannequinSpec ?? null);
+    const [derivingPhoto, setDerivingPhoto] = useState(false);
+
+    useEffect(() => setDerivedSpec(activeMannequinSpec ?? null), [activeMannequinSpec]);
+    const previewSpec = useMemo(() => derivedSpec ?? manualSpec('male',bodyType,parseInt(heightCm,10)),
+        [derivedSpec,bodyType,heightCm]);
+
+    const handleUploadPhotoToDerive = useCallback(async () => {
+        try {
+            const genderModel = await consentToPhotoAnalysis();
+            if (!genderModel) return;
+            const picked = await ImagePicker.launchImageLibraryAsync({
+                mediaTypes: ['images'],
+                quality: 0.9,
+            });
+            if (picked.canceled || !picked.assets?.[0]?.uri) return;
+
+            setDerivingPhoto(true);
+            const {bodySpec:spec} = await deriveMannequinFromPhoto({
+                photoUri:picked.assets[0].uri, genderModel, photoProcessingConsent:true,
+                heightCm:activeProfile?.heightConfirmed ? parseInt(heightCm,10) || undefined : undefined,
+            });
+            if (useAuthStore.getState().user?.id !== user?.id) return;
+            setDerivedSpec(spec);
+            let profileId = activeProfile?.id;
+            if (!profileId) {
+                profileId = createProfile(user?.id || 'local-user').id;
+            }
+            setMannequinSpec(profileId, spec);
+            void syncProfile(profileId);
+            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        } catch (err) {
+            Alert.alert(t('common.error'), err instanceof Error ? err.message : 'Photo derivation failed.');
+        } finally {
+            setDerivingPhoto(false);
+        }
+    }, [heightCm, activeProfile?.heightConfirmed, activeProfile?.id, createProfile, setMannequinSpec, t, user?.id]);
 
     const handleContinue = () => {
         // Save back to store
         setMeasurements(heightCm, weightKg, bodyType);
         setStoreGender(gender);
+
+        const hVal = parseInt(heightCm, 10);
+        const wVal = parseInt(weightKg, 10);
+        if (Number.isFinite(hVal) && hVal >= 80 && hVal <= 250) {
+            const profileId = activeProfile?.id ?? createProfile(user?.id || 'local-user').id;
+            setBpHeight(profileId, hVal, 'manual');
+            if (Number.isFinite(wVal) && wVal >= 20 && wVal <= 300) setBpWeight(profileId, wVal);
+            setBpBodyType(profileId, bodyType);
+            setBpGender(profileId, gender);
+            setMannequinSpec(profileId, previewSpec);
+            void syncProfile(profileId,true);
+        }
         
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         
         if (navigation.canGoBack()) {
             navigation.goBack();
         } else {
-            navigation.navigate('AIOutfit', { source: 'wardrobe' });
+            navigation.navigate('MannequinTryOn', { sourceScreen: 'CreateAvatar' });
         }
     };
 
     const handleHeightChange = (text: string) => {
         const clean = text.replace(/[^0-9]/g, '');
         if (clean.length <= 3) {
+            setDerivedSpec(null);
             setHeightCm(clean);
             setMeasurements(clean, weightKg, bodyType);
         }
@@ -63,12 +135,14 @@ export default function CreateAvatarScreen() {
     const handleWeightChange = (text: string) => {
         const clean = text.replace(/[^0-9]/g, '');
         if (clean.length <= 3) {
+            setDerivedSpec(null);
             setWeightKg(clean);
             setMeasurements(heightCm, clean, bodyType);
         }
     };
 
     const handleBodyTypeChange = (bt: BodyTypeId) => {
+        setDerivedSpec(null);
         setBodyType(bt);
         setMeasurements(heightCm, weightKg, bt);
     };
@@ -110,10 +184,15 @@ export default function CreateAvatarScreen() {
                     keyboardShouldPersistTaps="handled"
                     keyboardDismissMode="on-drag"
                 >
-                    {/* Static Mannequin Preview */}
+                    {/* Studio preview */}
                     <View style={styles.mannequinViewer}>
                         <View style={styles.mannequinPlaceholder}>
-                            <Ionicons name="person-outline" size={120} color="rgba(23,58,101,0.25)" />
+                            <MannequinCanvas
+                                testID="createAvatar-mannequin-canvas"
+                                mannequinSpec={previewSpec}
+                                width={270}
+                                height={360}
+                            />
                         </View>
                         <View style={styles.mannequinOverlay}>
                             <BlurView intensity={30} tint="light" style={styles.mannequinOverlayInner}>
@@ -123,6 +202,41 @@ export default function CreateAvatarScreen() {
                                 </ScaledText>
                             </BlurView>
                         </View>
+                    </View>
+
+                    {/* Primary Photo Derivation & Try-On Actions */}
+                    <View style={styles.photoDeriveRow}>
+                        <TouchableOpacity
+                            testID="createAvatarUploadPhotoBtn"
+                            style={styles.photoDeriveButton}
+                            onPress={() => void handleUploadPhotoToDerive()}
+                            disabled={derivingPhoto}
+                            activeOpacity={0.85}
+                            accessibilityRole="button"
+                        >
+                            {derivingPhoto ? (
+                                <ActivityIndicator size="small" color="#FFFFFF" />
+                            ) : (
+                                <Ionicons name="camera-outline" size={18} color="#FFFFFF" />
+                            )}
+                            <ScaledText style={styles.photoDeriveButtonText}>
+                                {derivingPhoto
+                                    ? 'Analyzing 3D proportions…'
+                                    : t('createAvatar.uploadPhotoDerive', { defaultValue: 'Upload Photo to Derive Mannequin' })}
+                            </ScaledText>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                            testID="createAvatarTryOnBtn"
+                            style={styles.tryOnOpenButton}
+                            onPress={() => navigation.navigate('MannequinTryOn', { sourceScreen: 'CreateAvatar' })}
+                            activeOpacity={0.85}
+                            accessibilityRole="button"
+                        >
+                            <Ionicons name="shirt-outline" size={18} color="#173A65" />
+                            <ScaledText style={styles.tryOnOpenButtonText}>
+                                {t('createAvatar.openTryOn', { defaultValue: 'Try-On' })}
+                            </ScaledText>
+                        </TouchableOpacity>
                     </View>
 
                     {/* Controls — directly below mannequin */}
@@ -331,7 +445,7 @@ const styles = StyleSheet.create({
 
     // ── 3D Viewer ─────────────────────────────────
     mannequinViewer: {
-        height: 520,
+        height: 476,
         zIndex: 1,
         overflow: "hidden",
         borderRadius: 30,
@@ -345,6 +459,45 @@ const styles = StyleSheet.create({
         shadowRadius: 20,
         elevation: 4,
     },
+    photoDeriveRow: {
+        flexDirection: 'row',
+        gap: 10,
+        marginTop: 14,
+        marginBottom: 8,
+    },
+    photoDeriveButton: {
+        flex: 1,
+        minHeight: 48,
+        borderRadius: 18,
+        backgroundColor: '#173A65',
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        paddingHorizontal: 14,
+    },
+    photoDeriveButtonText: {
+        color: '#FFFFFF',
+        fontSize: 13,
+        fontWeight: '700',
+    },
+    tryOnOpenButton: {
+        minHeight: 48,
+        borderRadius: 18,
+        backgroundColor: '#FFFFFF',
+        borderWidth: 1,
+        borderColor: 'rgba(23,58,101,0.18)',
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 6,
+        paddingHorizontal: 14,
+    },
+    tryOnOpenButtonText: {
+        color: '#173A65',
+        fontSize: 13,
+        fontWeight: '700',
+    },
     mannequinPlaceholder: {
         width: '100%',
         height: '100%',
@@ -353,7 +506,7 @@ const styles = StyleSheet.create({
     },
     mannequinOverlay: {
         position: "absolute",
-        bottom: 12,
+        top: 2,
         alignSelf: "center",
         borderRadius: 20,
         overflow: "hidden",

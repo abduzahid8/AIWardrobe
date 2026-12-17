@@ -1,0 +1,457 @@
+import axios, { type AxiosError } from 'axios';
+import * as ImageManipulator from 'expo-image-manipulator';
+import * as FileSystem from 'expo-file-system/legacy';
+import { resolvePendingWardrobeImage } from './pendingWardrobeMedia';
+import { randomUUID } from 'expo-crypto';
+import { Alert } from 'react-native';
+import Config from '../config/env';
+import { supabase } from '../../lib/supabase';
+import { BUCKET_PATTERN, validSpec, outfitPasses } from './mannequinFit';
+import type { ClothingItem } from '../types/domain';
+import type {
+  BodySpec3D,
+  MannequinViews,
+  MannequinGenderModel,
+  GarmentFitIntent,
+  GarmentTryOnInput,
+  MultiGarmentTryOnRequest,
+  MultiGarmentTryOnResult,
+  TryOnGarmentSlot,
+} from '../types/mannequin';
+
+export const MANNEQUIN_MAX_PHOTO_WIDTH = 768;
+export const MANNEQUIN_MAX_PHOTO_HEIGHT = 1024;
+export const MANNEQUIN_JPEG_QUALITY = 0.85;
+
+function normalizeBaseUrl(url: string | undefined): string {
+  if (!url || typeof url !== 'string') return '';
+  return url.trim().replace(/\/+$/, '');
+}
+
+function buildEdgeHeaders(baseHeaders: Record<string, string>): Record<string, string> {
+  const anonKey = Config.supabase?.anonKey?.trim();
+  if (!anonKey || baseHeaders.apikey || baseHeaders.Apikey) {
+    return baseHeaders;
+  }
+  return {
+    ...baseHeaders,
+    apikey: anonKey,
+  };
+}
+
+function isTimeoutError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = (err as { code?: string }).code;
+  const msg = err instanceof Error ? err.message : '';
+  return code === 'ECONNABORTED' || code === 'ETIMEDOUT' || /timeout/i.test(msg);
+}
+
+export interface NormalizePhotoResult {
+  uri: string;
+  base64: string;
+  dataUri: string;
+  width: number;
+  height: number;
+}
+
+export class MannequinServiceError extends Error {
+  status?: number;
+  code?: string;
+
+  constructor(message: string, status?: number, code?: string) {
+    super(message);
+    this.name = 'MannequinServiceError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+function extractHttpStatus(err: unknown): number | undefined {
+  if (axios.isAxiosError(err)) {
+    return (err as AxiosError).response?.status;
+  }
+  if (err && typeof err === 'object' && 'response' in err) {
+    const resp = (err as { response?: { status?: number } }).response;
+    return resp?.status;
+  }
+  return undefined;
+}
+
+function extractErrorPayload(err: unknown): { message?: string; code?: string } {
+  if (err && typeof err === 'object' && 'response' in err) {
+    const data = (err as { response?: { data?: { error?: string; message?: string; code?: string } } })
+      .response?.data;
+    if (data && typeof data === 'object') {
+      return {
+        message:
+          typeof data.error === 'string'
+            ? data.error
+            : typeof data.message === 'string'
+              ? data.message
+              : undefined,
+        code: typeof data.code === 'string' ? data.code : undefined,
+      };
+    }
+  }
+  if (err instanceof Error) {
+    return { message: err.message };
+  }
+  return {};
+}
+
+// Only remove temporary copies we created. A picker or wardrobe source can
+// point to an original file and must never be deleted here.
+async function normalizeImage(uri: string, garment: boolean): Promise<NormalizePhotoResult> {
+  if (!uri) throw new MannequinServiceError('Image required.', 400, 'invalid_input');
+  const format = garment ? ImageManipulator.SaveFormat.PNG : ImageManipulator.SaveFormat.JPEG;
+  const options = { compress: garment ? 1 : MANNEQUIN_JPEG_QUALITY, format, base64: true };
+  const generated = new Set<string>();
+  try {
+    let result = await ImageManipulator.manipulateAsync(
+      uri,
+      [{ resize: { width: MANNEQUIN_MAX_PHOTO_WIDTH } }],
+      options
+    );
+    generated.add(result.uri);
+    if (result.height > MANNEQUIN_MAX_PHOTO_HEIGHT) {
+      result = await ImageManipulator.manipulateAsync(
+        result.uri,
+        [{ resize: { height: MANNEQUIN_MAX_PHOTO_HEIGHT } }],
+        options
+      );
+      generated.add(result.uri);
+    }
+    if (!result.base64) throw new Error('No image data');
+    return {
+      uri,
+      width: result.width,
+      height: result.height,
+      base64: result.base64,
+      dataUri: (garment ? 'data:image/png;base64,' : 'data:image/jpeg;base64,') + result.base64,
+    };
+  } catch {
+    if (uri.startsWith('data:image/'))
+      return { uri, base64: uri.split(',')[1] || '', dataUri: uri, width: 0, height: 0 };
+    throw new MannequinServiceError('Could not prepare your image.', 422, 'normalization_failed');
+  } finally {
+    for (const copy of generated) {
+      if (copy !== uri && FileSystem.cacheDirectory && copy?.startsWith(FileSystem.cacheDirectory)) {
+        await FileSystem.deleteAsync(copy, { idempotent: true });
+      }
+    }
+  }
+}
+
+export const normalizePhotoForMannequin = (uri: string) => normalizeImage(uri, false);
+export const normalizeGarmentForTryOn = (uri: string) => normalizeImage(uri, true);
+
+const CATEGORY_SLOT_ALIASES: Record<string, TryOnGarmentSlot> = {
+  top: 'top',
+  tops: 'top',
+  upper_body: 'top',
+  layer: 'layer',
+  outerwear: 'layer',
+  coat: 'layer',
+  jacket: 'layer',
+  bottom: 'bottom',
+  bottoms: 'bottom',
+  lower_body: 'bottom',
+  dress: 'dress',
+  dresses: 'dress',
+  shoes: 'shoes',
+  footwear: 'shoes',
+  accessory: 'accessory',
+  accessories: 'accessory',
+  other: 'accessory',
+};
+
+const SHOE_KEYWORD_RE =
+  /\b(shoe|shoes|sneaker|sneakers|loafer|loafers|boot|boots|heel|heels|sandal|sandals|derby|derbies|trainer|trainers|mule|mules|moccasin|moccasins|oxford(?!\s+(?:shirt|shirts|button|collar|cloth|weave|polo)))\b/;
+const DRESS_KEYWORD_RE =
+  /\b(dress(?!\s+(?:shirt|shirts|pant|pants|trouser|trousers|shoe|shoes|sock|socks|belt|coat))|dresses|gown|jumpsuit|romper)\b/;
+const LAYER_KEYWORD_RE =
+  /\b(jacket|coat|blazer|cardigan|hoodie|trench|parka|overcoat|vest|gilet|outerwear|layer|anorak|bomber|peacoat|windbreaker)\b/;
+const BOTTOM_KEYWORD_RE =
+  /\b(pant|pants|trouser|trousers|jean|jeans|chino|chinos|short|shorts|skirt|legging|leggings|slack|slacks|jogger|joggers|culotte|culottes)\b/;
+const ACCESSORY_KEYWORD_RE =
+  /\b(hat|cap|beanie|scarf|belt|bag|handbag|tote|backpack|watch|sunglass|sunglasses|glasses|tie|pocket\s+square|wallet|jewelry|jewellery)\b/;
+
+/**
+ * Map a ClothingItem / generic garment category & subCategory onto a TryOnGarmentSlot.
+ * Normalizes explicit category/subCategory schema aliases before falling back to name keywords.
+ */
+export function mapCategoryToTryOnSlot(
+  category?: string,
+  subCategory?: string,
+  name?: string
+): TryOnGarmentSlot {
+  const normCategory = (category || '').trim().toLowerCase();
+  const normSubCategory = (subCategory || '').trim().toLowerCase();
+  const normName = (name || '').trim().toLowerCase();
+
+  const catSlot = normCategory ? CATEGORY_SLOT_ALIASES[normCategory] : undefined;
+  const subSlot = normSubCategory ? CATEGORY_SLOT_ALIASES[normSubCategory] : undefined;
+
+  // Specific subCategory overrides generic 'top'/'other' buckets (e.g. category='top', subCategory='jacket')
+  if (subSlot && (!catSlot || normCategory === 'other' || (catSlot === 'top' && subSlot === 'layer'))) {
+    return subSlot;
+  }
+  if (catSlot) {
+    // Refine generic 'top'/'upper_body' when subCategory or name explicitly describes outerwear
+    if (catSlot === 'top' && LAYER_KEYWORD_RE.test(`${normSubCategory} ${normName}`)) {
+      return 'layer';
+    }
+    // Allow keyword refinement when category is 'other' and subCategory wasn't an explicit alias
+    if (normCategory === 'other') {
+      const subText = `${normSubCategory} ${normName}`.trim();
+      if (SHOE_KEYWORD_RE.test(subText)) return 'shoes';
+      if (DRESS_KEYWORD_RE.test(subText)) return 'dress';
+      if (LAYER_KEYWORD_RE.test(subText)) return 'layer';
+      if (BOTTOM_KEYWORD_RE.test(subText)) return 'bottom';
+    }
+    return catSlot;
+  }
+
+  const combined = `${normCategory} ${normSubCategory} ${normName}`;
+  if (SHOE_KEYWORD_RE.test(combined)) return 'shoes';
+  if (DRESS_KEYWORD_RE.test(combined)) return 'dress';
+  if (LAYER_KEYWORD_RE.test(combined)) return 'layer';
+  if (BOTTOM_KEYWORD_RE.test(combined)) return 'bottom';
+  if (ACCESSORY_KEYWORD_RE.test(combined)) return 'accessory';
+  return 'top';
+}
+
+/**
+ * Convert Wardrobe `ClothingItem` objects into `GarmentTryOnInput[]` for server rendering.
+ */
+export function clothingItemsToGarmentInputs(
+  items: ReadonlyArray<
+    Pick<ClothingItem, 'id' | 'name' | 'category' | 'subCategory' | 'imageUrl' | 'thumbnailUrl'> & {
+      fitIntent?: GarmentFitIntent;
+    }
+  >
+): GarmentTryOnInput[] {
+  const result: GarmentTryOnInput[] = [];
+  for (const item of items) {
+    const imageUri = item.imageUrl || item.thumbnailUrl;
+    if (!imageUri) continue;
+    result.push({
+      id: item.id,
+      name: item.name || item.subCategory || item.category,
+      slot: mapCategoryToTryOnSlot(item.category, item.subCategory, item.name),
+      imageUri,
+      category: item.category,
+      subCategory: item.subCategory,
+      fitIntent: item.fitIntent,
+    });
+  }
+  return result;
+}
+
+type Action = 'resolve' | 'derive' | 'render';
+const paths = {
+  resolve: '/api/mannequin/resolve',
+  derive: '/api/mannequin/derive',
+  render: '/api/tryon/render',
+};
+
+async function currentOwner() {
+  const id = (await supabase.auth.getSession()).data.session?.user.id;
+  if (!id) throw new MannequinServiceError('Sign in to use the fitting room.', 401);
+  return id;
+}
+
+async function post<T>(action: Action, payload: Record<string, unknown>, owner?: string): Promise<T> {
+  const session = (await supabase.auth.getSession()).data.session;
+  if (owner && owner !== session?.user.id)
+    throw new MannequinServiceError('Account changed.', 401, 'account_changed');
+  if (!session?.access_token) throw new MannequinServiceError('Sign in to use the fitting room.', 401);
+  const headers: Record<string, string> = {
+    Authorization: 'Bearer ' + session.access_token,
+    'Content-Type': 'application/json',
+  };
+  if (action === 'render') headers['Idempotency-Key'] = String(payload.requestId);
+  const timeout = { resolve: 15000, derive: 100000, render: 935000 }[action];
+  const express = normalizeBaseUrl(Config.api.url);
+  const edge = normalizeBaseUrl(Config.supabase.url);
+  const worker = normalizeBaseUrl(Config.api.tryonWorkerUrl);
+  // A timed-out POST might already have allocated GPU time. Only missing routes
+  // can fail over. Both transports carry the same idempotency key.
+  const direct =
+    action === 'resolve' && worker ? worker + '/v1/mannequin/resolve' : express && express + paths[action];
+  const targets = [
+    ...(direct ? [direct] : []),
+    ...(edge && !edge.includes('placeholder.supabase.co') ? [edge + '/functions/v1/mannequin-tryon'] : []),
+  ];
+  for (const [index, endpoint] of targets.entries()) {
+    const isEdge = endpoint !== direct;
+    try {
+      const res = await axios.post<T>(endpoint, isEdge ? { action, ...payload } : payload, {
+        headers: isEdge ? buildEdgeHeaders(headers) : headers,
+        timeout,
+      });
+      if ((await supabase.auth.getSession()).data.session?.user.id !== session.user.id) {
+        throw new MannequinServiceError('Account changed.', 401, 'account_changed');
+      }
+      return res.data;
+    } catch (err) {
+      if (err instanceof MannequinServiceError) throw err;
+      const status = extractHttpStatus(err);
+      const { code, message } = extractErrorPayload(err);
+      if ((status === 404 || status === 410) && !code && index + 1 < targets.length) continue;
+      if (isTimeoutError(err))
+        throw new MannequinServiceError('The request timed out. Please check again later.', 504, 'timeout');
+      throw new MannequinServiceError(message || 'The fitting room is unavailable.', status || 503, code);
+    }
+  }
+  throw new MannequinServiceError('Mannequin API unavailable.', 503);
+}
+
+export function viewUrls(bucketId: string): MannequinViews {
+  if (!BUCKET_PATTERN.test(bucketId)) throw new MannequinServiceError('Invalid mannequin.', 400);
+  const base = normalizeBaseUrl(Config.api.tryonWorkerUrl) + '/v1/mannequin/assets/' + bucketId + '/';
+  return {
+    frontUrl: base + 'front_rgb.png',
+    left34Url: base + 'left34_rgb.png',
+    right34Url: base + 'right34_rgb.png',
+  };
+}
+
+export async function resolveMannequin(mannequinBucketId: string): Promise<MannequinViews> {
+  const expected = viewUrls(mannequinBucketId);
+  const views = await post<MannequinViews & { mannequinBucketId: string }>('resolve', { mannequinBucketId });
+  if (
+    views?.mannequinBucketId !== mannequinBucketId ||
+    (Object.keys(expected) as (keyof MannequinViews)[]).some((k) => expected[k] !== views[k])
+  ) {
+    throw new MannequinServiceError('Unexpected mannequin views.', 502);
+  }
+  return expected;
+}
+
+export function isTryOnResult(url: string, bucketId: string) {
+  const prefix = normalizeBaseUrl(Config.api.tryonWorkerUrl) + '/v1/tryon/results/';
+  const parts = url.startsWith(prefix) ? url.slice(prefix.length).split('/') : [];
+  return (
+    parts.length === 3 &&
+    ['catalog', 'private'].includes(parts[0]) &&
+    parts[1] === bucketId &&
+    /^[0-9a-f]{64}\.webp$/.test(parts[2])
+  );
+}
+
+export async function deriveMannequinFromPhoto(input: {
+  genderModel: MannequinGenderModel;
+  photoProcessingConsent: true;
+  photoUri: string;
+  heightCm?: number;
+  bodyProfileId?: string;
+  useVlmRefinement?: boolean;
+}) {
+  if (!['male', 'female'].includes(input.genderModel) || input.photoProcessingConsent !== true) {
+    throw new MannequinServiceError(
+      'Choose a model and allow photo analysis first.',
+      400,
+      'CONSENT_REQUIRED'
+    );
+  }
+  const owner = await currentOwner();
+  const { dataUri } = await normalizePhotoForMannequin(input.photoUri);
+  if (!dataUri) throw new MannequinServiceError('Could not prepare the photo.', 422);
+  const result = await post<{ success: boolean; bodySpec: BodySpec3D }>(
+    'derive',
+    {
+      genderModel: input.genderModel,
+      photoProcessingConsent: true,
+      photoBase64: dataUri,
+      heightCm: input.heightCm,
+      bodyProfileId: input.bodyProfileId,
+      useVlmRefinement: input.useVlmRefinement === true,
+    },
+    owner
+  );
+  if (!result?.success || !validSpec(result.bodySpec) || result.bodySpec.genderModel !== input.genderModel) {
+    throw new MannequinServiceError('Invalid 3D analysis result.', 502);
+  }
+  return result;
+}
+
+export async function renderMultiGarmentOutfit(input: MultiGarmentTryOnRequest) {
+  if (!validSpec(input.mannequinSpec) || input.photoProcessingConsent !== true) {
+    throw new MannequinServiceError('Select a mannequin and allow draping first.', 400);
+  }
+  const owner = await currentOwner();
+  const mannequinBucketId = input.mannequinSpec.mannequinBucketId;
+  const garments = await Promise.all(
+    outfitPasses(input.garments).map(async ({ id, slot, imageUri, source }) => {
+      if (imageUri.startsWith('file://') && source === 'user') {
+        const local = resolvePendingWardrobeImage(imageUri, owner);
+        if (!local)
+          throw new MannequinServiceError(
+            'Wardrobe image belongs to another account.',
+            403,
+            'GARMENT_NOT_OWNED'
+          );
+        imageUri = (await normalizeGarmentForTryOn(local)).dataUri;
+      }
+      return { id, slot, imageUri, source: source || 'user' };
+    })
+  );
+  if (!garments.length) throw new MannequinServiceError('Choose a garment.', 400);
+  const result = await post<MultiGarmentTryOnResult>(
+    'render',
+    {
+      requestId: randomUUID(),
+      mannequinBucketId,
+      photoProcessingConsent: true,
+      garments,
+      numTimesteps: input.numTimesteps ?? 20,
+    },
+    owner
+  );
+  const resultUrl = result?.resultUrl || result?.resultImage;
+  if (!result?.success || typeof resultUrl !== 'string' || !isTryOnResult(resultUrl, mannequinBucketId)) {
+    throw new MannequinServiceError('Invalid try-on result.', 502);
+  }
+  return { ...result, resultUrl, resultImage: resultUrl };
+}
+
+export function consentToPhotoAnalysis(refine = false) {
+  return new Promise<MannequinGenderModel | null>((resolve) => {
+    Alert.alert(
+      'Choose your 3D model',
+      'Allow AIWardrobe to analyze a photo for visual proportions? Only your fit settings are saved. ' +
+        (refine
+          ? 'OpenRouter will also receive the photo for optional refinement.'
+          : 'The photo is processed in memory on the AIWardrobe server.'),
+      [
+        { text: 'Cancel', style: 'cancel', onPress: () => resolve(null) },
+        { text: 'Male model', onPress: () => resolve('male') },
+        { text: 'Female model', onPress: () => resolve('female') },
+      ],
+      { cancelable: true, onDismiss: () => resolve(null) }
+    );
+  });
+}
+
+export function tryOnMessage(error: unknown): string {
+  if (error instanceof MannequinServiceError) {
+    if (error.status === 429) {
+      if (error.code === 'MONTHLY_BUDGET_EXCEEDED')
+        return 'The monthly try-on budget is used up. Saved looks are still available.';
+      if (error.code === 'DAILY_QUOTA_EXCEEDED')
+        return 'Daily limit reached. New outfits reset at midnight UTC. You can still view cached outfits.';
+      return 'Too many requests. Wait a minute and try again.';
+    }
+    if (
+      error.code === 'CATALOG_RIGHTS_UNVERIFIED' ||
+      error.code === 'GARMENT_NOT_OWNED' ||
+      error.code === 'INVALID_INPUT'
+    ) {
+      return 'This photo is unavailable for try-on. Choose a studio sample or a photo from your wardrobe.';
+    }
+    if (error.status === 403) return 'Try-on requires Premium or an active trial.';
+    if (error.status === 401) return 'Sign in again to use the fitting room.';
+  }
+  return error instanceof Error ? error.message : 'Try-on is unavailable right now.';
+}

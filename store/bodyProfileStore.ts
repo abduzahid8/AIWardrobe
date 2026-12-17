@@ -24,6 +24,7 @@ import {
   createEmptyBodyProfile,
 } from '../src/types/bodyProfile';
 import { GarmentPhysicalProfile } from '../src/types/garment';
+import type { MannequinSpec } from '../src/types/mannequin';
 
 const STORAGE_KEY = 'body-profile-storage-v1';
 const FIT_ENGINE_VERSION = 'fit-engine/v1';
@@ -51,6 +52,7 @@ interface BodyProfileState {
     zone: keyof BodyProfile['measurements'],
     valueCm: number,
   ) => void;
+  setMannequinSpec: (id: string, spec: MannequinSpec) => void;
   setStatus: (id: string, status: BodyProfileStatus) => void;
   deleteProfile: (id: string) => void;
 
@@ -111,6 +113,7 @@ export const useBodyProfileStore = create<BodyProfileState>()(
               ...state.profiles,
               [id]: bumpVersion({
                 ...existing,
+                heightConfirmed: true,
                 height: {
                   valueCm,
                   confidence: source === 'apple_measure' || source === 'arkit_height' ? 'high' : 'medium',
@@ -163,6 +166,17 @@ export const useBodyProfileStore = create<BodyProfileState>()(
         get().updateProfile(id, { status });
       },
 
+      setMannequinSpec: (id, spec) => {
+        const existing = get().profiles[id];
+        if (!existing || spec.retainSourcePhoto !== false) return;
+        // Changing a visual bucket must never change personal gender or physical measurements.
+        get().updateProfile(id, {
+          status: 'ready',
+          mannequinSpec: spec,
+          privacy: { ...existing.privacy, retainSourcePhoto: false },
+        });
+      },
+
       deleteProfile: (id) => {
         set((state) => {
           const { [id]: _removed, ...rest } = state.profiles;
@@ -204,6 +218,12 @@ export const useBodyProfileStore = create<BodyProfileState>()(
 export function selectActiveProfile(state: BodyProfileState): BodyProfile | undefined {
   if (!state.activeProfileId) return undefined;
   return state.profiles[state.activeProfileId];
+}
+
+/** Return the active body profile's derived MannequinSpec (or undefined). */
+export function selectActiveMannequinSpec(state: BodyProfileState): MannequinSpec | undefined {
+  const spec = selectActiveProfile(state)?.mannequinSpec;
+  return spec?.version === '3d_v1' && spec.retainSourcePhoto === false ? spec : undefined;
 }
 
 /**

@@ -30,6 +30,7 @@ export const Config = {
   },
   api: {
     url: str(process.env.EXPO_PUBLIC_API_URL, 'https://aiwardrobe-api.onrender.com'),
+    tryonWorkerUrl: str(process.env.EXPO_PUBLIC_TRYON_WORKER_URL, 'https://aiwardrobe-cloudflare-tryon.vzahid-aiwardrobe.workers.dev'),
     alicevisionUrl: str(process.env.EXPO_PUBLIC_ALICEVISION_URL),
   },
   ai: {

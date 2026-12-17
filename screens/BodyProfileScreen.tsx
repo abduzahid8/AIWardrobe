@@ -1,28 +1,10 @@
 /**
- * BodyProfileScreen — let the user create / edit their calibrated body.
- *
- * Month 1 of docs/AIWARDROBE_6_MONTH_BODY_FIT_VTON_PLAN.md. This screen
- * captures the data that the fit engine and (future) SAM 3D Body photo
- * analysis both consume. The MVP flow is manual entry; the photo upload
- * for SAM lands in Month 3.
- *
- * Sections:
- *   1. Height (with source choice: Apple Measure vs manual)
- *   2. Weight (optional)
- *   3. Body Type (chips, from shared src/types/bodyTypes.ts BODY_TYPES)
- *   4. Gender (4 options)
- *   5. Optional measurements (chest, waist, hips, shoulders, arm, inseam, foot)
- *   6. Privacy toggles (retain source photo, retain mesh)
- *
- * Persisted via bodyProfileStore (Zustand + AsyncStorage). On save, we
- * also PATCH /body-profiles/:id so the server has a copy.
- *
- * Navigation:
- *   - Reachable from Profile tab (added in Month 1 nav wiring) and
- *     from the try-on screen ("Set up body profile" CTA in Month 2).
+ * Personal measurements are independent of visual mannequin settings.
+ * Photo analysis is opt-in and cannot enable source-photo retention.
+ * Cloud writes are restricted to the signed-in user's active profile.
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -37,18 +19,25 @@ import {
 import { useTranslation } from 'react-i18next';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import * as ImagePicker from 'expo-image-picker';
 
 import { useBodyProfileStore, selectActiveProfile } from '../store/bodyProfileStore';
 import { BODY_TYPES, BodyTypeId } from '../src/types/bodyTypes';
 import type { BodyProfile, GenderOption, BodyProfileSource } from '../src/types/bodyProfile';
+import type { MannequinSpec } from '../src/types/mannequin';
 import type { RootStackParamList } from '../navigation/types';
 import useAuthStore from '../store/auth';
-import { colors as themeColors } from '../src/theme';
+import MannequinCanvas from '../src/components/MannequinCanvas';
+import { consentToPhotoAnalysis, deriveMannequinFromPhoto } from '../src/services/mannequinService';
+import { manualSpec, validSpec } from '../src/services/mannequinFit';
+import { syncProfile, restoreMannequin } from '../src/services/mannequinProfile';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 const GENDERS: GenderOption[] = ['male', 'female', 'other', 'prefer_not_to_say'];
 const HEIGHT_SOURCES: { id: BodyProfileSource; key: string }[] = [
   { id: 'apple_measure', key: 'heightSourceApple' },
   { id: 'manual', key: 'heightSourceManual' },
+  { id: 'photo_mannequin_v1', key: 'heightSourcePhoto' },
 ];
 
 const MEASUREMENT_FIELDS = [
@@ -68,7 +57,8 @@ const BodyProfileScreen: React.FC = () => {
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const user = useAuthStore((s: ReturnType<typeof useAuthStore.getState>) => s.user);
 
-  const activeProfile = useBodyProfileStore(selectActiveProfile);
+  const stored = useBodyProfileStore(selectActiveProfile);
+  const activeProfile = stored?.userId === user?.id ? stored : undefined;
   const createProfile = useBodyProfileStore((s: ReturnType<typeof useBodyProfileStore.getState>) => s.createProfile);
   const updateProfile = useBodyProfileStore((s: ReturnType<typeof useBodyProfileStore.getState>) => s.updateProfile);
   const setHeight = useBodyProfileStore((s: ReturnType<typeof useBodyProfileStore.getState>) => s.setHeight);
@@ -76,12 +66,15 @@ const BodyProfileScreen: React.FC = () => {
   const setBodyType = useBodyProfileStore((s: ReturnType<typeof useBodyProfileStore.getState>) => s.setBodyType);
   const setGender = useBodyProfileStore((s: ReturnType<typeof useBodyProfileStore.getState>) => s.setGender);
   const setMeasurement = useBodyProfileStore((s: ReturnType<typeof useBodyProfileStore.getState>) => s.setMeasurement);
+  const setMannequinSpec = useBodyProfileStore((s: ReturnType<typeof useBodyProfileStore.getState>) => s.setMannequinSpec);
 
-  const [heightCm, setHeightCmLocal] = useState('175');
+  const [heightCm, setHeightCmLocal] = useState('');
   const [weight, setWeightLocal] = useState('70');
   const [bodyType, setBodyTypeLocal] = useState<BodyTypeId>('average');
   const [gender, setGenderLocal] = useState<GenderOption>('male');
   const [heightSource, setHeightSourceLocal] = useState<BodyProfileSource>('manual');
+  const [derivedSpec, setDerivedSpec] = useState<MannequinSpec | null>(null);
+  const [derivingPhoto, setDerivingPhoto] = useState(false);
   const [measurements, setMeasurements] = useState<Record<MeasurementKey, string>>({
     shoulderWidth: '',
     chest: '',
@@ -91,14 +84,13 @@ const BodyProfileScreen: React.FC = () => {
     inseam: '',
     footLength: '',
   });
-  const [retainPhoto, setRetainPhoto] = useState(false);
   const [retainMesh, setRetainMesh] = useState(true);
   const [saving, setSaving] = useState(false);
 
   // Hydrate local state from active profile
   useEffect(() => {
     if (!activeProfile) return;
-    setHeightCmLocal(String(activeProfile.height.valueCm));
+    setHeightCmLocal(activeProfile.heightConfirmed === false ? '' : String(activeProfile.height.valueCm));
     setWeightLocal(activeProfile.weightKg != null ? String(activeProfile.weightKg) : '70');
     setBodyTypeLocal((activeProfile.bodyType ?? 'average') as BodyTypeId);
     setGenderLocal((activeProfile.gender ?? 'male') as GenderOption);
@@ -113,9 +105,52 @@ const BodyProfileScreen: React.FC = () => {
       inseam: m.inseam ? String(m.inseam.valueCm) : '',
       footLength: m.footLength ? String(m.footLength.valueCm) : '',
     });
-    setRetainPhoto(activeProfile.privacy?.retainSourcePhoto ?? false);
     setRetainMesh(activeProfile.privacy?.retainMesh ?? true);
   }, [activeProfile?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (user?.id && !activeProfile) void restoreMannequin(user.id).catch(() => undefined);
+  }, [user?.id,activeProfile]);
+
+  // Keep the preview in sync on same-profile edits without resetting unsaved form values.
+  useEffect(() => {
+    const next = activeProfile?.mannequinSpec;
+    setDerivedSpec(validSpec(next) ? next : null);
+  }, [activeProfile?.id, activeProfile?.mannequinSpec]);
+
+  const previewSpec = useMemo(() => derivedSpec ?? manualSpec('male',bodyType,parseFloat(heightCm)),
+    [derivedSpec,heightCm,bodyType]);
+  const onAutoDeriveFromPhoto = useCallback(async () => {
+    try {
+      const genderModel = await consentToPhotoAnalysis();
+      if (!genderModel) return;
+      const picked = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        quality: 0.9,
+      });
+      if (picked.canceled || !picked.assets?.[0]?.uri) return;
+
+      setDerivingPhoto(true);
+      const {bodySpec:spec} = await deriveMannequinFromPhoto({
+        photoUri:picked.assets[0].uri, genderModel, photoProcessingConsent:true,
+        heightCm:activeProfile?.heightConfirmed ? parseFloat(heightCm) || undefined : undefined,
+      });
+      if (useAuthStore.getState().user?.id !== user?.id) return;
+      setDerivedSpec(spec);
+      let profileId = activeProfile?.id;
+      if (!profileId && user?.id) {
+        profileId = createProfile(user.id).id;
+      }
+      if (profileId) {
+        setMannequinSpec(profileId, spec);
+        void syncProfile(profileId);
+      }
+    } catch (err) {
+      Alert.alert(t('common.error'), err instanceof Error ? err.message : 'Photo derivation failed');
+    } finally {
+      setDerivingPhoto(false);
+    }
+  }, [activeProfile?.id, activeProfile?.heightConfirmed, createProfile, heightCm, setMannequinSpec, t, user?.id]);
 
   const onSave = useCallback(async () => {
     if (!user?.id) {
@@ -139,6 +174,7 @@ const BodyProfileScreen: React.FC = () => {
       if (!profile) {
         profile = createProfile(user.id);
       }
+      useBodyProfileStore.getState().setActive(profile.id);
       setHeight(profile.id, h, heightSource);
       setWeight(profile.id, w);
       setBodyType(profile.id, bodyType);
@@ -150,53 +186,84 @@ const BodyProfileScreen: React.FC = () => {
         }
       }
       updateProfile(profile.id, {
-        privacy: { retainSourcePhoto: retainPhoto, retainMesh },
+        privacy: { retainSourcePhoto: false, retainMesh },
+        ...(derivedSpec ? { mannequinSpec: derivedSpec } : {}),
       });
 
-      // Mirror to the server (best-effort, don't block the user).
-      // Served by the `body-profiles` Edge Function (replaces Express
-      // POST /body-profiles); session JWT is attached automatically.
-      try {
-        const { supabase } = require('../lib/supabase') as typeof import('../lib/supabase');
-        await supabase.functions.invoke('body-profiles', {
-          body: {
-            action: 'create',
-            profile: {
-              height: { valueCm: h, source: heightSource },
-              weightKg: w,
-              bodyType,
-              gender,
-              privacy: { retainSourcePhoto: retainPhoto, retainMesh },
-            },
-          },
-        });
-      } catch (serverErr) {
-        // Local save already succeeded; don't fail the user on a network blip.
-        console.warn('[BodyProfile] server sync failed:', serverErr);
-      }
-
-      Alert.alert(t('bodyProfile.saved'));
+      const synced = await syncProfile(profile.id,true);
+      Alert.alert(synced === 'synced' ? t('bodyProfile.saved') : 'Saved on this device. Cloud sync failed.');
       nav.goBack();
-    } catch (err: any) {
-      Alert.alert(t('common.error'), err?.message ?? 'Save failed');
+    } catch (err) {
+      Alert.alert(t('common.error'), err instanceof Error ? err.message : 'Save failed');
     } finally {
       setSaving(false);
     }
   }, [
     user, activeProfile, heightCm, weight, heightSource, bodyType, gender,
-    measurements, retainPhoto, retainMesh, t, nav,
+    measurements, retainMesh, derivedSpec, t, nav,
     createProfile, setHeight, setWeight, setBodyType, setGender, setMeasurement, updateProfile,
   ]);
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+    <SafeAreaView style={styles.container}>
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+      <Pressable testID="bodyProfileBack" accessibilityRole="button" onPress={()=>nav.goBack()} hitSlop={10}>
+        <Text style={styles.back}>{t('common.back')}</Text>
+      </Pressable>
       <Text style={styles.title}>{t('bodyProfile.title')}</Text>
       <Text style={styles.subtitle}>{t('bodyProfile.subtitle')}</Text>
+
+      {/* ── Live Mannequin Preview + Auto-Derive from Photo ───────────── */}
+      <View style={styles.mannequinCard}>
+        <MannequinCanvas
+          testID="bodyProfileMannequinCanvas"
+          mannequinSpec={previewSpec}
+          width={210}
+          height={280}
+        />
+        <View style={styles.mannequinMeta}>
+          <Text style={styles.mannequinMetaText}>
+            {derivingPhoto ? 'Analyzing 3D proportions…' : previewSpec.source === 'manual' ?
+              'Studio preview' : 'Photo estimate · ' + Math.round(previewSpec.confidence.overall * 100) + '% confidence'}
+          </Text>
+          {previewSpec.unknowns.length > 0 ? (
+            <Text style={styles.hint}>{previewSpec.unknowns.join(' · ')}</Text>
+          ) : null}
+        </View>
+        <View style={styles.mannequinActions}>
+          <Pressable
+            testID="bodyProfileDerivePhotoBtn"
+            style={[styles.deriveBtn, derivingPhoto && styles.saveBtnDisabled]}
+            onPress={() => void onAutoDeriveFromPhoto()}
+            disabled={derivingPhoto}
+            accessibilityRole="button"
+          >
+            {derivingPhoto ? (
+              <ActivityIndicator color="#fff" size="small" />
+            ) : (
+              <Text style={styles.deriveBtnLabel}>
+                {t('bodyProfile.autoDerivePhoto', { defaultValue: 'Auto-Derive from Photo' })}
+              </Text>
+            )}
+          </Pressable>
+          <Pressable
+            testID="bodyProfileTryOnBtn"
+            style={styles.tryOnBtn}
+            onPress={() => nav.navigate('MannequinTryOn', { sourceScreen: 'BodyProfile' })}
+            accessibilityRole="button"
+          >
+            <Text style={styles.tryOnBtnLabel}>
+              {t('profile.tryOnMannequin', { defaultValue: 'Try on mannequin' })}
+            </Text>
+          </Pressable>
+        </View>
+      </View>
 
       {/* ── Height ────────────────────────────────────────────────────── */}
       <Text style={styles.sectionLabel}>{t('bodyProfile.height')}</Text>
       <TextInput
         style={styles.input}
+        testID="bodyProfileHeight"
         value={heightCm}
         keyboardType="numeric"
         onChangeText={setHeightCmLocal}
@@ -314,17 +381,7 @@ const BodyProfileScreen: React.FC = () => {
       <Text style={[styles.sectionLabel, styles.spacedLabel]}>
         {t('bodyProfile.privacyTitle')}
       </Text>
-      <View style={styles.privacyRow}>
-        <View style={{ flex: 1, paddingRight: 12 }}>
-          <Text style={styles.privacyLabel}>{t('bodyProfile.privacyRetainPhoto')}</Text>
-          <Text style={styles.hint}>{t('bodyProfile.privacyRetainPhotoHint')}</Text>
-        </View>
-        <Switch
-          value={retainPhoto}
-          onValueChange={setRetainPhoto}
-          accessibilityLabel={t('bodyProfile.privacyRetainPhoto')}
-        />
-      </View>
+      <Text style={styles.hint}>Your source photo is discarded after analysis.</Text>
       <View style={styles.privacyRow}>
         <View style={{ flex: 1, paddingRight: 12 }}>
           <Text style={styles.privacyLabel}>{t('bodyProfile.privacyRetainMesh')}</Text>
@@ -338,6 +395,7 @@ const BodyProfileScreen: React.FC = () => {
 
       {/* ── Save ──────────────────────────────────────────────────────── */}
       <Pressable
+        testID="bodyProfileSave"
         style={[styles.saveBtn, saving && styles.saveBtnDisabled]}
         onPress={onSave}
         disabled={saving}
@@ -348,12 +406,14 @@ const BodyProfileScreen: React.FC = () => {
           : <Text style={styles.saveLabel}>{t('bodyProfile.save')}</Text>}
       </Pressable>
     </ScrollView>
+    </SafeAreaView>
   );
 };
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#fff' },
   content: { padding: 20, paddingBottom: 60 },
+  back: {fontWeight: '600', color: '#173A55', fontSize:16, marginBottom:12},
   title: { fontSize: 26, fontWeight: '700', marginBottom: 6 },
   subtitle: { fontSize: 14, color: '#666', marginBottom: 22 },
   sectionLabel: { fontSize: 15, fontWeight: '600', marginBottom: 6 },
@@ -406,6 +466,38 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginTop: 28,
   },
+  mannequinCard: {
+    alignItems: 'center',
+    backgroundColor: '#F5F7FC',
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 20,
+    gap: 10,
+  },
+  mannequinMeta: { alignItems: 'center' },
+  mannequinMetaText: { fontSize: 13, fontWeight: '600', color: '#0A1931', textTransform: 'capitalize' },
+  mannequinActions: { flexDirection: 'row', gap: 10, width: '100%' },
+  deriveBtn: {
+    flex: 1,
+    backgroundColor: '#0A1931',
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  deriveBtnLabel: { color: '#fff', fontSize: 13, fontWeight: '600' },
+  tryOnBtn: {
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#0055FF',
+    backgroundColor: '#fff',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tryOnBtnLabel: { color: '#0055FF', fontSize: 13, fontWeight: '600' },
   saveBtnDisabled: { opacity: 0.6 },
   saveLabel: { color: '#fff', fontSize: 16, fontWeight: '600' },
 });

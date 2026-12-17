@@ -53,6 +53,7 @@ function touch(b: OutfitBoard): OutfitBoard {
 
 export const VTON_CAPABILITIES: Record<string, { multiItem: boolean; shoes: boolean; maxItems: number }> = {
   default: { multiItem: false, shoes: false, maxItems: 1 },
+  'mannequin-v1': { multiItem: true, shoes: true, maxItems: 6 },
 };
 
 export function createTryOnRequest(input: {

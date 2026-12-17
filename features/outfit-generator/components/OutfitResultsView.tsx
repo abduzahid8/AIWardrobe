@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useContext } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { NavigationContext } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import LiquidGlass2026Theme, { SpatialElevation } from '../../../constants/LiquidGlass2026Theme';
 import QuotaBadge from '../../../components/paywall/QuotaBadge';
@@ -29,7 +30,7 @@ interface OutfitResultsViewProps {
   onBack: () => void;
   onSave: (outfit: GeneratedOutfit) => void;
   onAddToCalendar: (outfit: GeneratedOutfit) => void;
-  onTryOn: (outfit: GeneratedOutfit) => void;
+  onTryOn?: (outfit: GeneratedOutfit) => void;
   onRetryVisual: (outfit: GeneratedOutfit) => void;
 }
 
@@ -43,6 +44,23 @@ const OutfitResultsView: React.FC<OutfitResultsViewProps> = ({
   onTryOn,
   onRetryVisual,
 }) => {
+  const navContext = useContext(NavigationContext);
+  const handleTryOnPress = (outfit: GeneratedOutfit) => {
+    if (onTryOn) {
+      onTryOn(outfit);
+      return;
+    }
+    navContext?.navigate('MannequinTryOn', {
+      initialItems: outfit.items.map((item) => ({
+        id: item.id ? String(item.id) : undefined,
+        name: item.name,
+        image: item.image,
+        macroCategory: item.macroCategory,
+        type: item.type,
+      })),
+      sourceScreen: 'OutfitResultsView',
+    });
+  };
   const getCategoryLabel = (item: OutfitItem) => {
     const cat = getOutfitItemMacroCategory(item);
     if (cat === 'top') return 'Top';
@@ -76,7 +94,7 @@ const OutfitResultsView: React.FC<OutfitResultsViewProps> = ({
                 <View style={[styles.outfitCollage, { alignItems: 'center', justifyContent: 'center', backgroundColor: '#F0F4FF' }]}>
                   <ActivityIndicator color="#0A1931" size="large" />
                   <Text style={{ marginTop: 14, color: '#0A1931', fontSize: 13, fontWeight: '600' }}>✨ AI rendering outfit...</Text>
-                  <Text style={{ marginTop: 4, color: '#6B7280', fontSize: 11 }}>Powered by NVIDIA Flux.1-Kontext</Text>
+                  <Text style={{ marginTop: 4, color: '#6B7280', fontSize: 11 }}>AI Outfit Visualization</Text>
                 </View>
               ) : outfitVisuals[outfit.id]?.image ? (
                 <Image
@@ -185,8 +203,9 @@ const OutfitResultsView: React.FC<OutfitResultsViewProps> = ({
                 </TouchableOpacity>
 
                 <TouchableOpacity
+                  testID={`outfitResultsTryOn-${outfit.id}`}
                   style={styles.wishlistButton}
-                  onPress={() => onTryOn(outfit)}
+                  onPress={() => handleTryOnPress(outfit)}
                   activeOpacity={0.8}
                 >
                   <Ionicons name="sparkles-outline" size={20} color={LiquidGlass2026Theme.colors.text.primary} />

@@ -66,3 +66,35 @@ test('purchase share parameters keep exact product text and remain bounded',()=>
  const oversized=getStateFromPath(`buy-check?input=${'x'.repeat(5000)}`,config);
  assert.equal(oversized.routes.at(-1).params.input.length,4096);
 });
+
+test('all mannequin entry points target the registered signed-in fitting room', () => {
+  const read = (name) => readFileSync(new URL('../../' + name, import.meta.url), 'utf8');
+  const root = read('navigation/RootNavigator.tsx');
+  assert.match(root, /<Stack\.Screen\s+name="MannequinTryOn"\s+component=\{MannequinTryOnScreen\}/);
+  assert.match(root, /import\("\.\.\/screens\/MannequinTryOnScreen"\)/);
+  assert.match(read('screens/MannequinTryOnScreen.tsx'), /export default function MannequinTryOnScreen/);
+  const expected = new Map([
+    ['screens/AIOutfitmaker.tsx', 1], ['screens/HomeScreen.tsx', 2],
+    ['screens/ProfileScreen.tsx', 1], ['screens/CreateAvatarScreen.tsx', 2],
+    ['screens/InspoScreen.tsx', 2], ['screens/PurchaseIntelligenceScreen.tsx', 1],
+    ['screens/BodyProfileScreen.tsx', 1], ['features/outfit-generator/components/OutfitResultsView.tsx', 1],
+  ]);
+  for (const [file, minimum] of expected) {
+    const source = ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    let entries = 0;
+    function inspect(node) {
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
+          node.expression.name.text === 'navigate' && node.arguments[0]?.text === 'MannequinTryOn') {
+        entries++;
+        const options = node.arguments[1];
+        assert.ok(options && ts.isObjectLiteralExpression(options), file);
+        const keys = options.properties.map(prop => prop.name?.getText(source));
+        assert.ok(keys.includes('sourceScreen'), file);
+        if (!/CreateAvatar|BodyProfile/.test(file)) assert.ok(keys.includes('initialItems'), file);
+      }
+      ts.forEachChild(node, inspect);
+    }
+    inspect(source);
+    assert.ok(entries >= minimum, file);
+  }
+});

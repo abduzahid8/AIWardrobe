@@ -6,7 +6,8 @@ import logger from "../utils/logger.js";
  * Subscription Guard Middleware
  *
  * Server-side enforcement of subscription tiers on premium features.
- * Queries Supabase `subscriptions` table directly — this is the source of truth.
+ * Queries Supabase `subscriptions` table AND `profiles.trial_started_at`
+ * (matching 027_authoritative_usage.sql effective_subscription_tier).
  *
  * Usage:
  *   router.post('/premium-feature', authenticateToken, requireTier('premium'), handler);
@@ -16,7 +17,8 @@ import logger from "../utils/logger.js";
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
-// Service-role client for server-side queries
+const FREE_TRIAL_MS = 7 * 24 * 60 * 60 * 1000;
+
 let supabaseAdmin = null;
 if (SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY) {
     supabaseAdmin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
@@ -34,42 +36,94 @@ const CACHE_TTL_MS = 5 * 60 * 1000;
  */
 const TIER_LEVEL = { free: 0, lite: 1, premium: 2, vip: 3 };
 
+function isDevAuthBypassActive() {
+    return (
+        String(process.env.DEV_AUTH_BYPASS || "").toLowerCase() === "true" &&
+        String(process.env.NODE_ENV || "").toLowerCase() === "development"
+    );
+}
+
 /**
- * Look up user's active subscription tier.
- * Returns 'free' if no active subscription exists.
+ * Look up user's active subscription tier (including active 7-day trial on profiles).
+ * Returns 'free' if no active subscription or active trial exists.
  */
-async function getUserTier(userId) {
-    // Check cache first
-    const cached = tierCache.get(userId);
-    if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
-        return cached.tier;
+export async function getUserTier(userId, clientOverride = null) {
+    if (isDevAuthBypassActive()) {
+        return "premium";
     }
 
-    if (!supabaseAdmin) {
-        // If Supabase admin is not configured, allow access (graceful degradation)
+    // Check cache first (skip cache when an explicit clientOverride is injected in tests)
+    if (!clientOverride) {
+        const cached = tierCache.get(userId);
+        if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
+            return cached.tier;
+        }
+    }
+
+    const client = clientOverride || supabaseAdmin;
+    if (!client) {
         return "free";
     }
 
     try {
-        const { data, error } = await supabaseAdmin
-            .from("subscriptions")
-            .select("tier, status, end_date")
-            .eq("user_id", userId)
-            .in("status", ["active", "trial"])
-            .gte("end_date", new Date().toISOString())
-            .order("end_date", { ascending: false })
-            .limit(1)
-            .maybeSingle();
+        const now = Date.now();
+        const nowIso = new Date(now).toISOString();
 
-        if (error) {
-            logger.error("Subscription lookup error:", error);
+        const { data: subRows, error: subErr } = await client
+            .from("subscriptions")
+            .select("tier, status, end_date, trial_end_date")
+            .eq("user_id", userId)
+            .in("status", ["active", "trial", "cancelled"]);
+
+        if (subErr) {
+            logger.error("Subscription lookup error:", subErr);
             return "free";
         }
 
-        const tier = data?.tier || "free";
+        const qualifying = (Array.isArray(subRows) ? subRows : subRows ? [subRows] : []).filter((row) => {
+            if (!row || !["lite", "premium", "vip"].includes(row.tier)) return false;
+            if (row.status === "cancelled" && (!row.end_date || Date.parse(row.end_date) <= now)) {
+                return false;
+            }
+            if (row.end_date && Date.parse(row.end_date) <= now) {
+                return false;
+            }
+            if (row.status === "trial" && row.trial_end_date && Date.parse(row.trial_end_date) <= now) {
+                return false;
+            }
+            return true;
+        });
 
-        // Cache the result
-        tierCache.set(userId, { tier, timestamp: Date.now() });
+        let resolvedTier = null;
+        if (qualifying.length > 0) {
+            qualifying.sort((a, b) => (TIER_LEVEL[b.tier] || 0) - (TIER_LEVEL[a.tier] || 0));
+            resolvedTier = qualifying[0].tier;
+        } else {
+            // Fall back to 7-day trial on profiles.trial_started_at (matches 027_authoritative_usage.sql)
+            const { data: profile, error: profErr } = await client
+                .from("profiles")
+                .select("trial_started_at")
+                .eq("id", userId)
+                .maybeSingle();
+
+            if (profErr) {
+                logger.error("Trial profile lookup error:", profErr);
+                return "free";
+            }
+
+            if (profile?.trial_started_at) {
+                const startedMs = Date.parse(profile.trial_started_at);
+                if (Number.isFinite(startedMs) && startedMs <= now && now - startedMs < FREE_TRIAL_MS) {
+                    resolvedTier = "premium";
+                }
+            }
+        }
+
+        const tier = resolvedTier || "free";
+
+        if (!clientOverride) {
+            tierCache.set(userId, { tier, timestamp: now });
+        }
 
         return tier;
     } catch (error) {
@@ -82,9 +136,11 @@ async function getUserTier(userId) {
  * Middleware factory: requires a minimum subscription tier.
  *
  * @param {string} minTier — 'premium' or 'vip'
+ * @param {object} [opts] — optional test overrides ({ getUserTier, supabaseClient })
  * @returns Express middleware
  */
-export const requireTier = (minTier) => {
+export const requireTier = (minTier, opts = {}) => {
+    const tierLookup = opts.getUserTier || ((uid) => getUserTier(uid, opts.supabaseClient || null));
     return async (req, res, next) => {
         if (!req.user?.id) {
             return res.status(401).json({
@@ -93,7 +149,7 @@ export const requireTier = (minTier) => {
             });
         }
 
-        const userTier = await getUserTier(req.user.id);
+        const userTier = await tierLookup(req.user.id);
         const userLevel = TIER_LEVEL[userTier] || 0;
         const requiredLevel = TIER_LEVEL[minTier] || 0;
 
@@ -107,7 +163,6 @@ export const requireTier = (minTier) => {
             });
         }
 
-        // Attach tier info to request for downstream use
         req.subscriptionTier = userTier;
         next();
     };
@@ -115,7 +170,6 @@ export const requireTier = (minTier) => {
 
 /**
  * Middleware: attach subscription tier to request without blocking.
- * Useful for routes that behave differently based on tier.
  */
 export const attachTier = async (req, res, next) => {
     if (req.user?.id) {
@@ -130,7 +184,8 @@ export const attachTier = async (req, res, next) => {
  * Clear the tier cache for a specific user (call after subscription changes).
  */
 export const clearTierCache = (userId) => {
-    tierCache.delete(userId);
+    if (userId) tierCache.delete(userId);
+    else tierCache.clear();
 };
 
-export default { requireTier, attachTier, clearTierCache };
+export default { requireTier, attachTier, clearTierCache, getUserTier };

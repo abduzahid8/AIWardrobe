@@ -190,7 +190,8 @@
     "shareOutfit": "Share outfit",
     "stylingTodaysLooks": "Styling today's looks…",
     "stylingTonightsLooks": "Styling tonight's looks…",
-    "preparingNewLooks": "Preparing new looks…"
+    "preparingNewLooks": "Preparing new looks…",
+    "tryOnMannequin": "Try on mannequin"
   },
   "weeklyPlanner": {
     "days": [
@@ -722,7 +723,9 @@
     "developerTools": "Developer Tools",
     "pro": "PRO",
     "from": "from",
-    "goProSubtitle": "Upgrade for unlimited outfits and premium features"
+    "goProSubtitle": "Upgrade for unlimited outfits and premium features",
+    "myBodyMannequin": "My Body & Mannequin",
+    "tryOnMannequin": "Try on mannequin"
   },
   "addOutfit": {
     "title": "Add outfit",
@@ -1064,14 +1067,30 @@
     "storeOpenErrorTitle": "Could not open store",
     "storeOpenErrorMessage": "Please try again or open the product in your browser.",
     "concepts": {
-      "clean-lines": {"title": "Clean lines"},
-      "textured-knit": {"title": "Quiet knit texture"},
-      "modern-tailoring": {"title": "Tonal modern separates"},
-      "tailored": {"title": "Formal tailoring"},
-      "active": {"title": "Active layers"},
-      "ivy-knit": {"title": "Refined knit layers"},
-      "soft-tailoring": {"title": "Soft tailoring"},
-      "relaxed-layers": {"title": "Relaxed layers"},
+      "clean-lines": {
+        "title": "Clean lines"
+      },
+      "textured-knit": {
+        "title": "Quiet knit texture"
+      },
+      "modern-tailoring": {
+        "title": "Tonal modern separates"
+      },
+      "tailored": {
+        "title": "Formal tailoring"
+      },
+      "active": {
+        "title": "Active layers"
+      },
+      "ivy-knit": {
+        "title": "Refined knit layers"
+      },
+      "soft-tailoring": {
+        "title": "Soft tailoring"
+      },
+      "relaxed-layers": {
+        "title": "Relaxed layers"
+      },
       "refined-ivy": {
         "title": "Refined Ivy",
         "story": "A crisp base, easy tailoring and grounded leather footwear."
@@ -1216,7 +1235,8 @@
     "dismiss": "Dismiss",
     "offerCaveatPriceOutdated": "Price outdated · verify at store",
     "offerCaveatCheckSizeStock": "Check size & stock at store",
-    "offerCaveatVerifyAvailability": "Verify availability at store"
+    "offerCaveatVerifyAvailability": "Verify availability at store",
+    "tryOnMannequin": "Try on mannequin"
   },
   "paywall": {
     "verifyingPurchase": "Verifying your purchase",
@@ -1874,7 +1894,8 @@
     "guideLooksTagline": "Discover brand looks. Tap to browse the brand in Shop.",
     "guideShopTagline": "Discover pieces from the shop.",
     "guideTagline": "Tap any look to shop it instantly.",
-    "featuredLook": "Featured Look"
+    "featuredLook": "Featured Look",
+    "tryOnMannequin": "Try on mannequin"
   },
   "camera": {
     "permissionNeeded": "Camera permission needed",
@@ -1935,7 +1956,9 @@
     "underweight": "Underweight",
     "normalWeight": "Normal weight",
     "overweight": "Overweight",
-    "obese": "Obese"
+    "obese": "Obese",
+    "uploadPhotoDerive": "Upload Photo to Derive Mannequin",
+    "openTryOn": "Try-On"
   },
   "emailOnboarding": {
     "howItWorks": "How it works:",
@@ -2585,7 +2608,9 @@
     "previewMissing": "Add more measurements to enrich the body preview.",
     "selectSize": "Select size",
     "fitPanelTitle": "Fit",
-    "fitPanelEmpty": "Pick a size to see the fit verdict."
+    "fitPanelEmpty": "Pick a size to see the fit verdict.",
+    "heightSourcePhoto": "Derived from photo",
+    "autoDerivePhoto": "Auto-Derive from Photo"
   },
   "homeHeader": {
     "openCalendar": "Open calendar"
@@ -2652,7 +2677,8 @@
       "wardrobe": "Best wardrobe value",
       "lowest-duplicate": "Lowest duplicate risk",
       "missing-piece": "Best missing-piece value"
-    }
+    },
+    "tryOnMannequin": "Try on mannequin"
   },
   "beta": {
     "report": "Report this result",
@@ -2703,5 +2729,33 @@
       "product_family": "Product family",
       "price_match": "Price match"
     }
+  },
+  "mannequinTryOn": {
+    "title": "Mannequin Studio",
+    "subtitle": "Photo-derived body & multi-item layering",
+    "photoSectionTitle": "Your Photo-Derived Mannequin",
+    "photoSectionHint": "Upload a full-body photo to derive your proportions automatically — no manual entry needed.",
+    "uploadPhoto": "Upload Photo",
+    "takePhoto": "Camera",
+    "analyzingPhoto": "Deriving...",
+    "offlineFallbackNotice": "Backend CV is offline — using a low-confidence proportion estimate from your Body Profile.",
+    "deriveSuccessNotice": "Mannequin derived automatically from photo ({{elapsed}} ms).",
+    "deriveFailed": "Could not derive mannequin from this photo. Try a clearer full-body photo.",
+    "privacyRetainOn": "Privacy: Source photo retention is enabled in Body Profile.",
+    "privacyRetainOff": "Privacy: Source photo is discarded immediately after derivation (retainSourcePhoto: false).",
+    "landmarks": "Landmarks",
+    "viewingComposite": "HD Composite",
+    "viewingLive": "Live Mannequin",
+    "unknownsTitle": "Derivation Caveats",
+    "renderingComposite": "Rendering HD Outfit...",
+    "renderComposite": "Render HD Outfit Composite",
+    "compositeLatency": "Rendered in {{ms}} ms · Z-order: {{z}}",
+    "outfitSlotsTitle": "Outfit Layers",
+    "selectedCount": "{{count}} active",
+    "selectAtLeastOne": "Select at least one garment to render on the mannequin.",
+    "noRemoteGarments": "Selected sample items only support live 60fps preview here. Choose wardrobe or catalog items for HD server rendering.",
+    "renderFailed": "HD composite render is temporarily unavailable; live mannequin preview remains active.",
+    "fitEmpty": "Add garments above to inspect estimated fit zones against your body profile.",
+    "seedProxyNote": "Estimated using standard category sizing (exact brand chart unknown)."
   }
 }

@@ -1,0 +1,45 @@
+name = "aiwardrobe-cloudflare-tryon"
+main = "src/index.ts"
+compatibility_date = "2026-12-16"
+workers_dev = true
+
+# Keep R2 reads close to the existing WEUR mannequin bank and EEUR quota DB.
+[placement]
+region = "aws:eu-west-2"
+
+[triggers]
+crons = ["0 * * * *"]
+
+[observability]
+enabled = true
+head_sampling_rate = 1
+
+[observability.logs]
+enabled = true
+invocation_logs = true
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 0.1
+
+[secrets]
+required = ["SUPABASE_URL", "SUPABASE_ANON_KEY", "MODAL_SHARED_SECRET", "API_PROXY_SHARED_SECRET"]
+
+[vars]
+MODAL_RENDER_URL = "https://vahijanovzahid1--fashn-vton.us-east.modal.run"
+GARMENT_URL_HOST_ALLOWLIST = ""
+MODAL_MONTHLY_CREDIT_CAP_USD = "25"
+MODAL_ESTIMATED_USD_PER_SECOND = "0.0005"
+MODAL_MAX_RENDER_SECONDS = "900"
+MODAL_STARTUP_RESERVE_SECONDS = "180"
+TRYON_USER_DAILY_CAP = "5"
+
+[[r2_buckets]]
+binding = "MANNEQUIN_BANK"
+bucket_name = "aiwardrobe-mannequin-v2"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "aiwardrobe-tryon-quota"
+database_id = "045f3c3c-7d16-4ef4-a094-27f92443cb88"
+migrations_dir = "migrations"
