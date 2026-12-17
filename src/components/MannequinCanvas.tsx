@@ -1,28 +1,36 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { useTranslation } from 'react-i18next';
 import { ExpoImage as MediaImage } from './MediaImage';
 import useAuthStore from '../../store/auth';
 import { isTryOnResult, optionalViewUrls, resolveMannequin, viewUrls } from '../services/mannequinService';
 import { bucketForFit, readFit, validSpec } from '../services/mannequinFit';
-import type { BodySpec3D, MannequinViews } from '../types/mannequin';
+import type { BodySpec3D, MannequinViews, TryOnMode } from '../types/mannequin';
 
-const coreAngles = [
-  ['frontUrl', 'Front'],
-  ['left34Url', '3/4 L'],
-  ['right34Url', '3/4 R'],
-] as const;
-const extraAngles = [
-  ['sideUrl', 'Side'],
-  ['backUrl', 'Back'],
-] as const;
+const coreAngles = ['frontUrl', 'left34Url', 'right34Url'] as const;
+const extraAngles = ['sideUrl', 'backUrl'] as const;
 type Angle = keyof MannequinViews;
+
 interface Props {
   mannequinSpec: BodySpec3D;
+  mode?: TryOnMode;
+  personPhotoUri?: string | null;
   compositeUri?: string | null;
   testID?: string;
   width?: number;
   height?: number;
   prefetchFit?: boolean;
+  isBusy?: boolean;
+  busyLabel?: string;
+  elapsedSeconds?: number;
+  isSaving?: boolean;
+  isSaved?: boolean;
+  isSharing?: boolean;
+  onSaveLook?: () => void;
+  onShareLook?: () => void;
+  onPickPhoto?: () => void;
+  onTakePhoto?: () => void;
 }
 
 function Pill({
@@ -51,12 +59,25 @@ function Pill({
 
 export default function MannequinCanvas({
   mannequinSpec: spec,
+  mode = 'studio',
+  personPhotoUri,
   compositeUri,
-  width = 264,
-  height = 352,
+  width = 320,
+  height = 400,
   testID = 'mannequinCanvas',
   prefetchFit,
+  isBusy = false,
+  busyLabel,
+  elapsedSeconds = 0,
+  isSaving = false,
+  isSaved = false,
+  isSharing = false,
+  onSaveLook,
+  onShareLook,
+  onPickPhoto,
+  onTakePhoto,
 }: Props) {
+  const { t } = useTranslation();
   const session = useAuthStore((state) => state.session);
   const token = session?.access_token;
   const owner = session?.user.id;
@@ -69,13 +90,12 @@ export default function MannequinCanvas({
   const [dressed, setDressed] = useState(false);
   const [ready, setReady] = useState('');
   const fade = useRef(new Animated.Value(0)).current;
+  const pulse = useRef(new Animated.Value(0.45)).current;
   const headers = useMemo(() => ({ Authorization: 'Bearer ' + token }), [token]);
 
-  // The first JWT-authorized resolve validates the bank origin and URL layout.
-  // Subsequent fit edits change only the canonical bucket segment. Every GET rechecks the JWT.
   const trusted = !!owner && resolved?.owner === owner;
   useEffect(() => {
-    if (!owner || !id || trusted) return;
+    if (mode !== 'studio' || !owner || !id || trusted) return;
     let active = true;
     resolveMannequin(id)
       .then((views) => {
@@ -87,10 +107,10 @@ export default function MannequinCanvas({
     return () => {
       active = false;
     };
-  }, [owner, id, trusted, retry]);
+  }, [mode, owner, id, trusted, retry]);
 
   const views = useMemo(() => {
-    if (!trusted || !id) return undefined;
+    if (mode !== 'studio' || !trusted || !id) return undefined;
     if (resolved?.id === id) return resolved.views;
     const base = viewUrls(id);
     if (id.startsWith('m_') && (resolved?.views.sideUrl || resolved?.views.backUrl)) {
@@ -102,27 +122,31 @@ export default function MannequinCanvas({
       };
     }
     return base;
-  }, [trusted, id, resolved]);
+  }, [mode, trusted, id, resolved]);
+
   const availableAngles = useMemo(
     () => [
       ...coreAngles,
-      ...extraAngles.filter(([key]) => Boolean(views?.[key])),
+      ...extraAngles.filter((key) => Boolean(views?.[key])),
     ],
     [views]
   );
   const effectiveAngle: Angle = views?.[angle] ? angle : 'frontUrl';
-  const bare = views?.[effectiveAngle];
-  const result = compositeUri && token && trusted && isTryOnResult(compositeUri, id) ? compositeUri : '';
+  const bare = mode === 'studio' ? views?.[effectiveAngle] : personPhotoUri || undefined;
+  const canShowResult = mode === 'personal' ? !!personPhotoUri : trusted;
+  const result = compositeUri && token && canShowResult && isTryOnResult(compositeUri, id) ? compositeUri : '';
+
   useEffect(() => {
     if (result) setAngle('frontUrl');
     setDressed(!!result);
     setReady('');
     fade.setValue(0);
   }, [fade, result]);
+
   useEffect(() => {
     const transition = Animated.timing(fade, {
       toValue: dressed && !!result && ready === result ? 1 : 0,
-      duration: 260,
+      duration: 240,
       useNativeDriver: true,
     });
     transition.start();
@@ -130,7 +154,22 @@ export default function MannequinCanvas({
   }, [fade, dressed, ready, result]);
 
   useEffect(() => {
-    if (!prefetchFit || !id || !trusted || !token || !bare || loaded !== bare) return;
+    if (!isBusy) {
+      pulse.setValue(0.45);
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulse, { toValue: 0.9, duration: 800, useNativeDriver: true }),
+        Animated.timing(pulse, { toValue: 0.45, duration: 800, useNativeDriver: true }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [isBusy, pulse]);
+
+  useEffect(() => {
+    if (mode !== 'studio' || !prefetchFit || !id || !trusted || !token || !bare || loaded !== bare) return;
     const timer = setTimeout(() => {
       const fit = readFit(id);
       const other = fit.genderModel === 'female' ? 'male' : 'female';
@@ -149,121 +188,362 @@ export default function MannequinCanvas({
       void MediaImage.prefetch(urls, { headers, cachePolicy: 'memory' }).catch(() => undefined);
     }, 280);
     return () => clearTimeout(timer);
-  }, [id, bare, loaded, trusted, prefetchFit, token, headers, effectiveAngle]);
+  }, [mode, id, bare, loaded, trusted, prefetchFit, token, headers, effectiveAngle]);
 
-  const error = !id || !token || failed === id || (!!bare && failed === bare);
+  const studioError = mode === 'studio' && (!id || !token || failed === id || (!!bare && failed === bare));
+  const showDressedActions = !!result && failed !== result && ready === result;
+
   return (
     <View testID={testID} style={styles.wrap}>
       <View style={[styles.photo, { width, height }]}>
-        {bare && token && !error && (
-          <MediaImage
-            key={bare + retry}
-            testID="mannequinBare"
-            source={{ uri: bare, headers }}
-            style={StyleSheet.absoluteFill}
-            contentFit="contain"
-            cachePolicy="memory"
-            transition={prefetchFit ? 0 : 100}
-            onLoad={() => setLoaded(bare)}
-            onError={() => setFailed(bare)}
-          />
+        {mode === 'personal' && !personPhotoUri ? (
+          <View style={styles.placeholder} testID="personalPhotoPlaceholder">
+            <View style={styles.placeholderIcon}>
+              <Ionicons name="person-circle-outline" size={44} color="#173A55" />
+            </View>
+            <Text style={styles.placeholderTitle}>
+              {t('mannequinTryOn.personalPhotoPlaceholderTitle')}
+            </Text>
+            <Text style={styles.placeholderHint}>
+              {t('mannequinTryOn.personalPhotoPlaceholderHint')}
+            </Text>
+            <View style={styles.placeholderActions}>
+              {onPickPhoto && (
+                <Pressable style={styles.placeholderPrimary} testID="canvasPickPhotoBtn" onPress={onPickPhoto}>
+                  <Ionicons name="image-outline" size={16} color="#FFF" />
+                  <Text style={styles.placeholderPrimaryText}>{t('mannequinTryOn.choosePhoto')}</Text>
+                </Pressable>
+              )}
+              {onTakePhoto && (
+                <Pressable style={styles.placeholderOutline} testID="canvasTakePhotoBtn" onPress={onTakePhoto}>
+                  <Ionicons name="camera-outline" size={16} color="#173A55" />
+                  <Text style={styles.placeholderOutlineText}>{t('mannequinTryOn.camera')}</Text>
+                </Pressable>
+              )}
+            </View>
+          </View>
+        ) : (
+          <>
+            {bare && token && !studioError && (
+              <MediaImage
+                key={bare + retry}
+                testID={mode === 'personal' ? 'mannequinPersonalPhoto' : 'mannequinBare'}
+                source={mode === 'personal' ? { uri: bare } : { uri: bare, headers }}
+                style={StyleSheet.absoluteFill}
+                contentFit="contain"
+                cachePolicy="memory"
+                transition={prefetchFit ? 0 : 100}
+                onLoad={() => setLoaded(bare)}
+                onError={() => setFailed(bare)}
+              />
+            )}
+            {result && failed !== result && (
+              <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: fade }]}>
+                <MediaImage
+                  key={result}
+                  testID="mannequinDressed"
+                  source={{ uri: result, headers }}
+                  style={StyleSheet.absoluteFill}
+                  cachePolicy="memory"
+                  contentFit="contain"
+                  onLoad={() => setReady(result)}
+                  onError={() => {
+                    setDressed(false);
+                    setFailed(result);
+                  }}
+                />
+              </Animated.View>
+            )}
+            {studioError ? (
+              <Pressable
+                testID="retryMannequin"
+                onPress={() => {
+                  setFailed('');
+                  setResolved(undefined);
+                  setRetry((n) => n + 1);
+                }}
+              >
+                <Text style={styles.hint}>
+                  {token ? t('mannequinTryOn.modelUnavailable') : t('mannequinTryOn.signInToView')}
+                </Text>
+              </Pressable>
+            ) : (
+              (!bare || loaded !== bare || (dressed && ready !== result)) && (
+                <View style={styles.loading}>
+                  <ActivityIndicator color="#243D55" />
+                  <Text style={styles.hint}>
+                    {dressed && ready !== result
+                      ? t('mannequinTryOn.loadingResult')
+                      : t('mannequinTryOn.loadingModel')}
+                  </Text>
+                </View>
+              )
+            )}
+          </>
         )}
-        {result && failed !== result && (
-          <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: fade }]}>
-            <MediaImage
-              key={result}
-              testID="mannequinDressed"
-              source={{ uri: result, headers }}
-              style={StyleSheet.absoluteFill}
-              cachePolicy="none"
-              contentFit="contain"
-              onLoad={() => setReady(result)}
-              onError={() => {
-                setDressed(false);
-                setFailed(result);
-              }}
-            />
+
+        {isBusy && !!busyLabel && (
+          <Animated.View
+            style={[styles.progressOverlay, { opacity: pulse }]}
+            testID="drapeProgressOverlay"
+          >
+            <ActivityIndicator size="small" color="#FFF" />
+            <Text style={styles.progressText}>{busyLabel}</Text>
+            {elapsedSeconds > 0 && (
+              <Text style={styles.progressTimer}>
+                {t('mannequinTryOn.elapsedSeconds', { seconds: elapsedSeconds })}
+              </Text>
+            )}
           </Animated.View>
         )}
-        {error ? (
-          <Pressable
-            testID="retryMannequin"
-            onPress={() => {
-              setFailed('');
-              setResolved(undefined);
-              setRetry((n) => n + 1);
-            }}
-          >
-            <Text style={styles.hint}>
-              {token ? 'Mannequin unavailable. Tap to retry.' : 'Sign in to view your mannequin.'}
-            </Text>
-          </Pressable>
-        ) : (
-          (!bare || loaded !== bare || (dressed && ready !== result)) && (
-            <View style={styles.loading}>
-              <ActivityIndicator color="#243D55" />
-              <Text style={styles.hint}>
-                {dressed && ready !== result ? 'Loading outfit…' : 'Loading 3D mannequin…'}
-              </Text>
+
+        {showDressedActions && !isBusy && (
+          <View style={styles.floatingBar}>
+            <View style={styles.comparePill}>
+              <Pressable
+                testID="compareBare"
+                accessibilityRole="button"
+                accessibilityState={{ selected: !dressed }}
+                onPress={() => setDressed(false)}
+                style={[styles.compareOption, !dressed && styles.compareActive]}
+              >
+                <Text style={[styles.compareLabel, !dressed && styles.compareLabelActive]}>
+                  {t('mannequinTryOn.compareBefore')}
+                </Text>
+              </Pressable>
+              <Pressable
+                testID="compareDressed"
+                accessibilityRole="button"
+                accessibilityState={{ selected: dressed }}
+                onPress={() => {
+                  setAngle('frontUrl');
+                  setDressed(true);
+                }}
+                style={[styles.compareOption, dressed && styles.compareActive]}
+              >
+                <Text style={[styles.compareLabel, dressed && styles.compareLabelActive]}>
+                  {t('mannequinTryOn.compareAfter')}
+                </Text>
+              </Pressable>
             </View>
-          )
+
+            <View style={styles.floatingActions}>
+              {onSaveLook && (
+                <Pressable
+                  testID="saveLookBtn"
+                  accessibilityRole="button"
+                  accessibilityLabel={t('mannequinTryOn.saveLook')}
+                  disabled={isSaving}
+                  onPress={onSaveLook}
+                  style={[styles.actionChip, isSaved && styles.actionChipSaved]}
+                >
+                  {isSaving ? (
+                    <ActivityIndicator size="small" color="#173A55" />
+                  ) : (
+                    <Ionicons
+                      name={isSaved ? 'checkmark-circle' : 'download-outline'}
+                      size={16}
+                      color={isSaved ? '#156A43' : '#173A55'}
+                    />
+                  )}
+                  <Text style={[styles.actionChipText, isSaved && styles.actionChipTextSaved]}>
+                    {isSaved ? t('mannequinTryOn.savedLook') : t('mannequinTryOn.saveLook')}
+                  </Text>
+                </Pressable>
+              )}
+              {onShareLook && (
+                <Pressable
+                  testID="shareLookBtn"
+                  accessibilityRole="button"
+                  accessibilityLabel={t('mannequinTryOn.shareLook')}
+                  disabled={isSharing}
+                  onPress={onShareLook}
+                  style={styles.actionChip}
+                >
+                  {isSharing ? (
+                    <ActivityIndicator size="small" color="#173A55" />
+                  ) : (
+                    <Ionicons name="share-outline" size={16} color="#173A55" />
+                  )}
+                  <Text style={styles.actionChipText}>{t('mannequinTryOn.shareLook')}</Text>
+                </Pressable>
+              )}
+            </View>
+          </View>
         )}
       </View>
-      <View style={styles.row}>
-        {availableAngles.map(([key, label]) => (
-          <Pill
-            key={key}
-            id={'angle-' + key}
-            label={label}
-            selected={effectiveAngle === key}
-            onPress={() => {
-              setDressed(false);
-              setAngle(key);
-            }}
-          />
-        ))}
-      </View>
-      {!!result &&
-        (failed === result ? (
-          <Text style={styles.hint}>Outfit unavailable. Showing bare 3D.</Text>
-        ) : (
-          <View style={styles.row}>
-            <Pill id="compareBare" label="Bare 3D" selected={!dressed} onPress={() => setDressed(false)} />
+
+      {mode === 'studio' && (!dressed || !result) && (
+        <View style={styles.row}>
+          {availableAngles.map((key) => (
             <Pill
-              id="compareDressed"
-              label="Dressed"
-              selected={dressed}
+              key={key}
+              id={'angle-' + key}
+              label={t(`mannequinTryOn.angles.${key}`)}
+              selected={effectiveAngle === key}
               onPress={() => {
-                setAngle('frontUrl');
-                setDressed(true);
+                setDressed(false);
+                setAngle(key);
               }}
             />
-          </View>
-        ))}
+          ))}
+        </View>
+      )}
+
+      {!!result && failed === result && (
+        <Text style={styles.hint}>{t('mannequinTryOn.resultUnavailable')}</Text>
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  wrap: { alignItems: 'center', gap: 8 },
+  wrap: { alignItems: 'center', gap: 10 },
   photo: {
     justifyContent: 'center',
     alignItems: 'center',
-    borderRadius: 20,
-    overflow: 'hidden',
     backgroundColor: '#F4F5F7',
+    borderRadius: 22,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: '#E6EBEF',
   },
-  row: {
+  loading: {
+    backgroundColor: 'rgba(255,255,255,0.88)',
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    alignItems: 'center',
+    gap: 6,
+  },
+  hint: { fontSize: 13, color: '#475F70', textAlign: 'center', paddingHorizontal: 14 },
+  placeholder: {
+    paddingHorizontal: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  placeholderIcon: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    backgroundColor: '#E8EFF4',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  placeholderTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#142F43',
+    textAlign: 'center',
+  },
+  placeholderHint: {
+    fontSize: 13,
+    lineHeight: 18,
+    color: '#52697B',
+    textAlign: 'center',
+  },
+  placeholderActions: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 6,
+  },
+  placeholderPrimary: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 3,
-    borderRadius: 24,
-    backgroundColor: '#EEF0F3',
+    gap: 6,
+    backgroundColor: '#122F45',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 14,
   },
-  pill: { paddingHorizontal: 15, minHeight: 36, justifyContent: 'center', borderRadius: 20 },
-  active: { backgroundColor: '#122D44' },
-  label: { fontSize: 13, color: '#33495C', fontWeight: '600' },
-  selected: { color: '#FFFFFF' },
-  loading: { backgroundColor: '#F2F3F4EC', padding: 12, borderRadius: 12, gap: 6 },
-  hint: { color: '#374D63', fontSize: 13, textAlign: 'center' },
+  placeholderPrimaryText: { color: '#FFF', fontSize: 13, fontWeight: '600' },
+  placeholderOutline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#FFF',
+    borderWidth: 1,
+    borderColor: '#CED8E0',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 14,
+  },
+  placeholderOutlineText: { color: '#173A55', fontSize: 13, fontWeight: '600' },
+  progressOverlay: {
+    position: 'absolute',
+    bottom: 16,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(18, 47, 69, 0.9)',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 999,
+  },
+  progressText: { color: '#FFF', fontSize: 13, fontWeight: '600' },
+  progressTimer: { color: '#CBD9E4', fontSize: 12, fontWeight: '600' },
+  floatingBar: {
+    position: 'absolute',
+    bottom: 12,
+    left: 12,
+    right: 12,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  comparePill: {
+    flexDirection: 'row',
+    backgroundColor: 'rgba(255,255,255,0.94)',
+    borderRadius: 999,
+    padding: 3,
+    shadowColor: '#0F2434',
+    shadowOpacity: 0.12,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  compareOption: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  compareActive: {
+    backgroundColor: '#122F45',
+  },
+  compareLabel: { fontSize: 12, fontWeight: '600', color: '#3E5566' },
+  compareLabelActive: { color: '#FFF' },
+  floatingActions: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  actionChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(255,255,255,0.94)',
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 999,
+    shadowColor: '#0F2434',
+    shadowOpacity: 0.12,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  actionChipSaved: {
+    backgroundColor: '#EAF7F0',
+  },
+  actionChipText: { fontSize: 12, fontWeight: '600', color: '#173A55' },
+  actionChipTextSaved: { color: '#156A43' },
+  row: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 6 },
+  pill: {
+    backgroundColor: '#EEF2F5',
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  active: { backgroundColor: '#122F45' },
+  label: { color: '#334C5E', fontSize: 12, fontWeight: '600' },
+  selected: { color: 'white' },
 });

@@ -32,6 +32,10 @@ export type MannequinSpec = BodySpec3D;
 
 export type TryOnGarmentSlot = 'top' | 'layer' | 'bottom' | 'dress' | 'shoes' | 'accessory';
 
+export type TryOnMode = 'studio' | 'personal';
+
+export type GarmentPhotoType = 'flat-lay' | 'model' | 'auto';
+
 export type GarmentFitIntent = 'compression' | 'slim' | 'regular' | 'relaxed' | 'oversized';
 
 export interface GarmentTryOnInput {
@@ -41,6 +45,7 @@ export interface GarmentTryOnInput {
   /** HTTPS URL, data URI, or local asset URI (local paths allowed only in local harness) */
   imageUri: string;
   source?: 'user' | 'catalog';
+  garmentPhotoType?: GarmentPhotoType;
   category?: string;
   subCategory?: string;
   fitIntent?: GarmentFitIntent;
@@ -50,6 +55,8 @@ export interface GarmentTryOnInput {
 
 export interface MultiGarmentTryOnRequest {
   mannequinSpec: BodySpec3D;
+  mode?: TryOnMode;
+  personPhotoUri?: string;
   photoProcessingConsent: true;
   garments: GarmentTryOnInput[];
   numTimesteps?: number;

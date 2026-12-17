@@ -9,8 +9,10 @@ import {
   resolveMannequin,
   viewUrls,
   tryOnMessage,
+  isTryOnResult,
   clothingItemsToGarmentInputs,
   deriveMannequinFromPhoto,
+  MANNEQUIN_GARMENT_JPEG_QUALITY,
   MANNEQUIN_JPEG_QUALITY,
   MANNEQUIN_MAX_PHOTO_HEIGHT,
   MANNEQUIN_MAX_PHOTO_WIDTH,
@@ -133,12 +135,12 @@ describe('mannequinService', () => {
       expect(deleteAsync).not.toHaveBeenCalledWith('file:///DCIM/tall.jpg', expect.anything());
     });
 
-    it('preserves PNG alpha channel in normalizeGarmentForTryOn', async () => {
+    it('compresses garment photos to JPEG 0.88 in normalizeGarmentForTryOn', async () => {
       mockedManipulateAsync.mockResolvedValueOnce({
-        uri: 'file:///tmp/shirt.png',
+        uri: 'file:///tmp/shirt.jpg',
         width: 720,
         height: 960,
-        base64: 'cG5nZGF0YQ==',
+        base64: 'anBlZ2RhdGE=',
       });
 
       const res = await normalizeGarmentForTryOn('file:///bundle/basic_white_tshirt.png');
@@ -146,11 +148,12 @@ describe('mannequinService', () => {
         'file:///bundle/basic_white_tshirt.png',
         [{ resize: { width: MANNEQUIN_MAX_PHOTO_WIDTH } }],
         expect.objectContaining({
-          format: ImageManipulator.SaveFormat.PNG,
+          compress: MANNEQUIN_GARMENT_JPEG_QUALITY,
+          format: ImageManipulator.SaveFormat.JPEG,
           base64: true,
         })
       );
-      expect(res.dataUri).toBe('data:image/png;base64,cG5nZGF0YQ==');
+      expect(res.dataUri).toBe('data:image/jpeg;base64,anBlZ2RhdGE=');
     });
   });
 
@@ -203,16 +206,38 @@ describe('mannequinService', () => {
     '/' +
     'a'.repeat(64) +
     '.webp';
-  it('forwards only bucket and active garments and accepts a private dressed URL', async () => {
+  it('forwards only bucket and active garments with default 16 timesteps and accepts a private dressed URL', async () => {
     mockedAxios.post = jest.fn().mockResolvedValue({ data: { success: true, resultUrl } });
     expect((await renderMultiGarmentOutfit(request)).resultImage).toBe(resultUrl);
     const [url, payload] = mockedAxios.post.mock.calls[0];
     expect(url).toContain('/api/tryon/render');
-    expect((payload as { garments: { id: string }[] }).garments.map((g: { id: string }) => g.id)).toEqual([
-      'pants',
-      'hoodie',
+    expect((payload as { numTimesteps: number }).numTimesteps).toBe(16);
+    expect((payload as { mode: string }).mode).toBe('studio');
+    expect((payload as { garments: { id: string; garmentPhotoType: string }[] }).garments).toEqual([
+      expect.objectContaining({ id: 'pants', garmentPhotoType: 'auto' }),
+      expect.objectContaining({ id: 'hoodie', garmentPhotoType: 'auto' }),
     ]);
     expect(payload).not.toHaveProperty('mannequinSpec');
+  });
+
+  it('supports personal photo mode and accepts personal result URLs', async () => {
+    const personalUrl = 'https://worker.test/v1/tryon/results/private/personal/' + 'b'.repeat(64) + '.webp';
+    expect(isTryOnResult(personalUrl, request.mannequinSpec.mannequinBucketId)).toBe(true);
+    mockedAxios.post = jest.fn().mockResolvedValue({ data: { success: true, resultUrl: personalUrl } });
+    const res = await renderMultiGarmentOutfit({
+      mannequinSpec: makeSpec(),
+      mode: 'personal',
+      personPhotoUri: 'file:///DCIM/me.jpg',
+      photoProcessingConsent: true,
+      garments: [{ slot: 'top', id: 'basic_white_tshirt', imageUri: 'asset://basic_white_tshirt', source: 'catalog' }],
+    });
+    expect(res.resultUrl).toBe(personalUrl);
+    const [, payload] = mockedAxios.post.mock.calls[0];
+    expect((payload as { mode: string; personPhotoBase64: string; garments: { garmentPhotoType: string }[] })).toMatchObject({
+      mode: 'personal',
+      personPhotoBase64: 'data:image/jpeg;base64,bm9ybWFsaXplZA==',
+      garments: [expect.objectContaining({ garmentPhotoType: 'flat-lay' })],
+    });
   });
 
   it('fails over only on a missing route, keeping the same request ID', async () => {
@@ -238,6 +263,13 @@ describe('mannequinService', () => {
     ['RATE_LIMITED', 'minute'],
   ])('distinguishes %s from other HTTP 429 responses', (code, phrase) => {
     expect(tryOnMessage(new MannequinServiceError('limited', 429, code))).toContain(phrase);
+  });
+
+  it('uses translator callback in tryOnMessage when provided', () => {
+    const fakeT = (key: string) => `translated:${key}`;
+    expect(tryOnMessage(new MannequinServiceError('limited', 429, 'DAILY_QUOTA_EXCEEDED'), fakeT)).toBe(
+      'translated:mannequinTryOn.errors.dailyQuotaExceeded'
+    );
   });
 
   describe('clothingItemsToGarmentInputs & bodyProfileStore integration', () => {

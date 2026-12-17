@@ -22,6 +22,7 @@ import type {
 export const MANNEQUIN_MAX_PHOTO_WIDTH = 768;
 export const MANNEQUIN_MAX_PHOTO_HEIGHT = 1024;
 export const MANNEQUIN_JPEG_QUALITY = 0.85;
+export const MANNEQUIN_GARMENT_JPEG_QUALITY = 0.88;
 
 function normalizeBaseUrl(url: string | undefined): string {
   if (!url || typeof url !== 'string') return '';
@@ -103,8 +104,12 @@ function extractErrorPayload(err: unknown): { message?: string; code?: string } 
 // point to an original file and must never be deleted here.
 async function normalizeImage(uri: string, garment: boolean): Promise<NormalizePhotoResult> {
   if (!uri) throw new MannequinServiceError('Image required.', 400, 'invalid_input');
-  const format = garment ? ImageManipulator.SaveFormat.PNG : ImageManipulator.SaveFormat.JPEG;
-  const options = { compress: garment ? 1 : MANNEQUIN_JPEG_QUALITY, format, base64: true };
+  const format = ImageManipulator.SaveFormat.JPEG;
+  const options = {
+    compress: garment ? MANNEQUIN_GARMENT_JPEG_QUALITY : MANNEQUIN_JPEG_QUALITY,
+    format,
+    base64: true,
+  };
   const generated = new Set<string>();
   try {
     let result = await ImageManipulator.manipulateAsync(
@@ -127,7 +132,7 @@ async function normalizeImage(uri: string, garment: boolean): Promise<NormalizeP
       width: result.width,
       height: result.height,
       base64: result.base64,
-      dataUri: (garment ? 'data:image/png;base64,' : 'data:image/jpeg;base64,') + result.base64,
+      dataUri: 'data:image/jpeg;base64,' + result.base64,
     };
   } catch {
     if (uri.startsWith('data:image/'))
@@ -356,7 +361,7 @@ export function isTryOnResult(url: string, bucketId: string) {
   return (
     parts.length === 3 &&
     ['catalog', 'private'].includes(parts[0]) &&
-    parts[1] === bucketId &&
+    (parts[1] === bucketId || parts[1] === 'personal') &&
     /^[0-9a-f]{64}\.webp$/.test(parts[2])
   );
 }
@@ -398,14 +403,23 @@ export async function deriveMannequinFromPhoto(input: {
 }
 
 export async function renderMultiGarmentOutfit(input: MultiGarmentTryOnRequest) {
+  const mode = input.mode ?? 'studio';
   if (!validSpec(input.mannequinSpec) || input.photoProcessingConsent !== true) {
     throw new MannequinServiceError('Select a mannequin and allow draping first.', 400);
   }
+  if (mode === 'personal' && !input.personPhotoUri) {
+    throw new MannequinServiceError('Choose a personal photo first.', 400, 'invalid_input');
+  }
   const owner = await currentOwner();
   const mannequinBucketId = input.mannequinSpec.mannequinBucketId;
+  const personPhotoBase64 =
+    mode === 'personal' && input.personPhotoUri
+      ? (await normalizePhotoForMannequin(input.personPhotoUri)).dataUri
+      : undefined;
   const garments = await Promise.all(
-    outfitPasses(input.garments).map(async ({ id, slot, imageUri, source }) => {
-      if (imageUri.startsWith('file://') && source === 'user') {
+    outfitPasses(input.garments).map(async ({ id, slot, imageUri, source, garmentPhotoType }) => {
+      const resolvedSource = source || 'user';
+      if (imageUri.startsWith('file://') && resolvedSource === 'user') {
         const local = resolvePendingWardrobeImage(imageUri, owner);
         if (!local)
           throw new MannequinServiceError(
@@ -415,7 +429,13 @@ export async function renderMultiGarmentOutfit(input: MultiGarmentTryOnRequest) 
           );
         imageUri = (await normalizeGarmentForTryOn(local)).dataUri;
       }
-      return { id, slot, imageUri, source: source || 'user' };
+      return {
+        id,
+        slot,
+        imageUri,
+        source: resolvedSource,
+        garmentPhotoType: garmentPhotoType ?? (resolvedSource === 'user' ? 'auto' : 'flat-lay'),
+      };
     })
   );
   if (!garments.length) throw new MannequinServiceError('Choose a garment.', 400);
@@ -424,9 +444,11 @@ export async function renderMultiGarmentOutfit(input: MultiGarmentTryOnRequest) 
     {
       requestId: randomUUID(),
       mannequinBucketId,
+      mode,
+      ...(personPhotoBase64 ? { personPhotoBase64 } : {}),
       photoProcessingConsent: true,
       garments,
-      numTimesteps: input.numTimesteps ?? 20,
+      numTimesteps: input.numTimesteps ?? 16,
     },
     owner
   );
@@ -455,24 +477,67 @@ export function consentToPhotoAnalysis(refine = false) {
   });
 }
 
-export function tryOnMessage(error: unknown): string {
+type TranslateFn = (key: string, opts?: Record<string, unknown>) => string;
+
+function localizedFallback(t: TranslateFn | undefined, key: string, fallback: string): string {
+  if (!t) return fallback;
+  const translated = t(key, { defaultValue: fallback });
+  return translated && translated !== key ? translated : fallback;
+}
+
+export function tryOnMessage(error: unknown, t?: TranslateFn): string {
   if (error instanceof MannequinServiceError) {
     if (error.status === 429) {
       if (error.code === 'MONTHLY_BUDGET_EXCEEDED')
-        return 'The monthly try-on budget is used up. Saved looks are still available.';
+        return localizedFallback(
+          t,
+          'mannequinTryOn.errors.monthlyBudgetExceeded',
+          'The monthly try-on budget is used up. Saved looks are still available.'
+        );
       if (error.code === 'DAILY_QUOTA_EXCEEDED')
-        return 'Daily limit reached. New outfits reset at midnight UTC. You can still view cached outfits.';
-      return 'Too many requests. Wait a minute and try again.';
+        return localizedFallback(
+          t,
+          'mannequinTryOn.errors.dailyQuotaExceeded',
+          'Daily limit reached. New outfits reset at midnight UTC. You can still view cached outfits.'
+        );
+      return localizedFallback(
+        t,
+        'mannequinTryOn.errors.rateLimited',
+        'Too many requests. Wait a minute and try again.'
+      );
     }
     if (
       error.code === 'CATALOG_RIGHTS_UNVERIFIED' ||
       error.code === 'GARMENT_NOT_OWNED' ||
       error.code === 'INVALID_INPUT'
     ) {
-      return 'This photo is unavailable for try-on. Choose a studio sample or a photo from your wardrobe.';
+      return localizedFallback(
+        t,
+        'mannequinTryOn.errors.garmentUnavailable',
+        'This photo is unavailable for try-on. Choose a studio sample or a photo from your wardrobe.'
+      );
     }
-    if (error.status === 403) return 'Try-on requires Premium or an active trial.';
-    if (error.status === 401) return 'Sign in again to use the fitting room.';
+    if (error.code === 'timeout' || error.status === 504) {
+      return localizedFallback(
+        t,
+        'mannequinTryOn.errors.timeout',
+        'The request timed out. Please try again.'
+      );
+    }
+    if (error.status === 403)
+      return localizedFallback(
+        t,
+        'mannequinTryOn.errors.requiresPremium',
+        'Try-on requires Premium or an active trial.'
+      );
+    if (error.status === 401)
+      return localizedFallback(
+        t,
+        'mannequinTryOn.errors.signInRequired',
+        'Sign in again to use the fitting room.'
+      );
   }
-  return error instanceof Error ? error.message : 'Try-on is unavailable right now.';
+  return error instanceof Error
+    ? error.message
+    : localizedFallback(t, 'mannequinTryOn.errors.unavailable', 'Try-on is unavailable right now.');
 }
