@@ -8,6 +8,8 @@ import {
     getCatalogShoeFamily,
     garmentVarietyFamily,
     inferShopRowMacro,
+    normalizeCatalogImageKey,
+    productImageKey,
 } from '../../src/utils/shopCatalogOrder';
 
 type TestCatalogItem = {
@@ -152,4 +154,40 @@ test('the official AllSaints gallery selector is a product image even with a JSO
   const { isTrustedProductImage } = require('../../src/utils/shopCatalogOrder');
   expect(isTrustedProductImage('https://media.i.allsaints.com/image/list/f_auto/USM095KB.json?_i=AG')).toBe(true);
   expect(isTrustedProductImage('https://example.com/image/list/product.json')).toBe(false);
+});
+
+describe('normalizeCatalogImageKey and productImageKey with CDN transforms', () => {
+  it('collapses raw and Cloudinary-resized Armani URLs to the identical key and keeps them trusted', () => {
+    const raw = 'https://assets-cf.armani.com/image/upload/v1783944439/EM007122_TE23196_F1054_F_FW2026.jpg';
+    const thumb = 'https://assets-cf.armani.com/image/upload/c_limit,w_300,q_auto,f_auto/v1783944439/EM007122_TE23196_F1054_F_FW2026.jpg';
+    const medium = 'https://assets-cf.armani.com/image/upload/c_limit,w_600,q_auto,f_auto/v1783944439/EM007122_TE23196_F1054_F_FW2026.jpg';
+
+    expect(normalizeCatalogImageKey(thumb)).toBe(normalizeCatalogImageKey(raw));
+    expect(normalizeCatalogImageKey(medium)).toBe(normalizeCatalogImageKey(raw));
+    expect(productImageKey({ imageUrl: thumb })).toBe(productImageKey({ imageUrl: raw }));
+    expect(isTrustedProductImage(thumb)).toBe(true);
+    expect(
+      collapseDuplicateProductImages([
+        { id: '1', imageUrl: raw },
+        { id: '2', imageUrl: thumb },
+      ]).map((item) => item.id),
+    ).toEqual(['1']);
+  });
+
+  it('collapses malformed Zara &w= URLs and repaired ?w= URLs to the identical key and keeps them trusted', () => {
+    const malformed = 'https://static.zara.net/assets/public/0676/7eb0/87d64b309600/6c7c9498209f/04410012401-f1/04410012401-f1.jpg&w=1024';
+    const repaired = 'https://static.zara.net/assets/public/0676/7eb0/87d64b309600/6c7c9498209f/04410012401-f1/04410012401-f1.jpg?w=300&f=auto';
+    const clean = 'https://static.zara.net/assets/public/0676/7eb0/87d64b309600/6c7c9498209f/04410012401-f1/04410012401-f1.jpg';
+
+    expect(normalizeCatalogImageKey(malformed)).toBe(normalizeCatalogImageKey(clean));
+    expect(normalizeCatalogImageKey(repaired)).toBe(normalizeCatalogImageKey(clean));
+    expect(productImageKey({ imageUrl: malformed })).toBe(productImageKey({ imageUrl: repaired }));
+    expect(isTrustedProductImage(repaired)).toBe(true);
+    expect(
+      collapseDuplicateProductImages([
+        { id: '1', imageUrl: malformed },
+        { id: '2', imageUrl: repaired },
+      ]).map((item) => item.id),
+    ).toEqual(['1']);
+  });
 });

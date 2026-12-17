@@ -112,17 +112,29 @@ export function buildCatalogSimilarityKey(item: CatalogOrderItem): string {
     return `${garmentType}:${tokens.join(' ') || garmentType}`;
 }
 
+const CLOUDINARY_TRANSFORM_TOKEN =
+    '(?:c|w|h|q|f|b|g|e|t|r|l|u|o|x|y|z|a|dpr|ar|fl|bo|co|cs|dn|if|pg)_[^/,]+';
+const CLOUDINARY_UPLOAD_TRANSFORMS_RE = new RegExp(
+    `(\\/image\\/upload\\/)(?:${CLOUDINARY_TRANSFORM_TOKEN}(?:,${CLOUDINARY_TRANSFORM_TOKEN})*\\/)+`,
+    'i',
+);
+
 /**
  * Normalize an image URL for duplicate detection.
- * Strips query params (thumbnail transforms like ?width=300), lowercases,
- * and removes trailing slashes so the same product image from different
- * sources / thumbnail sizes collapses to one key.
+ * Strips query params (thumbnail transforms like ?width=300), malformed glued
+ * `&param=` suffixes (e.g. `.jpg&w=1024`), and Cloudinary `/image/upload/.../`
+ * transform segments, lowercases, and removes trailing slashes so the same
+ * product image from different sources / thumbnail sizes collapses to one key.
  */
 export function normalizeCatalogImageKey(url: unknown): string {
     if (typeof url !== 'string') return '';
     const trimmed = url.trim().toLowerCase();
     if (!trimmed) return '';
-    const withoutQuery = trimmed.split('?')[0].split('#')[0];
+    const withoutQuery = trimmed
+        .split('?')[0]
+        .split('#')[0]
+        .replace(/(\.(?:jpe?g|png|webp|avif|gif))&.*$/i, '$1')
+        .replace(CLOUDINARY_UPLOAD_TRANSFORMS_RE, '$1');
     return withoutQuery.replace(/\/+$/, '');
 }
 
@@ -373,8 +385,7 @@ export function isBrandCatalogImage(url?: string | null): boolean {
 }
 
 export function productImageKey(item: { image?: string | null; imageUrl?: string | null } | null | undefined): string {
-    const raw = String(item?.imageUrl || item?.image || '').trim().split('?')[0].toLowerCase();
-    return raw;
+    return normalizeCatalogImageKey(item?.imageUrl || item?.image || '');
 }
 
 /** One photo → one product. Duplicate CDN objects were pairing the wrong name. */
