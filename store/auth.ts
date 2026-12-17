@@ -218,6 +218,21 @@ function publishAuthenticatedSession(
     const coldRestore = allowCachedRestore && !previousOwner && !authEvents.getUserId() && !pendingPublication;
     const changedAccount = previousOwner !== session.user.id || authEvents.getUserId() !== session.user.id;
     const publish = () => {
+        try {
+            // eslint-disable-next-line @typescript-eslint/no-var-requires
+            const { useStylePreferenceStore } = require('./stylePreferenceStore') as typeof import('./stylePreferenceStore');
+            if (session.user.user_metadata?.onboarding_completed === true) {
+                useStylePreferenceStore.setState({
+                    hasCompletedOnboarding: true,
+                    onboardingStep: -1,
+                    onboardingResolved: true,
+                });
+            } else if (coldRestore && useStylePreferenceStore.getState().hasCompletedOnboarding) {
+                useStylePreferenceStore.setState({ onboardingResolved: true });
+            } else if (changedAccount) {
+                useStylePreferenceStore.setState({ onboardingResolved: false });
+            }
+        } catch {}
         authEvents.emitLogin(session.user.id);
         set({ session, user: restoredUser?.id === session.user.id ? restoredUser
             : get().user?.id === session.user.id ? get().user : null,

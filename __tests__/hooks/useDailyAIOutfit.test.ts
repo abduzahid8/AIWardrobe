@@ -341,3 +341,22 @@ it('warms thumbnail-optimized CDN URLs for the first two cards', async () => {
   );
   expect(Image.prefetch).not.toHaveBeenCalledWith(rawThird, expect.anything());
 });
+
+it('prefetches the next batch silently and promotes it synchronously on regenerate', async () => {
+  const { result } = renderHook(() => useDailyAIOutfit(options));
+  await waitFor(() => expect(result.current.outfits).toEqual(deck('first')));
+  expect(generate).toHaveBeenCalledTimes(1);
+
+  const next = deferred();
+  generate.mockReturnValueOnce(next.promise);
+  act(() => { result.current.prefetchNext(); });
+  expect(result.current.loading).toBe(false);
+  expect(generate).toHaveBeenCalledTimes(2);
+
+  await act(async () => next.resolve({ success: true, outfits: deck('prefetched') }));
+  await act(async () => { await result.current.regenerate(); });
+
+  expect(result.current.outfits).toEqual(deck('prefetched'));
+  expect(result.current.loading).toBe(false);
+  expect(generate).toHaveBeenCalledTimes(2);
+});

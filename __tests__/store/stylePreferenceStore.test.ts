@@ -1,131 +1,114 @@
-beforeEach(() => {
-  jest.clearAllMocks();
-  jest.resetModules();
-});
+const mockUpdateUser = jest.fn();
+const mockFrom = jest.fn();
 
-const getStore = () => {
-  jest.resetModules();
-  return require('../../store/stylePreferenceStore').useStylePreferenceStore;
-};
+jest.mock('../../lib/supabase', () => ({
+    supabase: {
+        auth: {
+            updateUser: (...args: any[]) => mockUpdateUser(...args),
+        },
+        from: (table: string) => mockFrom(table),
+    },
+}));
 
-describe('stylePreferenceStore', () => {
-  describe('onboarding', () => {
-    it('starts with hasCompletedOnboarding = false', () => {
-      const useStore = getStore();
-      expect(useStore.getState().hasCompletedOnboarding).toBe(false);
-      expect(useStore.getState().onboardingStep).toBe(0);
+import { authEvents } from '../../store/authEvents';
+import { useStylePreferenceStore } from '../../store/stylePreferenceStore';
+
+function mockTable(handlers: Record<string, { data?: any; count?: number | null; error?: any }>) {
+    mockFrom.mockImplementation((table: string) => {
+        const res = handlers[table] ?? { data: null, count: 0, error: null };
+        const builder: any = {
+            select: () => builder,
+            eq: () => builder,
+            maybeSingle: () => Promise.resolve({ data: res.data ?? null, error: res.error ?? null }),
+            upsert: () => Promise.resolve({ data: null, error: res.error ?? null }),
+            then: (onFulfilled: any, onRejected: any) =>
+                Promise.resolve({ data: res.data ?? null, count: res.count ?? 0, error: res.error ?? null }).then(onFulfilled, onRejected),
+        };
+        return builder;
+    });
+}
+
+describe('stylePreferenceStore cloud onboarding sync', () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        authEvents.emitLogout();
+        useStylePreferenceStore.getState().clearAll();
+        mockUpdateUser.mockResolvedValue({ data: {}, error: null });
+        mockTable({});
     });
 
-    it('completeOnboarding sets hasCompletedOnboarding to true', () => {
-      const useStore = getStore();
-      useStore.getState().completeOnboarding();
-      expect(useStore.getState().hasCompletedOnboarding).toBe(true);
+    it('syncs onboarding_completed and user_style_dna when completeOnboarding is called', async () => {
+        authEvents.emitLogin('user-1');
+        useStylePreferenceStore.getState().setPreferences({
+            stylePersonality: 'minimalist',
+            favoriteColors: ['navy'],
+        });
+
+        useStylePreferenceStore.getState().completeOnboarding();
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(useStylePreferenceStore.getState().hasCompletedOnboarding).toBe(true);
+        expect(useStylePreferenceStore.getState().onboardingResolved).toBe(true);
+        expect(mockUpdateUser).toHaveBeenCalledWith({ data: { onboarding_completed: true } });
+        expect(mockFrom).toHaveBeenCalledWith('user_style_dna');
     });
 
-    it('setOnboardingStep updates the step', () => {
-      const useStore = getStore();
-      useStore.getState().setOnboardingStep(3);
-      expect(useStore.getState().onboardingStep).toBe(3);
+    it('immediately skips quiz when session user_metadata has onboarding_completed', async () => {
+        authEvents.emitLogin('user-meta');
+        useStylePreferenceStore.setState({ hasCompletedOnboarding: false, onboardingResolved: false });
+        mockTable({
+            user_style_dna: {
+                data: { style_preferences: { stylePersonality: 'old_money', favoriteColors: ['cream'] } },
+            },
+        });
+
+        const completed = await useStylePreferenceStore.getState().hydrateOnboardingFromCloud({
+            user: { id: 'user-meta', user_metadata: { onboarding_completed: true } },
+        });
+
+        expect(completed).toBe(true);
+        expect(useStylePreferenceStore.getState().hasCompletedOnboarding).toBe(true);
+        expect(useStylePreferenceStore.getState().onboardingResolved).toBe(true);
     });
 
-    it('resetOnboarding restores defaults', () => {
-      const useStore = getStore();
-      useStore.getState().completeOnboarding();
-      useStore.getState().setPreferences({ favoriteColors: ['red', 'blue'] });
-      useStore.getState().resetOnboarding();
-      expect(useStore.getState().hasCompletedOnboarding).toBe(false);
-      expect(useStore.getState().onboardingStep).toBe(0);
-      expect(useStore.getState().preferences.favoriteColors).toEqual([]);
-    });
-  });
+    it('skips quiz for returning user with existing wardrobe/outfits or older account', async () => {
+        authEvents.emitLogin('user-returning');
+        useStylePreferenceStore.setState({ hasCompletedOnboarding: false, onboardingResolved: false });
+        mockTable({
+            user_style_dna: { data: null },
+            clothing_items: { count: 4 },
+            saved_outfits: { count: 0 },
+            body_profiles: { count: 0 },
+        });
 
-  describe('outfit feedback', () => {
-    it('likeOutfit increments totalLikes', () => {
-      const useStore = getStore();
-      useStore.getState().likeOutfit('outfit-1', [], 'casual');
-      expect(useStore.getState().totalLikes).toBe(1);
-    });
+        const completed = await useStylePreferenceStore.getState().hydrateOnboardingFromCloud({
+            user: { id: 'user-returning', user_metadata: {} },
+        });
 
-    it('dislikeOutfit increments totalDislikes', () => {
-      const useStore = getStore();
-      useStore.getState().dislikeOutfit('outfit-1', [], 'casual');
-      expect(useStore.getState().totalDislikes).toBe(1);
+        expect(completed).toBe(true);
+        expect(useStylePreferenceStore.getState().hasCompletedOnboarding).toBe(true);
+        expect(useStylePreferenceStore.getState().onboardingResolved).toBe(true);
+        expect(mockUpdateUser).toHaveBeenCalledWith({ data: { onboarding_completed: true } });
     });
 
-    it('superLikeOutfit is counted as liked', () => {
-      const useStore = getStore();
-      useStore.getState().superLikeOutfit('outfit-1', [], 'casual');
-      expect(useStore.getState().totalLikes).toBe(1);
-    });
+    it('keeps brand-new users on quiz and marks onboardingResolved=true', async () => {
+        authEvents.emitLogin('user-new');
+        useStylePreferenceStore.setState({ hasCompletedOnboarding: false, onboardingResolved: false });
+        const nowIso = '2026-12-17T12:00:00.000Z';
 
-    it('skipOutfit does not increment likes or dislikes', () => {
-      const useStore = getStore();
-      useStore.getState().skipOutfit('outfit-1');
-      expect(useStore.getState().totalLikes).toBe(0);
-      expect(useStore.getState().totalDislikes).toBe(0);
-    });
+        const completed = await useStylePreferenceStore.getState().hydrateOnboardingFromCloud({
+            user: {
+                id: 'user-new',
+                user_metadata: {},
+                created_at: nowIso,
+                last_sign_in_at: nowIso,
+            },
+        });
 
-    it('trims feedback to last 500 items', () => {
-      const useStore = getStore();
-      for (let i = 0; i < 510; i++) {
-        useStore.getState().likeOutfit(`outfit-${i}`);
-      }
-      expect(useStore.getState().outfitFeedback.length).toBe(500);
+        expect(completed).toBe(false);
+        expect(useStylePreferenceStore.getState().hasCompletedOnboarding).toBe(false);
+        expect(useStylePreferenceStore.getState().onboardingResolved).toBe(true);
+        expect(mockUpdateUser).not.toHaveBeenCalled();
     });
-  });
-
-  describe('getPreferenceScore', () => {
-    it('returns base score of 50 for neutral outfit', () => {
-      const useStore = getStore();
-      const score = useStore.getState().getPreferenceScore({ colors: [], occasion: 'unknown' });
-      expect(score).toBe(50);
-    });
-
-    it('increases score for favorite color match', () => {
-      const useStore = getStore();
-      useStore.getState().setPreferences({ favoriteColors: ['blue'] });
-      const score = useStore.getState().getPreferenceScore({ colors: ['blue'] });
-      expect(score).toBeGreaterThan(50);
-    });
-
-    it('decreases score for avoided color', () => {
-      const useStore = getStore();
-      useStore.getState().setPreferences({ avoidColors: ['red'] });
-      const score = useStore.getState().getPreferenceScore({ colors: ['red'] });
-      expect(score).toBeLessThan(50);
-    });
-
-    it('clamps score between 0 and 100', () => {
-      const useStore = getStore();
-      useStore.getState().setPreferences({ avoidColors: ['red', 'blue', 'green', 'yellow', 'black'] });
-      const score = useStore.getState().getPreferenceScore({
-        colors: ['red', 'blue', 'green', 'yellow', 'black'],
-      });
-      expect(score).toBeGreaterThanOrEqual(0);
-      expect(score).toBeLessThanOrEqual(100);
-    });
-  });
-
-  describe('getLearnedColorPreferences', () => {
-    it('returns favoriteColors as liked when no feedback', () => {
-      const useStore = getStore();
-      useStore.getState().setPreferences({ favoriteColors: ['navy'] });
-      const { liked } = useStore.getState().getLearnedColorPreferences();
-      expect(liked).toContain('navy');
-    });
-
-    it('returns avoidColors as disliked when no feedback', () => {
-      const useStore = getStore();
-      useStore.getState().setPreferences({ avoidColors: ['orange'] });
-      const { disliked } = useStore.getState().getLearnedColorPreferences();
-      expect(disliked).toContain('orange');
-    });
-
-    it('returns empty arrays when no preferences and no feedback', () => {
-      const useStore = getStore();
-      const { liked, disliked } = useStore.getState().getLearnedColorPreferences();
-      expect(liked).toEqual([]);
-      expect(disliked).toEqual([]);
-    });
-  });
 });

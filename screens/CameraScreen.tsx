@@ -10,6 +10,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { CameraView, CameraType, useCameraPermissions, useMicrophonePermissions } from 'expo-camera';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppNavigation } from '../hooks/useAppNavigation';
+import { useRoute, type RouteProp } from '@react-navigation/native';
+import type { RootStackParamList } from '../navigation/types';
 import * as Haptics from 'expo-haptics';
 import * as MediaLibrary from 'expo-media-library';
 import * as ImagePicker from 'expo-image-picker';
@@ -23,6 +25,7 @@ type CameraMode = 'photo' | 'video';
 const CameraScreen = () => {
     const { t } = useTranslation();
     const navigation = useAppNavigation();
+    const route = useRoute<RouteProp<RootStackParamList, 'Camera'>>();
     const cameraRef = useRef<CameraView>(null);
 
     const [cameraPermission, requestCameraPermission] = useCameraPermissions();
@@ -30,7 +33,9 @@ const CameraScreen = () => {
     const [mediaPermission, requestMediaPermission] = MediaLibrary.usePermissions();
 
     const [facing, setFacing] = useState<CameraType>('back');
-    const [mode, setMode] = useState<CameraMode>('photo');
+    const [mode, setMode] = useState<CameraMode>(() =>
+        route.params?.initialMode === 'video' ? 'video' : 'photo'
+    );
     const [isRecording, setIsRecording] = useState(false);
     const [flash, setFlash] = useState(false);
 

@@ -91,10 +91,12 @@ function categoryOrder(category: GarmentCategory): number {
 export async function cacheKeyFor(
   bucketId: string,
   numTimesteps: number,
-  garments: ResolvedGarment[]
+  garments: ResolvedGarment[],
+  mannequinVersion?: string
 ): Promise<string> {
   const canonical = JSON.stringify({
     model: MODEL_VERSION,
+    ...(mannequinVersion ? { mannequinVersion } : {}),
     bucketId,
     numTimesteps,
     garments: garments.map(({ id, source, category, sha256 }) => ({

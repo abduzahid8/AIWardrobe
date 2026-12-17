@@ -75,3 +75,56 @@ test('Edge auth and quota denial prevent all proxy work', async () => {
     expect(upstream).not.toHaveBeenCalled();
   }
 });
+
+test('Edge direct worker mode signs HMAC payload, normalizes garments, and returns resultImage', async () => {
+  let handle;
+  const enforceRateLimit = jest.fn(async () => null);
+  const workerRes = { success: true, resultUrl: 'https://worker.test/v1/tryon/results/catalog/m_h1_sh1_wt1_b1/abc.webp' };
+  const upstream = jest.fn(async () => Response.json(workerRes, { status: 200 }));
+  const imports = (name) =>
+    name.endsWith('/server.ts')
+      ? { serve: (fn) => { handle = fn; } }
+      : { enforceRateLimit };
+  const envMap = {
+    CLOUDFLARE_TRYON_URL: 'https://worker.test/',
+    API_PROXY_SHARED_SECRET: 'test-shared-secret',
+  };
+  const deno = { env: { get: (key) => envMap[key] } };
+  new Function('require', 'exports', 'Deno', 'fetch', compiled)(imports, {}, deno, upstream);
+
+  const req = new Request('https://project.example.test/functions/v1/mannequin-tryon', {
+    method: 'POST',
+    headers: { authorization: 'Bearer fixture', 'idempotency-key': 'req-123' },
+    body: JSON.stringify({
+      action: 'render',
+      mannequinBucketId: 'm_h1_sh1_wt1_b1',
+      photoProcessingConsent: true,
+      garments: [
+        { id: 'basic_white_tshirt', slot: 'top', source: 'catalog', imageUri: 'asset://basic_white_tshirt' },
+        { id: 'shoes_1', slot: 'shoes', source: 'catalog', imageUri: 'https://example.test/shoes.png' },
+      ],
+    }),
+  });
+  const res = await handle(req);
+  expect(res.status).toBe(200);
+  expect(upstream).toHaveBeenCalledTimes(1);
+  const [url, options] = upstream.mock.calls[0];
+  expect(url).toBe('https://worker.test/v1/tryon/render');
+  expect(options.headers['X-API-Timestamp']).toMatch(/^\d{10}$/);
+  expect(options.headers['X-API-Nonce']).toMatch(/^[a-f0-9-]{36}$/i);
+  expect(options.headers['X-API-Signature']).toMatch(/^[a-f0-9]{64}$/);
+  expect(JSON.parse(options.body)).toEqual({
+    requestId: 'req-123',
+    mannequinBucketId: 'm_h1_sh1_wt1_b1',
+    photoProcessingConsent: true,
+    numTimesteps: 20,
+    garments: [
+      { id: 'basic_white_tshirt', category: 'tops', source: 'catalog', imageUrl: 'asset://basic_white_tshirt', garmentPhotoType: 'flat-lay' },
+    ],
+  });
+  expect(await res.json()).toEqual({
+    ...workerRes,
+    resultImage: workerRes.resultUrl,
+    image: workerRes.resultUrl,
+  });
+});

@@ -2,14 +2,18 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import { ExpoImage as MediaImage } from './MediaImage';
 import useAuthStore from '../../store/auth';
-import { isTryOnResult, resolveMannequin, viewUrls } from '../services/mannequinService';
+import { isTryOnResult, optionalViewUrls, resolveMannequin, viewUrls } from '../services/mannequinService';
 import { bucketForFit, readFit, validSpec } from '../services/mannequinFit';
 import type { BodySpec3D, MannequinViews } from '../types/mannequin';
 
-const angles = [
+const coreAngles = [
   ['frontUrl', 'Front'],
   ['left34Url', '3/4 L'],
   ['right34Url', '3/4 R'],
+] as const;
+const extraAngles = [
+  ['sideUrl', 'Side'],
+  ['backUrl', 'Back'],
 ] as const;
 type Angle = keyof MannequinViews;
 interface Props {
@@ -85,8 +89,29 @@ export default function MannequinCanvas({
     };
   }, [owner, id, trusted, retry]);
 
-  const views = trusted && id ? (resolved?.id === id ? resolved.views : viewUrls(id)) : undefined;
-  const bare = views?.[angle];
+  const views = useMemo(() => {
+    if (!trusted || !id) return undefined;
+    if (resolved?.id === id) return resolved.views;
+    const base = viewUrls(id);
+    if (id.startsWith('m_') && (resolved?.views.sideUrl || resolved?.views.backUrl)) {
+      const extras = optionalViewUrls(id);
+      return {
+        ...base,
+        ...(resolved.views.sideUrl ? { sideUrl: extras.sideUrl } : {}),
+        ...(resolved.views.backUrl ? { backUrl: extras.backUrl } : {}),
+      };
+    }
+    return base;
+  }, [trusted, id, resolved]);
+  const availableAngles = useMemo(
+    () => [
+      ...coreAngles,
+      ...extraAngles.filter(([key]) => Boolean(views?.[key])),
+    ],
+    [views]
+  );
+  const effectiveAngle: Angle = views?.[angle] ? angle : 'frontUrl';
+  const bare = views?.[effectiveAngle];
   const result = compositeUri && token && trusted && isTryOnResult(compositeUri, id) ? compositeUri : '';
   useEffect(() => {
     if (result) setAngle('frontUrl');
@@ -109,17 +134,22 @@ export default function MannequinCanvas({
     const timer = setTimeout(() => {
       const fit = readFit(id);
       const other = fit.genderModel === 'female' ? 'male' : 'female';
-      const urls = [viewUrls(bucketForFit({ ...fit, genderModel: other }))[angle]];
+      const urls = [viewUrls(bucketForFit({ ...fit, genderModel: other })).frontUrl];
       for (const key of ['height', 'shoulders', 'taper', 'build'] as const) {
         for (const next of [fit[key] - 1, fit[key] + 1]) {
           if (next < 0 || next > (key === 'build' ? 3 : 2)) continue;
-          urls.push(viewUrls(bucketForFit({ ...fit, [key]: next }))[angle]);
+          const nextId = bucketForFit({ ...fit, [key]: next });
+          const nextUrl =
+            effectiveAngle === 'sideUrl' || effectiveAngle === 'backUrl'
+              ? optionalViewUrls(nextId)[effectiveAngle]
+              : viewUrls(nextId)[effectiveAngle];
+          if (nextUrl) urls.push(nextUrl);
         }
       }
       void MediaImage.prefetch(urls, { headers, cachePolicy: 'memory' }).catch(() => undefined);
     }, 280);
     return () => clearTimeout(timer);
-  }, [id, bare, loaded, trusted, prefetchFit, token, headers, angle]);
+  }, [id, bare, loaded, trusted, prefetchFit, token, headers, effectiveAngle]);
 
   const error = !id || !token || failed === id || (!!bare && failed === bare);
   return (
@@ -180,12 +210,12 @@ export default function MannequinCanvas({
         )}
       </View>
       <View style={styles.row}>
-        {angles.map(([key, label]) => (
+        {availableAngles.map(([key, label]) => (
           <Pill
             key={key}
             id={'angle-' + key}
             label={label}
-            selected={angle === key}
+            selected={effectiveAngle === key}
             onPress={() => {
               setDressed(false);
               setAngle(key);
@@ -221,7 +251,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderRadius: 20,
     overflow: 'hidden',
-    backgroundColor: '#F2F3F4',
+    backgroundColor: '#F4F5F7',
   },
   row: {
     flexDirection: 'row',

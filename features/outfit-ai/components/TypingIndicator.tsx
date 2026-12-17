@@ -67,7 +67,7 @@ const TypingDot: React.FC<TypingDotProps> = ({ color, delay, reducedMotion }) =>
         { scale: 0.9 + 0.18 * p },
       ],
     };
-  }, [reducedMotion]);
+  });
 
   return <Animated.View style={[styles.dot, { backgroundColor: color }, dotStyle]} />;
 };

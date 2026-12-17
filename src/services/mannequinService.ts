@@ -275,16 +275,18 @@ async function post<T>(action: Action, payload: Record<string, unknown>, owner?:
   const express = normalizeBaseUrl(Config.api.url);
   const edge = normalizeBaseUrl(Config.supabase.url);
   const worker = normalizeBaseUrl(Config.api.tryonWorkerUrl);
+  const edgeEndpoint = edge && !edge.includes('placeholder.supabase.co') ? edge + '/functions/v1/mannequin-tryon' : '';
+  const isLocalExpress = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(express);
   // A timed-out POST might already have allocated GPU time. Only missing routes
   // can fail over. Both transports carry the same idempotency key.
   const direct =
     action === 'resolve' && worker ? worker + '/v1/mannequin/resolve' : express && express + paths[action];
-  const targets = [
-    ...(direct ? [direct] : []),
-    ...(edge && !edge.includes('placeholder.supabase.co') ? [edge + '/functions/v1/mannequin-tryon'] : []),
-  ];
+  const targets =
+    action === 'render' && !isLocalExpress && edgeEndpoint
+      ? [edgeEndpoint, ...(direct ? [direct] : [])]
+      : [...(direct ? [direct] : []), ...(edgeEndpoint ? [edgeEndpoint] : [])];
   for (const [index, endpoint] of targets.entries()) {
-    const isEdge = endpoint !== direct;
+    const isEdge = endpoint === edgeEndpoint;
     try {
       const res = await axios.post<T>(endpoint, isEdge ? { action, ...payload } : payload, {
         headers: isEdge ? buildEdgeHeaders(headers) : headers,
@@ -317,16 +319,35 @@ export function viewUrls(bucketId: string): MannequinViews {
   };
 }
 
+export function optionalViewUrls(bucketId: string): Pick<MannequinViews, 'sideUrl' | 'backUrl'> {
+  if (!BUCKET_PATTERN.test(bucketId)) throw new MannequinServiceError('Invalid mannequin.', 400);
+  const base = normalizeBaseUrl(Config.api.tryonWorkerUrl) + '/v1/mannequin/assets/' + bucketId + '/';
+  return {
+    sideUrl: base + 'side_rgb.png',
+    backUrl: base + 'back_rgb.png',
+  };
+}
+
 export async function resolveMannequin(mannequinBucketId: string): Promise<MannequinViews> {
   const expected = viewUrls(mannequinBucketId);
+  const extras = optionalViewUrls(mannequinBucketId);
   const views = await post<MannequinViews & { mannequinBucketId: string }>('resolve', { mannequinBucketId });
   if (
     views?.mannequinBucketId !== mannequinBucketId ||
-    (Object.keys(expected) as (keyof MannequinViews)[]).some((k) => expected[k] !== views[k])
+    (['frontUrl', 'left34Url', 'right34Url'] as const).some((k) => expected[k] !== views[k])
   ) {
     throw new MannequinServiceError('Unexpected mannequin views.', 502);
   }
-  return expected;
+  const result: MannequinViews = { ...expected };
+  if (views.sideUrl) {
+    if (views.sideUrl !== extras.sideUrl) throw new MannequinServiceError('Unexpected mannequin views.', 502);
+    result.sideUrl = extras.sideUrl;
+  }
+  if (views.backUrl) {
+    if (views.backUrl !== extras.backUrl) throw new MannequinServiceError('Unexpected mannequin views.', 502);
+    result.backUrl = extras.backUrl;
+  }
+  return result;
 }
 
 export function isTryOnResult(url: string, bucketId: string) {

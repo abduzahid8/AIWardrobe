@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { authEvents } from './authEvents';
 
 /**
  * Style Preference Store
@@ -65,6 +66,7 @@ interface StylePreferenceState {
     // Onboarding status
     hasCompletedOnboarding: boolean;
     onboardingStep: number;
+    onboardingResolved: boolean;
 
     // Derived stats
     totalLikes: number;
@@ -82,6 +84,15 @@ interface StylePreferenceState {
     completeOnboarding: () => void;
     setOnboardingStep: (step: number) => void;
     resetOnboarding: () => void;
+    persistOnboardingToCloud: (prefs?: Partial<StylePreference>) => Promise<void>;
+    hydrateOnboardingFromCloud: (session: {
+        user: {
+            id: string;
+            user_metadata?: Record<string, unknown>;
+            created_at?: string;
+            last_sign_in_at?: string;
+        };
+    }) => Promise<boolean>;
 
     // Helpers
     getPreferenceScore: (outfit: any) => number;
@@ -110,6 +121,7 @@ export const useStylePreferenceStore = create<StylePreferenceState>()(
             outfitFeedback: [],
             hasCompletedOnboarding: false,
             onboardingStep: 0,
+            onboardingResolved: true,
             totalLikes: 0,
             totalDislikes: 0,
 
@@ -172,18 +184,181 @@ export const useStylePreferenceStore = create<StylePreferenceState>()(
                 });
             },
 
-            completeOnboarding: () => set({
-                hasCompletedOnboarding: true,
-                onboardingStep: -1 // Completed
-            }),
+            completeOnboarding: () => {
+                set({
+                    hasCompletedOnboarding: true,
+                    onboardingStep: -1, // Completed
+                    onboardingResolved: true,
+                });
+                void get().persistOnboardingToCloud();
+            },
 
             setOnboardingStep: (step) => set({ onboardingStep: step }),
 
             resetOnboarding: () => set({
                 hasCompletedOnboarding: false,
                 onboardingStep: 0,
+                onboardingResolved: true,
                 preferences: DEFAULT_PREFERENCES
             }),
+
+            persistOnboardingToCloud: async (prefs) => {
+                const userId = authEvents.getUserId();
+                if (!userId) return;
+                const mergedPrefs = {
+                    ...get().preferences,
+                    ...(prefs ?? {}),
+                    onboardingCompleted: true,
+                };
+                try {
+                    // Lazy-require avoids import cycles with supabase / auth.
+                    // eslint-disable-next-line @typescript-eslint/no-var-requires
+                    const { supabase } = require('../lib/supabase') as typeof import('../lib/supabase');
+                    await Promise.allSettled([
+                        supabase.auth.updateUser({ data: { onboarding_completed: true } }),
+                        supabase.from('user_style_dna').upsert(
+                            { user_id: userId, style_preferences: mergedPrefs },
+                            { onConflict: 'user_id' }
+                        ),
+                    ]);
+                } catch {
+                    // Best-effort cloud sync; local completion remains authoritative.
+                }
+            },
+
+            hydrateOnboardingFromCloud: async (session) => {
+                const userId = session.user.id;
+                const revision = authEvents.getRevision();
+                const stillCurrent = () =>
+                    authEvents.getRevision() === revision && authEvents.getUserId() === userId;
+
+                const applyCloudPrefs = (raw: unknown) => {
+                    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+                    const record = raw as Record<string, unknown>;
+                    const patch: Partial<StylePreference> = {};
+                    if (typeof record.stylePersonality === 'string') {
+                        patch.stylePersonality = record.stylePersonality as StylePreference['stylePersonality'];
+                    }
+                    if (Array.isArray(record.favoriteColors)) {
+                        patch.favoriteColors = record.favoriteColors.filter((c): c is string => typeof c === 'string');
+                    }
+                    if (Array.isArray(record.avoidColors)) {
+                        patch.avoidColors = record.avoidColors.filter((c): c is string => typeof c === 'string');
+                    }
+                    if (Array.isArray(record.primaryOccasions)) {
+                        patch.primaryOccasions = record.primaryOccasions.filter((o): o is string => typeof o === 'string');
+                    }
+                    if (record.fitPreference === 'loose' || record.fitPreference === 'fitted' || record.fitPreference === 'balanced') {
+                        patch.fitPreference = record.fitPreference;
+                    }
+                    if (typeof record.prefersSustainable === 'boolean') {
+                        patch.prefersSustainable = record.prefersSustainable;
+                    }
+                    if (Array.isArray(record.styleGoals)) {
+                        patch.styleGoals = record.styleGoals.filter((g): g is string => typeof g === 'string');
+                    }
+                    if (Object.keys(patch).length > 0) {
+                        set((state) => ({ preferences: { ...state.preferences, ...patch } }));
+                    }
+                };
+
+                try {
+                    // eslint-disable-next-line @typescript-eslint/no-var-requires
+                    const { supabase } = require('../lib/supabase') as typeof import('../lib/supabase');
+
+                    if (session.user.user_metadata?.onboarding_completed === true) {
+                        set({
+                            hasCompletedOnboarding: true,
+                            onboardingStep: -1,
+                            onboardingResolved: true,
+                        });
+                        void Promise.resolve(
+                            supabase
+                                .from('user_style_dna')
+                                .select('style_preferences')
+                                .eq('user_id', userId)
+                                .maybeSingle()
+                        )
+                            .then(({ data }) => {
+                                if (stillCurrent() && data?.style_preferences) {
+                                    applyCloudPrefs(data.style_preferences);
+                                }
+                            })
+                            .catch(() => undefined);
+                        return true;
+                    }
+
+                    const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500));
+                    const check = Promise.allSettled([
+                        supabase
+                            .from('user_style_dna')
+                            .select('style_preferences')
+                            .eq('user_id', userId)
+                            .maybeSingle(),
+                        supabase
+                            .from('clothing_items')
+                            .select('id', { count: 'exact', head: true })
+                            .eq('user_id', userId),
+                        supabase
+                            .from('saved_outfits')
+                            .select('id', { count: 'exact', head: true })
+                            .eq('user_id', userId),
+                        supabase
+                            .from('body_profiles')
+                            .select('id', { count: 'exact', head: true })
+                            .eq('user_id', userId),
+                    ]);
+
+                    const settled = await Promise.race([check, timeout]);
+                    if (!stillCurrent()) return false;
+
+                    const dnaPrefs =
+                        settled && settled[0].status === 'fulfilled'
+                            ? (settled[0].value.data?.style_preferences as Record<string, unknown> | undefined)
+                            : undefined;
+                    const hasDnaPrefs = Boolean(
+                        dnaPrefs &&
+                            (dnaPrefs.onboardingCompleted === true ||
+                                typeof dnaPrefs.stylePersonality === 'string' ||
+                                (Array.isArray(dnaPrefs.favoriteColors) && dnaPrefs.favoriteColors.length > 0) ||
+                                (Array.isArray(dnaPrefs.primaryOccasions) && dnaPrefs.primaryOccasions.length > 0) ||
+                                (Array.isArray(dnaPrefs.styleGoals) && dnaPrefs.styleGoals.length > 0))
+                    );
+                    const hasExistingActivity = Boolean(
+                        settled &&
+                            [settled[1], settled[2], settled[3]].some(
+                                (r) => r.status === 'fulfilled' && (r.value.count ?? 0) > 0
+                            )
+                    );
+                    const createdMs = session.user.created_at ? Date.parse(session.user.created_at) : NaN;
+                    const lastSignInMs = session.user.last_sign_in_at ? Date.parse(session.user.last_sign_in_at) : NaN;
+                    const isReturningAccount =
+                        Number.isFinite(createdMs) &&
+                        Number.isFinite(lastSignInMs) &&
+                        lastSignInMs - createdMs > 60_000;
+
+                    if (hasDnaPrefs || hasExistingActivity || isReturningAccount) {
+                        if (dnaPrefs) applyCloudPrefs(dnaPrefs);
+                        set({
+                            hasCompletedOnboarding: true,
+                            onboardingStep: -1,
+                            onboardingResolved: true,
+                        });
+                        void supabase.auth
+                            .updateUser({ data: { onboarding_completed: true } })
+                            .catch(() => undefined);
+                        return true;
+                    }
+
+                    set({ onboardingResolved: true });
+                    return false;
+                } catch {
+                    if (stillCurrent()) {
+                        set({ onboardingResolved: true });
+                    }
+                    return false;
+                }
+            },
 
             getPreferenceScore: (outfit) => {
                 const { preferences, outfitFeedback } = get();
@@ -288,6 +463,7 @@ export const useStylePreferenceStore = create<StylePreferenceState>()(
                 outfitFeedback: [],
                 hasCompletedOnboarding: false,
                 onboardingStep: 0,
+                onboardingResolved: false,
                 totalLikes: 0,
                 totalDislikes: 0
             })
@@ -295,6 +471,14 @@ export const useStylePreferenceStore = create<StylePreferenceState>()(
         {
             name: 'style-preferences',
             storage: createJSONStorage(() => AsyncStorage),
+            partialize: (state) => ({
+                preferences: state.preferences,
+                outfitFeedback: state.outfitFeedback,
+                hasCompletedOnboarding: state.hasCompletedOnboarding,
+                onboardingStep: state.onboardingStep,
+                totalLikes: state.totalLikes,
+                totalDislikes: state.totalDislikes,
+            }),
         }
     )
 );

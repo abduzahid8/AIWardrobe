@@ -872,19 +872,72 @@ const MyClosetScreen = () => {
         }
     };
 
+    const pickVideoFromGallery = async () => {
+        try {
+            if (typeof ImagePicker.getMediaLibraryPermissionsAsync === 'function') {
+                const current = await ImagePicker.getMediaLibraryPermissionsAsync();
+                if (!current.granted) {
+                    if (!current.canAskAgain) {
+                        Alert.alert(
+                            t('myCloset.permissionNeeded'),
+                            t('myCloset.galleryPermissionNeeded'),
+                            [
+                                { text: t('common.cancel'), style: 'cancel' },
+                                {
+                                    text: t('myCloset.openSettings'),
+                                    onPress: () =>
+                                        Platform.OS === 'ios'
+                                            ? Linking.openURL('app-settings:')
+                                            : Linking.openSettings(),
+                                },
+                            ]
+                        );
+                        return;
+                    }
+                    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+                    if (status !== 'granted') {
+                        Alert.alert(t('myCloset.permissionNeeded'), t('myCloset.galleryPermissionNeeded'));
+                        return;
+                    }
+                }
+            }
+            const result = await ImagePicker.launchImageLibraryAsync({
+                mediaTypes: ['videos'],
+                allowsEditing: false,
+                quality: 1,
+            });
+            if (!result.canceled && result.assets?.[0]?.uri) {
+                navigation.navigate('WardrobeVideo', { videoUri: result.assets[0].uri });
+            }
+        } catch (error) {
+            console.error('Failed to pick video from gallery:', error);
+            Alert.alert(t('common.error'), t('wardrobeVideo.selectVideoError'));
+        }
+    };
+
     const handleUploadChoice = () => {
         Alert.alert(
             t('myCloset.addToCloset'),
             t('myCloset.uploadPhotoDescription'),
             [
-                { text: t('myCloset.aiStudioPhoto'), onPress: () => pickImage(false) },
-                { text: t('myCloset.aiStudioCamera'), onPress: () => pickImage(true) },
-                { text: t('myCloset.scanVideo'), onPress: () => navigation.navigate('Camera') },
                 {
-                    text: t('wardrobeVideo.digitizeCloset', { defaultValue: 'Upload Video' }),
-                    onPress: () => navigation.navigate('WardrobeVideo', {}),
+                    text: t('myCloset.uploadPhoto', { defaultValue: 'Upload photo' }),
+                    onPress: () => pickImage(false),
                 },
-                { text: t('myCloset.legacyCamera'), onPress: openLegacyCamera },
+                {
+                    text: t('myCloset.takePhoto', { defaultValue: 'Take photo' }),
+                    onPress: () => pickImage(true),
+                },
+                {
+                    text: t('myCloset.uploadVideo', { defaultValue: 'Upload video' }),
+                    onPress: () => {
+                        void pickVideoFromGallery();
+                    },
+                },
+                {
+                    text: t('myCloset.recordVideo', { defaultValue: 'Record video' }),
+                    onPress: () => navigation.navigate('Camera', { initialMode: 'video' }),
+                },
                 { text: t('common.cancel'), style: "cancel" }
             ]
         );

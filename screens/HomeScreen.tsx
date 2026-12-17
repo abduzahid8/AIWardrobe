@@ -7,7 +7,7 @@ import { dailyOutfitDisplayItems } from '../src/services/dailyOutfitDisplay';
  */
 
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
-import { View, ScrollView, Dimensions, StyleSheet, ActivityIndicator, TouchableOpacity, Alert } from 'react-native';
+import { AppState, View, ScrollView, Dimensions, StyleSheet, ActivityIndicator, TouchableOpacity, Alert } from 'react-native';
 import { ScaledText } from '../components/ui/ScaledText';
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
@@ -225,10 +225,13 @@ const DailyOutfitSection = React.memo(({
   // ── Post-trial swipe gate: free/expired users get 3 swipes/day on Home ──
   // Verify the allowance before the fly-off animation. The stack keeps the
   // current card visible and disables duplicate gestures while this is pending.
-  const { consumeOrPaywall, getRemaining, canUseNow } = useSubscriptionGate();
+  const { consumeOrPaywall, getRemaining, canUseNow, getDailyLimit } = useSubscriptionGate();
   const effectiveTier = useSubscriptionStore((s) => s.effectiveTier);
   const isTrialExpired = useSubscriptionStore((s) => s.isTrialExpired);
+  const isTrialPending = useSubscriptionStore((s) => s.isTrialPending);
   const canGenerateNewLooks = effectiveTier !== 'free';
+  const needsSwipeAuthorization =
+    isTrialPending || effectiveTier === 'free' || getDailyLimit('homeSwipes') !== -1;
 
   // Load the daily outfits for this style and occasion
   const dailyAI = useDailyAIOutfit({
@@ -319,6 +322,19 @@ const DailyOutfitSection = React.memo(({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stackIndex, dailyAI.outfits, dailyAI.loading, effectiveTier, isTrialExpired, enabled]);
+
+  useEffect(() => {
+    if (
+      enabled &&
+      canGenerateNewLooks &&
+      !dailyAI.loading &&
+      dailyAI.outfits.length > 0 &&
+      stackIndex >= 1 &&
+      dailyAI.outfits.length - stackIndex <= 2
+    ) {
+      dailyAI.prefetchNext();
+    }
+  }, [enabled, canGenerateNewLooks, dailyAI.loading, dailyAI.outfits.length, stackIndex, dailyAI.prefetchNext]);
 
   // Determine occasion from the style prop
   const deriveOccasion = useMemo((): Occasion => {
@@ -620,7 +636,7 @@ const DailyOutfitSection = React.memo(({
           ref={stackRef}
           cards={cards}
           activeIndex={stackIndex}
-          beforeSwipe={authorizeHomeSwipe}
+          beforeSwipe={needsSwipeAuthorization ? authorizeHomeSwipe : undefined}
           onSwipeRight={handleSwipeRight}
           onSwipeLeft={handleSwipeLeft}
           reducedMotion={isReducedMotionEnabled}
@@ -744,41 +760,79 @@ const DailyOutfitSection = React.memo(({
   );
 });
 
-// Isolated hero video player — lazy-loads `expo-video` and the video asset
-// only when the hero card is focused & past first paint, keeping cold-start
-// JS evaluation and native AVPlayer initialization off the critical path.
-const HeroLookVideo = React.memo(() => {
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const HERO_VIDEO_POSTER = require('../assets/videos/nux_men_o_poster.jpg');
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const HERO_VIDEO_SOURCE = require('../assets/videos/nux_men_o.mp4');
+
+// Isolated hero video player — lazy-loads `expo-video` once after first paint,
+// keeps the AVPlayer instance alive across tab switches (pause/play instead of
+// destroying/recreating), and fades in over the JPEG poster only after the
+// first decoded frame renders so the card never flashes black.
+const HeroLookVideo = React.memo(({ active }: { active: boolean }) => {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const { useVideoPlayer, VideoView } = require('expo-video') as typeof import('expo-video');
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const source = require('../assets/videos/nux_men_o.mp4');
-  const player = useVideoPlayer(source, (p) => {
+  const [hasFirstFrame, setHasFirstFrame] = useState(false);
+  const [appActive, setAppActive] = useState(() => AppState.currentState === 'active');
+  const shouldPlayRef = useRef(active && appActive);
+  shouldPlayRef.current = active && appActive;
+
+  const player = useVideoPlayer(HERO_VIDEO_SOURCE, (p) => {
     p.loop = true;
     p.muted = true;
-    try {
-      p.play();
-    } catch (error) {
-      logger.warn('Unable to play hero video', error);
+    p.allowsExternalPlayback = false;
+    p.audioMixingMode = 'mixWithOthers';
+    if (shouldPlayRef.current) {
+      try {
+        p.play();
+      } catch (error) {
+        logger.warn('Unable to play hero video', error);
+      }
     }
   });
 
   useEffect(() => {
-    return () => {
-      try {
-        player.pause();
-      } catch (error) {
-        logger.warn('Unable to pause hero video', error);
+    const subscription = AppState.addEventListener('change', (state) => {
+      setAppActive(state === 'active');
+    });
+    return () => subscription.remove();
+  }, []);
+
+  useEffect(() => {
+    const sub = player.addListener('statusChange', ({ status }) => {
+      if (status === 'readyToPlay' && shouldPlayRef.current) {
+        try {
+          player.play();
+        } catch (error) {
+          logger.warn('Unable to resume hero video', error);
+        }
       }
-    };
+    });
+    return () => sub.remove();
   }, [player]);
+
+  useEffect(() => {
+    try {
+      if (active && appActive) {
+        player.play();
+      } else {
+        player.pause();
+      }
+    } catch (error) {
+      logger.warn('Unable to toggle hero video playback', error);
+    }
+  }, [player, active, appActive]);
 
   return (
     <VideoView
-      style={StyleSheet.absoluteFill}
+      style={[StyleSheet.absoluteFill, { opacity: hasFirstFrame ? 1 : 0 }]}
       player={player}
+      nativeControls={false}
       allowsPictureInPicture={false}
+      allowsVideoFrameAnalysis={false}
       contentFit="cover"
       pointerEvents="none"
+      onFirstFrameRender={() => setHasFirstFrame(true)}
     />
   );
 });
@@ -807,23 +861,24 @@ const HomeScreen = () => {
     };
   }, []);
 
-  // Mount the hero video lazily after first frame while Home is focused,
-  // and unmount on blur to free video decoder memory on hidden tabs.
-  const [heroVideoReady, setHeroVideoReady] = useState(false);
+  // One-way mount latch: initialize the hero video lazily 150ms after first
+  // Home focus, then keep it mounted and pause/resume via `active={isFocused}`
+  // so tab switches never tear down AVPlayer or flash a black frame.
+  const [heroVideoMounted, setHeroVideoMounted] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
+      if (heroVideoMounted) return undefined;
       let active = true;
       const timer = setTimeout(() => {
         if (!active) return;
-        setHeroVideoReady(true);
-      }, 350);
+        setHeroVideoMounted(true);
+      }, 150);
       return () => {
         active = false;
         clearTimeout(timer);
-        setHeroVideoReady(false);
       };
-    }, [])
+    }, [heroVideoMounted])
   );
 
   // State
@@ -1216,7 +1271,14 @@ const HomeScreen = () => {
           style={styles.heroCard}
           contentStyle={styles.heroContent}
         >
-          {heroVideoReady && isFocused ? <HeroLookVideo /> : null}
+          <ExpoImage
+            source={HERO_VIDEO_POSTER}
+            style={StyleSheet.absoluteFill}
+            contentFit="cover"
+            priority="high"
+            cachePolicy="memory-disk"
+          />
+          {heroVideoMounted && !isReducedMotionEnabled ? <HeroLookVideo active={isFocused} /> : null}
           {/* Overlay with info */}
           <LinearGradient
             colors={['transparent', 'rgba(0,0,0,0.8)']}
@@ -1244,7 +1306,7 @@ const HomeScreen = () => {
         </TouchableOpacity>
       </Animated.View>
     );
-  }, [heroVideoReady, isFocused, isReducedMotionEnabled, t, navigation, requireCreateOutfit]);
+  }, [heroVideoMounted, isFocused, isReducedMotionEnabled, t, navigation, requireCreateOutfit]);
 
   // ── AI outfit → tiles (2-per-row grid) ──────────────────────────────────
   // Cold / rainy / windy season: 4 tiles (outerwear + top + bottom + shoes)

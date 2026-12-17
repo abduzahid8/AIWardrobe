@@ -76,6 +76,19 @@ function resultPath(visibility: 'catalog' | 'private', bucketId: string, hash: s
   return `tryon-cache/${visibility}/v1/${bucketId}/${hash}.webp`;
 }
 
+async function resolveMannequinKey(
+  env: Env,
+  bucketId: string,
+  file: string
+): Promise<{ key: string; version: 'studio-male-v2' | 'v1' }> {
+  if (bucketId.startsWith('m_')) {
+    const v2Key = `mannequins/v2/studio_male/${file}`;
+    const v2Head = await env.MANNEQUIN_BANK.head(v2Key);
+    if (v2Head) return { key: v2Key, version: 'studio-male-v2' };
+  }
+  return { key: `mannequins/v1/${bucketId}/${file}`, version: 'v1' };
+}
+
 async function resolveMannequin(request: Request, env: Env): Promise<Response> {
   const { value } = await readJsonBody(request);
   const body = value as Record<string, unknown>;
@@ -83,11 +96,18 @@ async function resolveMannequin(request: Request, env: Env): Promise<Response> {
   if (typeof bucketId !== 'string' || !BUCKET_ID_RE.test(bucketId)) {
     throw new InputError('mannequinBucketId is invalid');
   }
-  const files = ['front_rgb.png', 'left34_rgb.png', 'right34_rgb.png'];
+  const requiredFiles = ['front_rgb.png', 'left34_rgb.png', 'right34_rgb.png'];
   await Promise.all(
-    files.map(async (file) => {
-      const object = await env.MANNEQUIN_BANK.head(`mannequins/v1/${bucketId}/${file}`);
+    requiredFiles.map(async (file) => {
+      const { key } = await resolveMannequinKey(env, bucketId, file);
+      const object = await env.MANNEQUIN_BANK.head(key);
       if (!object) throw new InputError('Required mannequin view is missing', 404, 'MANNEQUIN_ASSET_MISSING');
+    })
+  );
+  const [sideObj, backObj] = await Promise.all(
+    ['side_rgb.png', 'back_rgb.png'].map(async (file) => {
+      const { key } = await resolveMannequinKey(env, bucketId, file);
+      return env.MANNEQUIN_BANK.head(key);
     })
   );
   const base = new URL(request.url);
@@ -97,15 +117,18 @@ async function resolveMannequin(request: Request, env: Env): Promise<Response> {
     frontUrl: assetUrl('front_rgb.png'),
     left34Url: assetUrl('left34_rgb.png'),
     right34Url: assetUrl('right34_rgb.png'),
+    ...(sideObj ? { sideUrl: assetUrl('side_rgb.png') } : {}),
+    ...(backObj ? { backUrl: assetUrl('back_rgb.png') } : {}),
   });
 }
 
 async function mannequinAsset(request: Request, env: Env): Promise<Response> {
   const match = new URL(request.url).pathname.match(
-    /^\/v1\/mannequin\/assets\/([mf]_h[0-2]_sh[0-2]_wt[0-2]_b[0-3])\/(front_rgb\.png|left34_rgb\.png|right34_rgb\.png)$/
+    /^\/v1\/mannequin\/assets\/([mf]_h[0-2]_sh[0-2]_wt[0-2]_b[0-3])\/(front_rgb\.png|left34_rgb\.png|right34_rgb\.png|side_rgb\.png|back_rgb\.png)$/
   );
   if (!match) throw new InputError('Mannequin asset path is invalid', 404, 'NOT_FOUND');
-  const object = await env.MANNEQUIN_BANK.get(`mannequins/v1/${match[1]}/${match[2]}`);
+  const { key } = await resolveMannequinKey(env, match[1], match[2]);
+  const object = await env.MANNEQUIN_BANK.get(key);
   if (!object) throw new InputError('Mannequin asset is missing', 404, 'MANNEQUIN_ASSET_MISSING');
   return new Response(object.body, {
     headers: {
@@ -180,9 +203,19 @@ async function renderTryOn(
   existing: ExistingRequest | null
 ): Promise<Response> {
   const input = parseTryOnInput(value);
-  const garments = await resolveGarments(input.garments, env, userId, request.headers.get('authorization')!);
+  const [garments, frontAsset, dwposeAsset] = await Promise.all([
+    resolveGarments(input.garments, env, userId, request.headers.get('authorization')!),
+    resolveMannequinKey(env, input.mannequinBucketId, 'front_rgb.png'),
+    resolveMannequinKey(env, input.mannequinBucketId, 'dwpose.json'),
+  ]);
+  const usingStudioV2 = frontAsset.version === 'studio-male-v2' && dwposeAsset.version === 'studio-male-v2';
   const visibility = garments.every((garment) => garment.source === 'catalog') ? 'catalog' : 'private';
-  const hash = await cacheKeyFor(input.mannequinBucketId, input.numTimesteps, garments);
+  const hash = await cacheKeyFor(
+    input.mannequinBucketId,
+    input.numTimesteps,
+    garments,
+    usingStudioV2 ? 'studio-male-v2' : undefined
+  );
   const objectKey = cacheObjectKey(visibility, input.mannequinBucketId, hash, userId);
   const started = Date.now();
   const edge = await cachedCatalog(request, objectKey);
@@ -277,13 +310,13 @@ async function renderTryOn(
       ),
       readR2Object(
         env.MANNEQUIN_BANK,
-        `mannequins/v1/${input.mannequinBucketId}/front_rgb.png`,
+        frontAsset.key,
         MAX_MANNEQUIN_IMAGE_BYTES
       ),
       readR2Object(
         env.MANNEQUIN_BANK,
         // upload_bank_to_r2.mjs maps local front_dwpose.json to remote dwpose.json.
-        `mannequins/v1/${input.mannequinBucketId}/dwpose.json`,
+        dwposeAsset.key,
         MAX_DWPOSE_BYTES
       ),
     ]);
@@ -292,6 +325,9 @@ async function renderTryOn(
       dwpose = JSON.parse(new TextDecoder().decode(dwposeBytes));
     } catch {
       throw new InputError('Precomputed mannequin pose data is invalid', 503, 'MANNEQUIN_POSE_INVALID');
+    }
+    if (usingStudioV2 && dwpose && typeof dwpose === 'object' && !Array.isArray(dwpose)) {
+      (dwpose as Record<string, unknown>).bucketId = input.mannequinBucketId;
     }
     dispatchStarted = true;
     const modalResult = await callModal(

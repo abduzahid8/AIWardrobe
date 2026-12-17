@@ -82,6 +82,7 @@ const RootNavigator = () => {
 
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const isInitialized = useAuthStore((s) => s.isInitialized);
+  const session = useAuthStore((s) => s.session);
   const [isAppReady, setIsAppReady] = useState(false);
   const initializeSubscription = useSubscriptionStore((s) => s.initializeSubscription);
   const verifySubscriptionFromServer = useSubscriptionStore((s) => s.verifySubscriptionFromServer);
@@ -97,6 +98,7 @@ const RootNavigator = () => {
   };
   const hasCompletedOnboarding = useStylePreferenceStore((s) => s.hasCompletedOnboarding);
   const onboardingStep = useStylePreferenceStore((s) => s.onboardingStep);
+  const onboardingResolved = useStylePreferenceStore((s) => s.onboardingResolved);
   const hasSelectedLanguage = useLanguageStore((s) => s.hasSelectedLanguage);
   const isLanguageInitialized = useLanguageStore((s) => s.isInitialized);
 
@@ -111,13 +113,19 @@ const RootNavigator = () => {
   // without being forced through a promo code or paywall. The PromoCode
   // screen remains accessible voluntarily (e.g. from Profile screen).
   const showOnboardingGate = useMemo(
-    () => isAuthenticated && !hasCompletedOnboarding && onboardingStep < 6,
-    [isAuthenticated, hasCompletedOnboarding, onboardingStep],
+    () => isAuthenticated && !hasCompletedOnboarding && onboardingResolved && onboardingStep < 6,
+    [isAuthenticated, hasCompletedOnboarding, onboardingResolved, onboardingStep],
   );
   const showOnboardingPaywall = useMemo(
-    () => isAuthenticated && !hasCompletedOnboarding && onboardingStep >= 6,
-    [isAuthenticated, hasCompletedOnboarding, onboardingStep],
+    () => isAuthenticated && !hasCompletedOnboarding && onboardingResolved && onboardingStep >= 6,
+    [isAuthenticated, hasCompletedOnboarding, onboardingResolved, onboardingStep],
   );
+
+  useEffect(() => {
+    if (!isAppReady || !isInitialized || !isAuthenticated || !session?.user?.id) return;
+    if (hasCompletedOnboarding || onboardingResolved) return;
+    void useStylePreferenceStore.getState().hydrateOnboardingFromCloud(session);
+  }, [isAppReady, isInitialized, isAuthenticated, session, hasCompletedOnboarding, onboardingResolved]);
 
   useEffect(() => {
     const initialize = async () => {
@@ -298,6 +306,10 @@ const RootNavigator = () => {
   if (!isInitialized || !isAppReady || !isLanguageInitialized) {
     // Keep the splash screen visible and render nothing while initializing.
     return null;
+  }
+
+  if (isAuthenticated && !hasCompletedOnboarding && !onboardingResolved) {
+    return <View style={{ flex: 1, backgroundColor: '#FFFFFF' }} />;
   }
 
   // NOTE: the first-run language gate lives INSIDE the main navigator

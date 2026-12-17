@@ -316,7 +316,7 @@ const ConnectorBar = React.memo(function ConnectorBar({
         { scaleX: p },
       ],
     };
-  }, [barW]);
+  });
 
   const handleLayout = useCallback((event: LayoutChangeEvent) => {
     const w = event.nativeEvent.layout.width;
@@ -371,7 +371,7 @@ const RunwayCard = React.memo(function RunwayCard({
       ),
       transform: [{ scale: 1 + focus * 0.09 }],
     };
-  }, [cardCenterX, reducedMotion, stageWidth]);
+  });
 
   return (
     <Animated.View style={[styles.runwayCard, cardStyle]}>
@@ -457,7 +457,7 @@ const AssemblyDockSlot = React.memo(function AssemblyDockSlot({
         { scale: 0.74 + lockP * 0.26 },
       ],
     };
-  }, [isAnchor, reducedMotion, slotIndex]);
+  });
 
   const cardBorderStyle = useAnimatedStyle(() => {
     if (isAnchor) {
@@ -469,7 +469,7 @@ const AssemblyDockSlot = React.memo(function AssemblyDockSlot({
     return {
       borderColor: interpolateColor(lockP, [0, 1], ['rgba(15, 23, 42, 0.10)', '#1D4ED8']),
     };
-  }, [isAnchor, reducedMotion, slotIndex]);
+  });
 
   const badgeStyle = useAnimatedStyle(() => {
     const lockP =
@@ -480,7 +480,7 @@ const AssemblyDockSlot = React.memo(function AssemblyDockSlot({
       opacity: lockP,
       transform: [{ scale: 0.5 + lockP * 0.5 }],
     };
-  }, [isAnchor, reducedMotion, slotIndex]);
+  });
 
   return (
     <Animated.View
@@ -543,7 +543,7 @@ const HarmonyLinkLine = React.memo(function HarmonyLinkLine({
         { scaleX: p },
       ],
     };
-  }, [linkIndex, reducedMotion]);
+  });
 
   return (
     <View style={styles.harmonyLinkTrack}>
@@ -585,7 +585,7 @@ const DirectionPill = React.memo(function DirectionPill({
       borderColor: interpolateColor(focus, [0, 1], ['rgba(15, 23, 42, 0.08)', accent]),
       transform: [{ scale: 1 + focus * 0.03 }],
     };
-  }, [accent, index, reducedMotion]);
+  });
 
   const dotStyle = useAnimatedStyle(() => {
     const dist = reducedMotion
@@ -602,7 +602,7 @@ const DirectionPill = React.memo(function DirectionPill({
       backgroundColor: interpolateColor(focus, [0, 1], ['#94A3B8', accent]),
       transform: [{ scale: 0.9 + focus * 0.2 }],
     };
-  }, [accent, index, reducedMotion]);
+  });
 
   return (
     <Animated.View style={[styles.directionPill, pillStyle]}>
@@ -817,7 +817,7 @@ const Stage2LookboardCard = React.memo(function Stage2LookboardCard({
       borderColor: interpolateColor(focus, [0, 1], ['rgba(15, 23, 42, 0.08)', '#4F46E5']),
       transform: [{ scale: 0.88 + focus * 0.16 }],
     };
-  }, [cardCenterX, index, reducedMotion, stageWidth]);
+  });
 
   const isAmberHeader = board.isSwapLook && visualCritic && !swapTriggered;
 
@@ -906,7 +906,7 @@ const DecisionChip = React.memo(function DecisionChip({
         ['rgba(15, 23, 42, 0.08)', 'rgba(5, 150, 105, 0.34)'],
       ),
     };
-  }, [isClashPending]);
+  });
 
   const dotStyle = useAnimatedStyle(() => {
     if (isClashPending) {
@@ -915,7 +915,7 @@ const DecisionChip = React.memo(function DecisionChip({
     return {
       backgroundColor: interpolateColor(stateProgress.value, [0, 1], ['#4F46E5', '#059669']),
     };
-  }, [isClashPending]);
+  });
 
   return (
     <Animated.View style={[styles.decisionMicroPill, pillStyle]}>
@@ -961,7 +961,7 @@ const Stage3ScoreGauge = React.memo(function Stage3ScoreGauge({
         { scaleX: p },
       ],
     };
-  }, [cardCenterX, gaugeIndex, gaugeW, reducedMotion, stageWidth]);
+  });
 
   const handleLayout = useCallback((event: LayoutChangeEvent) => {
     const w = event.nativeEvent.layout.width;
@@ -1008,7 +1008,7 @@ const Stage3ShowcaseCard = React.memo(function Stage3ShowcaseCard({
       borderColor: interpolateColor(focus, [0, 1], ['rgba(15, 23, 42, 0.08)', '#059669']),
       transform: [{ scale: 0.88 + focus * 0.16 }],
     };
-  }, [cardCenterX, lookIndex, reducedMotion, stageWidth]);
+  });
 
   const curatedPillStyle = useAnimatedStyle(() => {
     const dist = reducedMotion
@@ -1021,7 +1021,7 @@ const Stage3ShowcaseCard = React.memo(function Stage3ShowcaseCard({
       opacity: 0.35 + focus * 0.65,
       transform: [{ scale: 0.92 + focus * 0.08 }],
     };
-  }, [cardCenterX, lookIndex, reducedMotion, stageWidth]);
+  });
 
   const sheenStyle = useAnimatedStyle(() => {
     if (reducedMotion) {
@@ -1033,7 +1033,7 @@ const Stage3ShowcaseCard = React.memo(function Stage3ShowcaseCard({
       opacity: focus * 0.4,
       transform: [{ translateX: -SHIMMER_BEAM_WIDTH + focus * (STAGE3_CARD_W + SHIMMER_BEAM_WIDTH) }],
     };
-  }, [cardCenterX, reducedMotion, stageWidth]);
+  });
 
   return (
     <Animated.View style={[styles.stage3Card, cardStyle]}>
@@ -1115,7 +1115,7 @@ const CuratedTrayBadge = React.memo(function CuratedTrayBadge({
       ),
       transform: [{ scale: 0.94 + lockP * 0.08 }],
     };
-  }, [index, reducedMotion]);
+  });
 
   const checkStyle = useAnimatedStyle(() => {
     const lockP = reducedMotion
@@ -1125,7 +1125,7 @@ const CuratedTrayBadge = React.memo(function CuratedTrayBadge({
       opacity: lockP,
       transform: [{ scale: 0.5 + lockP * 0.5 }],
     };
-  }, [index, reducedMotion]);
+  });
 
   return (
     <Animated.View style={[styles.curatedTrayBadge, badgeStyle]}>
@@ -1158,7 +1158,7 @@ const CuratedDiversityLine = React.memo(function CuratedDiversityLine({
         { scaleX: p },
       ],
     };
-  }, [linkIndex, reducedMotion]);
+  });
 
   return (
     <View style={styles.diversityLinkTrack}>
@@ -1227,7 +1227,7 @@ const RevealOutfitCard = React.memo(function RevealOutfitCard({
       { rotate: `${baseAngle}deg` },
       { scale: 0.92 + enter.value * 0.08 },
     ],
-  }), [baseAngle, baseOffsetY]);
+  }));
 
   const sealStyle = useAnimatedStyle(() => ({
     transform: [{ scale: sealScale.value }],
@@ -1675,7 +1675,7 @@ export function AIThinkingAnimation({
       opacity: pulse,
       transform: [{ scaleY: 0.85 + pulse * 0.25 }],
     };
-  }, [reducedMotion]);
+  });
 
   const lensPulseStyle = useAnimatedStyle(() => {
     const p = stage1SelectProgress.value;
@@ -1690,7 +1690,7 @@ export function AIThinkingAnimation({
       opacity: 0.25 + pulse * 0.55,
       transform: [{ scale: 0.98 + pulse * 0.04 }],
     };
-  }, [reducedMotion]);
+  });
 
   const stage2TrackStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: stage2X.value }],
@@ -1712,7 +1712,7 @@ export function AIThinkingAnimation({
         { scaleX: p },
       ],
     };
-  }, [progressTrackW]);
+  });
 
   const stageTabs = useMemo(
     () => [

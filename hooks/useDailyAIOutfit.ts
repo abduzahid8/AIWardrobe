@@ -96,6 +96,8 @@ export interface UseDailyAIOutfitResult {
     error: string | null;
     /** Force a regeneration now (bypasses the daily cache). */
     regenerate: () => Promise<void>;
+    /** Silently pre-generate the next batch in the background before the deck runs out. */
+    prefetchNext: () => void;
 }
 
 
@@ -140,6 +142,59 @@ export function useDailyAIOutfit({ style, occasion, weather, variants = 3, enabl
     const recoveryPendingRef = useRef(false);
     const weatherKey = weatherSignature(weather);
     const weatherKeyRef = useRef(weatherKey);
+    const prefetchRef = useRef<{
+        epoch: number;
+        forBatch: GeneratedOutfit[];
+        outfits: GeneratedOutfit[] | null;
+        promise: Promise<GeneratedOutfit[] | null>;
+    } | null>(null);
+    const outfitsRef = useRef<GeneratedOutfit[]>(outfits);
+    outfitsRef.current = outfits;
+
+    const prefetchNext = useCallback(() => {
+        const currentBatch = outfitsRef.current;
+        if (!enabled || !allowGeneration || !userId || !mountedRef.current || inFlightRef.current || currentBatch.length === 0) {
+            return;
+        }
+        const epoch = epochRef.current;
+        if (prefetchRef.current && prefetchRef.current.epoch === epoch && prefetchRef.current.forBatch === currentBatch) {
+            return;
+        }
+        const entry: {
+            epoch: number;
+            forBatch: GeneratedOutfit[];
+            outfits: GeneratedOutfit[] | null;
+            promise: Promise<GeneratedOutfit[] | null>;
+        } = {
+            epoch,
+            forBatch: currentBatch,
+            outfits: null,
+            promise: Promise.resolve(null),
+        };
+        entry.promise = (async () => {
+            try {
+                const activeWeather = contextRef.current.weather;
+                const result = await generateOutfitsFromDB({
+                    stylePreferences: style,
+                    occasion,
+                    limit: count,
+                    recordShown: false,
+                    allowRecentFallback: true,
+                    weather: activeWeather ?? undefined,
+                    preferences: contextRef.current.preferences,
+                });
+                if (!mountedRef.current || epochRef.current !== epoch || !result.success) return null;
+                const fresh = validatedDailyOutfits(result.outfits, style, occasion, contextRef.current.weather).slice(0, count);
+                if (!fresh.length) return null;
+                entry.outfits = fresh;
+                warmDeckImages(fresh);
+                return fresh;
+            } catch {
+                return null;
+            }
+        })();
+        prefetchRef.current = entry;
+    }, [enabled, allowGeneration, userId, style, occasion, count]);
 
     const run = useCallback((force: boolean): Promise<void> => {
         if (!enabled || !userId || !mountedRef.current) return Promise.resolve();
@@ -149,10 +204,45 @@ export function useDailyAIOutfit({ style, occasion, weather, variants = 3, enabl
         const key = dailyOutfitCacheKey(userId, style, occasion);
         const dateKey = todayKey();
         const context = contextRef.current;
+
+        const commitFreshBatch = (fresh: GeneratedOutfit[]) => {
+            loadedKeyRef.current = `${key}:${dateKey}:${count}`;
+            if (sessionDecks.size >= 30) sessionDecks.clear();
+            sessionDecks.set(loadedKeyRef.current, fresh);
+            setOutfits(fresh);
+            recordShownOutfits(fresh, userId);
+            warmDeckImages(fresh);
+            void AsyncStorage.setItem(
+                key,
+                JSON.stringify({ dateKey, style, occasion, outfits: fresh, createdAt: new Date().toISOString() })
+            ).catch((writeError) => {
+                logger.warn('Failed to persist daily outfit cache', writeError);
+            });
+        };
+
+        const activePrefetch = force && prefetchRef.current?.epoch === epoch ? prefetchRef.current : null;
+        if (activePrefetch?.outfits?.length) {
+            const prefetched = activePrefetch.outfits;
+            prefetchRef.current = null;
+            setError(null);
+            setLoading(false);
+            commitFreshBatch(prefetched);
+            return Promise.resolve();
+        }
+
         setLoading(true);
         setError(null);
         const operation = (async () => {
             try {
+                if (activePrefetch) {
+                    prefetchRef.current = null;
+                    const prefetched = await activePrefetch.promise;
+                    if (!current()) return;
+                    if (prefetched?.length) {
+                        commitFreshBatch(prefetched);
+                        return;
+                    }
+                }
                 if (!force) {
                     try {
                         const raw = await AsyncStorage.getItem(key);
@@ -232,6 +322,7 @@ export function useDailyAIOutfit({ style, occasion, weather, variants = 3, enabl
             mountedRef.current = false;
             epochRef.current++;
             inFlightRef.current = null;
+            prefetchRef.current = null;
         };
     }, []);
 
@@ -241,6 +332,7 @@ export function useDailyAIOutfit({ style, occasion, weather, variants = 3, enabl
             identityRef.current = identity;
             epochRef.current++;
             inFlightRef.current = null;
+            prefetchRef.current = null;
             recoveryPendingRef.current = false;
             loadedKeyRef.current = null;
             setOutfits([]);
@@ -262,6 +354,7 @@ export function useDailyAIOutfit({ style, occasion, weather, variants = 3, enabl
         if (valid.length === outfits.length && valid.length > 0) return;
         epochRef.current++;
         inFlightRef.current = null;
+        prefetchRef.current = null;
         loadedKeyRef.current = valid.length ? loadedKeyRef.current : null;
         setOutfits(valid);
         if (enabled && userId && !valid.length) void run(false);
@@ -285,7 +378,7 @@ export function useDailyAIOutfit({ style, occasion, weather, variants = 3, enabl
 
     const regenerate = useCallback(() => run(true), [run]);
     const validOutfits = validatedDailyOutfits(outfits, style, occasion, weather);
-    return { outfits: validOutfits.length === outfits.length ? outfits : validOutfits, loading, error, regenerate };
+    return { outfits: validOutfits.length === outfits.length ? outfits : validOutfits, loading, error, regenerate, prefetchNext };
 }
 
 export default useDailyAIOutfit;

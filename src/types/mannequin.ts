@@ -1,7 +1,13 @@
 /** A selected studio model and a visual fit estimate, never a sizing guarantee. */
 export type MannequinGenderModel = 'male' | 'female';
 export type MannequinBodyType = 'ectomorph' | 'average' | 'mesomorph' | 'endomorph' | 'hourglass' | 'pear';
-export type MannequinViews = { frontUrl: string; left34Url: string; right34Url: string };
+export type MannequinViews = {
+  frontUrl: string;
+  left34Url: string;
+  right34Url: string;
+  sideUrl?: string | null;
+  backUrl?: string | null;
+};
 export interface BodySpec3D {
   version: '3d_v1';
   source: 'manual' | 'mediapipe_cpu' | 'mediapipe_openrouter_vlm' | 'sam_3d_body_modal';
