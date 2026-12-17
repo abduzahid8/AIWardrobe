@@ -1,6 +1,7 @@
 import React from 'react';
 import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
 import { NavigationContext } from '@react-navigation/native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
 
 import MannequinTryOnScreen from '../../screens/MannequinTryOnScreen';
@@ -59,12 +60,20 @@ jest.mock('react-i18next', () => {
   };
   return {
     useTranslation: () => ({
-      t: (key: string, opts?: string | { defaultValue?: string; [k: string]: unknown }) => {
+      t: (key: string, opts?: string | { defaultValue?: string; returnObjects?: boolean; [k: string]: unknown }) => {
         if (typeof opts === 'string') return lookup(key) || opts;
+        if (opts?.returnObjects) {
+          const parts = key.split('.');
+          let cur: unknown = enLocale;
+          for (const part of parts) {
+            cur = cur && typeof cur === 'object' ? (cur as Record<string, unknown>)[part] : undefined;
+          }
+          if (Array.isArray(cur)) return cur;
+        }
         let text = lookup(key) || opts?.defaultValue || key;
         if (opts && typeof opts === 'object') {
           for (const [k, v] of Object.entries(opts)) {
-            if (k !== 'defaultValue') {
+            if (k !== 'defaultValue' && k !== 'returnObjects') {
               text = text.replace(new RegExp(`\\{\\{${k}\\}\\}`, 'g'), String(v));
             }
           }
@@ -81,6 +90,38 @@ jest.mock('expo-image-picker', () => ({
   launchImageLibraryAsync: jest.fn(),
   launchCameraAsync: jest.fn(),
 }));
+
+jest.mock('expo-media-library', () => ({
+  requestPermissionsAsync: jest.fn().mockResolvedValue({ granted: true }),
+  saveToLibraryAsync: jest.fn().mockResolvedValue(undefined),
+}));
+
+jest.mock('expo-haptics', () => ({
+  notificationAsync: jest.fn().mockResolvedValue(undefined),
+  NotificationFeedbackType: { Success: 'success' },
+}));
+
+jest.mock('expo-file-system/legacy', () => ({
+  cacheDirectory: 'file:///tmp/',
+  downloadAsync: jest.fn().mockResolvedValue({ uri: 'file:///tmp/look.webp' }),
+  deleteAsync: jest.fn().mockResolvedValue(undefined),
+}));
+
+jest.mock('@react-native-async-storage/async-storage', () => {
+  const store = new Map<string, string>();
+  return {
+    __esModule: true,
+    default: {
+      getItem: jest.fn(async (k: string) => store.get(k) ?? null),
+      setItem: jest.fn(async (k: string, v: string) => {
+        store.set(k, v);
+      }),
+      clear: jest.fn(async () => {
+        store.clear();
+      }),
+    },
+  };
+});
 
 jest.mock('../../src/hooks/useSubscriptionGate', () => ({
   useSubscriptionGate: () => ({
@@ -110,16 +151,20 @@ jest.mock('../../store/wardrobeStore', () => ({
           name: 'Linen Camp Shirt',
           category: 'top',
           subCategory: 'shirt',
-          imageUrl: 'https://cdn.example.com/linen-shirt.png',
-          thumbnailUrl: 'https://cdn.example.com/linen-shirt.png',
+          imageUrl:
+            'https://test.supabase.co/storage/v1/object/authenticated/wardrobe-images/11111111-1111-1111-1111-111111111111/linen-shirt.png',
+          thumbnailUrl:
+            'https://test.supabase.co/storage/v1/object/authenticated/wardrobe-images/11111111-1111-1111-1111-111111111111/linen-shirt.png',
         },
         {
           id: 'w-bottom-1',
           name: 'Pleated Chinos',
           category: 'bottom',
           subCategory: 'trousers',
-          imageUrl: 'https://cdn.example.com/chinos.png',
-          thumbnailUrl: 'https://cdn.example.com/chinos.png',
+          imageUrl:
+            'https://test.supabase.co/storage/v1/object/authenticated/wardrobe-images/11111111-1111-1111-1111-111111111111/chinos.png',
+          thumbnailUrl:
+            'https://test.supabase.co/storage/v1/object/authenticated/wardrobe-images/11111111-1111-1111-1111-111111111111/chinos.png',
         },
       ],
     }),
@@ -179,26 +224,25 @@ jest.mock('../../src/services/mannequinProfile', () => ({
   syncProfile: jest.fn(async () => 'synced'),
 }));
 
-beforeEach(() => {
+beforeEach(async () => {
   jest.clearAllMocks();
   mockRouteParams = undefined;
   mockRequireFeature.mockReturnValue(true);
   useBodyProfileStore.getState().reset();
+  await AsyncStorage.clear();
 });
 
 describe('MannequinTryOnScreen', () => {
+  const verifiedBase =
+    'https://test.supabase.co/storage/v1/object/authenticated/wardrobe-images/11111111-1111-1111-1111-111111111111';
   const initialItems = [
-    { id: 'tee', name: 'White Oxford shirt', image: 'https://example.com/tee.png', type: 'top' },
-    { id: 'jacket', name: 'Jacket', imageUrl: 'https://example.com/layer.png', macroCategory: 'outerwear' },
-    { id: 'pants', name: 'Pant', imageUrl: 'https://example.com/pants.png', garmentType: 'lower_body' },
-    { id: 'shoe', name: 'Loafer', imageUrl: 'https://example.com/s.png', garmentType: 'shoes' },
+    { id: 'w-top-1', name: 'White Oxford shirt', image: `${verifiedBase}/tee.png`, type: 'top' },
+    { id: 'w-jacket', name: 'Jacket', imageUrl: `${verifiedBase}/layer.png`, macroCategory: 'outerwear' },
+    { id: 'w-bottom-1', name: 'Pant', imageUrl: `${verifiedBase}/pants.png`, garmentType: 'lower_body' },
+    { id: 'shoe', name: 'Loafer', imageUrl: `${verifiedBase}/s.png`, garmentType: 'shoes' },
   ];
-  beforeEach(() => {
-    jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => buttons?.[1]?.onPress?.());
-  });
-  afterEach(() => jest.restoreAllMocks());
 
-  it('keeps the incoming look selectable, replaces the shirt with outerwear and omits shoes', async () => {
+  it('keeps the incoming verified look selectable, replaces the shirt with outerwear and omits shoes', async () => {
     mockRouteParams = { initialItems, sourceScreen: 'AIOutfit' };
     const ui = render(<MannequinTryOnScreen />);
     await ui.findByTestId('mannequinBare');
@@ -206,15 +250,29 @@ describe('MannequinTryOnScreen', () => {
     expect(ui.getByTestId('mannequinActiveChip-layer')).toBeTruthy();
     expect(ui.queryByTestId('mannequinActiveChip-top')).toBeNull();
     expect(ui.queryByTestId('mannequinPickGarment-shoe')).toBeNull();
-    fireEvent.press(ui.getByTestId('mannequinPickGarment-tee'));
+    fireEvent.press(ui.getByTestId('mannequinPickGarment-w-top-1'));
     expect(ui.queryByTestId('mannequinActiveChip-layer')).toBeNull();
     expect(ui.getByTestId('mannequinActiveChip-top')).toBeTruthy();
     fireEvent.press(ui.getByTestId('singleMode'));
     expect(ui.queryByTestId('mannequinActiveChip-bottom')).toBeNull();
     fireEvent.press(ui.getByTestId('multiMode'));
-    fireEvent.press(ui.getByTestId('mannequinPickGarment-pants'));
+    fireEvent.press(ui.getByTestId('mannequinPickGarment-w-bottom-1'));
     expect(ui.getByTestId('mannequinActiveChip-bottom')).toBeTruthy();
     fireEvent.press(ui.getByTestId('mannequinClearAllBtn'));
+    expect(ui.getByText(/Pick a garment/)).toBeTruthy();
+  });
+
+  it('does not pre-select unverified third-party shop items and shows the brand rights banner', async () => {
+    mockRouteParams = {
+      initialItems: [
+        { id: 'shop-1', name: 'Brand Coat', imageUrl: 'https://shop.example.com/coat.jpg', category: 'outerwear' },
+      ],
+      sourceScreen: 'HomeScreen',
+    };
+    const ui = render(<MannequinTryOnScreen />);
+    await ui.findByTestId('mannequinBare');
+    expect(ui.getByTestId('shopRightsBanner')).toBeTruthy();
+    expect(ui.queryByTestId('mannequinActiveChip-layer')).toBeNull();
     expect(ui.getByText(/Pick a garment/)).toBeTruthy();
   });
 
@@ -233,12 +291,13 @@ describe('MannequinTryOnScreen', () => {
     expect(ui.getByTestId('mannequinBare').props.source.uri).toContain('f_h2_sh1_wt1_b1');
   });
 
-  it('uses consent and a selected model, defaults to CPU and displays unknowns', async () => {
+  it('uses consent and a selected model in Fit tab, defaults to CPU and displays unknowns', async () => {
     mockedLaunchLibrary.mockResolvedValue({ canceled: false, assets: [{ uri: 'file:///photo.jpg' }] });
     mockedDerive.mockResolvedValue({
       bodySpec: { ...manualSpec('female'), source: 'mediapipe_cpu', unknowns: ['Lower legs cropped'] },
     });
     const ui = render(<MannequinTryOnScreen />);
+    fireEvent.press(ui.getByTestId('fitTab'));
     fireEvent.press(ui.getByTestId('mannequinUploadPhotoBtn'));
     await ui.findByText(/Lower legs cropped/);
     expect(mockedDerive).toHaveBeenCalledWith(
@@ -261,17 +320,53 @@ describe('MannequinTryOnScreen', () => {
     expect(mockedRender).not.toHaveBeenCalled();
   });
 
-  it('reports the daily cap after an ordered two-piece render request', async () => {
+  it('persists one-time consent and reports the daily cap after an ordered two-piece render request', async () => {
     mockedRender.mockRejectedValueOnce(new MannequinServiceError('Limited', 429, 'DAILY_QUOTA_EXCEEDED'));
     const ui = render(<MannequinTryOnScreen />);
+    fireEvent.press(ui.getByTestId('sourceStudioTab'));
     fireEvent.press(ui.getByTestId('mannequinPickGarment-basic_white_tshirt'));
     fireEvent.press(ui.getByTestId('mannequinPickGarment-basic_brown_pants'));
     fireEvent.press(ui.getByTestId('mannequinRenderCompositeBtn'));
+    await ui.findByTestId('consentAgreeBtn');
+    fireEvent.press(ui.getByTestId('consentAgreeBtn'));
     await ui.findByText(/midnight UTC/);
     expect(mockedRender.mock.calls[0][0].garments.map((g: { slot: string }) => g.slot)).toEqual([
       'bottom',
       'top',
     ]);
+    expect(AsyncStorage.setItem).toHaveBeenCalledWith('tryon_consent_v1_user-mannequin-1', 'true');
+  });
+
+  it('supports My Photo mode with personal photo selection and draping', async () => {
+    mockedLaunchLibrary.mockResolvedValue({ canceled: false, assets: [{ uri: 'file:///me.jpg' }] });
+    const personalResultUrl =
+      'https://worker.test/v1/tryon/results/private/personal/' + 'c'.repeat(64) + '.webp';
+    mockedRender.mockResolvedValueOnce({
+      success: true,
+      resultUrl: personalResultUrl,
+      resultImage: personalResultUrl,
+      cacheHit: false,
+      telemetry: { requestId: 'req-1', totalMs: 1200, passes: [] },
+    });
+    const ui = render(<MannequinTryOnScreen />);
+    fireEvent.press(ui.getByTestId('modePersonalBtn'));
+    await ui.findByTestId('personalPhotoPlaceholder');
+    fireEvent.press(ui.getByTestId('canvasPickPhotoBtn'));
+    await ui.findByTestId('mannequinPersonalPhoto');
+    fireEvent.press(ui.getByTestId('sourceStudioTab'));
+    fireEvent.press(ui.getByTestId('mannequinPickGarment-basic_white_tshirt'));
+    fireEvent.press(ui.getByTestId('mannequinRenderCompositeBtn'));
+    await ui.findByTestId('consentAgreeBtn');
+    fireEvent.press(ui.getByTestId('consentAgreeBtn'));
+    await waitFor(() =>
+      expect(mockedRender).toHaveBeenCalledWith(
+        expect.objectContaining({
+          mode: 'personal',
+          personPhotoUri: 'file:///me.jpg',
+          photoProcessingConsent: true,
+        })
+      )
+    );
   });
 
   it('refreshes the 3D preview for the same profile ID', async () => {
