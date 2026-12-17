@@ -8,6 +8,7 @@ import {
   getRequest,
   type ExistingRequest,
   QuotaError,
+  reapExpiredReservations,
   reserveRender,
   settleRender,
 } from './quota';
@@ -249,6 +250,7 @@ async function renderTryOn(
   const usageDate = new Date(nowMs);
   const usageDay = usageDate.toISOString().slice(0, 10);
   const usageMonth = usageDate.toISOString().slice(0, 7);
+  await reapExpiredReservations(env.DB, nowSeconds);
   await reserveRender(env.DB, {
     requestId: input.requestId,
     userId,
@@ -389,6 +391,18 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
   }
 }
 
+async function reapScheduled(env: Env): Promise<void> {
+  try {
+    const reaped = await reapExpiredReservations(env.DB, Math.floor(Date.now() / 1000));
+    console.log(JSON.stringify({ event: 'tryon_reservations_reaped', ...reaped }));
+  } catch {
+    console.error(JSON.stringify({ event: 'tryon_reservation_reap_failed' }));
+  }
+}
+
 export default {
   fetch: fetchHandler,
+  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil(reapScheduled(env));
+  },
 };

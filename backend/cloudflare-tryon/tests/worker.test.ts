@@ -4,7 +4,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import worker from '../src/index';
 import { signHmac, hmacMessage, verifyHmac } from '../src/crypto';
 import { callModal } from '../src/modalClient';
-import { reserveRender } from '../src/quota';
+import { getRequest, reapExpiredReservations, reserveRender, settleRender } from '../src/quota';
 import { cacheObjectKey } from '../src/tryon';
 
 const USER_ID = '11111111-1111-4111-8111-111111111111';
@@ -459,4 +459,90 @@ it('hydrates only authenticated verified catalog responses into the edge cache',
   expect(
     await (await caches.open('tryon-catalog-v1')).match('https://tryon.example.test/_internal/' + key)
   ).toBeTruthy();
+});
+
+it('reaps expired reserved rows, keeps fresh ones, and releases budget', async () => {
+  const t0 = 4_102_444_800;
+  const month = '2099-05';
+  const oldId = crypto.randomUUID();
+  const freshId = crypto.randomUUID();
+  const base = {
+    userId: '55555555-5555-4555-8555-555555555555',
+    usageDay: '2099-05-01',
+    usageMonth: month,
+    visibility: 'private' as const,
+    cacheKey: 'f'.repeat(64),
+    dailyCap: 5,
+    monthlyCapCents: 2500,
+    reserveCents: 10,
+  };
+  await reserveRender(env.DB, { ...base, requestId: oldId, createdAt: t0 });
+  await reserveRender(env.DB, { ...base, requestId: freshId, createdAt: t0 + 3500 });
+  await reapExpiredReservations(env.DB, t0 + 3601);
+  expect((await getRequest(env.DB, oldId))?.status).toBe('rejected');
+  expect((await getRequest(env.DB, freshId))?.status).toBe('reserved');
+  const budget = await env.DB.prepare(
+    'SELECT reserved_cents, spent_cents FROM modal_monthly_budget WHERE usage_month = ?'
+  )
+    .bind(month)
+    .first<{ reserved_cents: number; spent_cents: number }>();
+  expect(budget).toMatchObject({ reserved_cents: 10, spent_cents: 0 });
+  await reapExpiredReservations(env.DB, t0 + 3601);
+  expect((await getRequest(env.DB, freshId))?.status).toBe('reserved');
+});
+
+it('terminally settles expired uncertain rows at the full reserved amount', async () => {
+  const t0 = 4_102_444_800;
+  const month = '2099-06';
+  const id = crypto.randomUUID();
+  await reserveRender(env.DB, {
+    requestId: id,
+    userId: '66666666-6666-4666-8666-666666666666',
+    usageDay: '2099-06-01',
+    usageMonth: month,
+    visibility: 'private',
+    cacheKey: 'a'.repeat(64),
+    dailyCap: 5,
+    monthlyCapCents: 2500,
+    reserveCents: 54,
+    createdAt: t0,
+  });
+  await settleRender(env.DB, id, 'uncertain', 0, t0 + 600);
+  const budgetFor = () =>
+    env.DB.prepare('SELECT reserved_cents, spent_cents FROM modal_monthly_budget WHERE usage_month = ?')
+      .bind(month)
+      .first<{ reserved_cents: number; spent_cents: number }>();
+  expect(await budgetFor()).toMatchObject({ reserved_cents: 54, spent_cents: 0 });
+  await reapExpiredReservations(env.DB, t0 + 3601);
+  const row = await env.DB.prepare('SELECT status, actual_cents FROM tryon_requests WHERE request_id = ?')
+    .bind(id)
+    .first<{ status: string; actual_cents: number }>();
+  expect(row).toMatchObject({ status: 'succeeded', actual_cents: 54 });
+  expect(await budgetFor()).toMatchObject({ reserved_cents: 0, spent_cents: 54 });
+});
+
+it('hourly scheduled handler reaps expired reservations', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const id = crypto.randomUUID();
+  await reserveRender(env.DB, {
+    requestId: id,
+    userId: '77777777-7777-4777-8777-777777777777',
+    usageDay: '2099-07-01',
+    usageMonth: '2099-07',
+    visibility: 'private',
+    cacheKey: 'b'.repeat(64),
+    dailyCap: 5,
+    monthlyCapCents: 2500,
+    reserveCents: 7,
+    createdAt: now - 7200,
+  });
+  const waits: Promise<unknown>[] = [];
+  const ctx = {
+    waitUntil: (promise: Promise<unknown>) => waits.push(promise),
+    passThroughOnException: () => undefined,
+  } as unknown as ExecutionContext;
+  const controller = { cron: '0 * * * *', scheduledTime: now * 1000, noRetry: () => undefined } as unknown as ScheduledController;
+  await worker.scheduled(controller, testEnv(), ctx);
+  await Promise.all(waits);
+  expect((await getRequest(env.DB, id))?.status).toBe('rejected');
 });

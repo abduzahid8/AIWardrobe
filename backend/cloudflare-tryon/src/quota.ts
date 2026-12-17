@@ -150,6 +150,34 @@ export async function reserveRender(db: D1Database, input: ReservationInput): Pr
   }
 }
 
+// A dispatch cannot legitimately settle after this: the Modal call deadline is
+// 900s including continuation polls, plus bounded pre-dispatch loads. Rows stuck
+// in 'reserved' past the TTL were orphaned by a dead invocation and are released;
+// rows stuck in 'uncertain' settle at their full reserved amount (the provider
+// may have billed them), which keeps budget consumption unchanged but terminal.
+export const RESERVATION_TTL_SECONDS = 3600;
+
+export async function reapExpiredReservations(
+  db: D1Database,
+  nowSeconds: number,
+  ttlSeconds = RESERVATION_TTL_SECONDS
+): Promise<{ expiredReserved: number; expiredUncertain: number }> {
+  const cutoff = nowSeconds - ttlSeconds;
+  const rejected = await db
+    .prepare(
+      "UPDATE tryon_requests SET status = 'rejected', actual_cents = 0, completed_at = ? WHERE status = 'reserved' AND created_at < ? RETURNING request_id"
+    )
+    .bind(nowSeconds, cutoff)
+    .all<{ request_id: string }>();
+  const settled = await db
+    .prepare(
+      "UPDATE tryon_requests SET status = 'succeeded', actual_cents = reserved_cents, completed_at = ? WHERE status = 'uncertain' AND created_at < ? RETURNING request_id"
+    )
+    .bind(nowSeconds, cutoff)
+    .all<{ request_id: string }>();
+  return { expiredReserved: rejected.results.length, expiredUncertain: settled.results.length };
+}
+
 export async function settleRender(
   db: D1Database,
   requestId: string,
