@@ -79,8 +79,11 @@ function isTimeoutOrNetworkError(err: any): boolean {
         msg.includes('timed out') ||
         msg.includes('timeout') ||
         msg.includes('network') ||
+        msg.includes('offline') ||
         msg.includes('fetch failed') ||
         msg.includes('failed to fetch') ||
+        msg.includes('catalog_lookup_unavailable') ||
+        err?.code === 'catalog_lookup_unavailable' ||
         err?.name === 'AbortError'
     );
 }

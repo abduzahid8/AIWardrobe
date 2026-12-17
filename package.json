@@ -1,6 +1,6 @@
 {
   "name": "wardrobe-app",
-  "version": "3.0.3",
+  "version": "3.6",
   "main": "index.ts",
   "expo": {
     "doctor": {

@@ -127,3 +127,137 @@ describe('complete scan request deadline', () => {
   await ExternalAIService.classifyOnly('original');expect(jest.getTimerCount()).toBe(0);
  });
 });
+
+describe('digitizeWardrobeFrames batch contract', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockedInvoke.mockReset();
+  });
+
+  const sampleItem = (category: string, section: string, idx: number) => ({
+    category,
+    section,
+    specificType: category,
+    color: 'navy',
+    colorHex: '#1B2A4A',
+    pattern: 'solid',
+    material: 'cotton',
+    style: 'casual',
+    description: `Navy ${category}`,
+    confidence: 0.92,
+    bbox: [0.1, 0.1, 0.3, 0.6] as [number, number, number, number],
+    cropDataUrl: `data:image/jpeg;base64,crop-${idx}`,
+  });
+
+  it('chunks frames into batches of up to 6 and preserves global frameIndex & timestampsMs', async () => {
+    const frames = Array.from({ length: 14 }, (_, i) => `frame-${i}`);
+    const timestamps = frames.map((_, i) => (i + 1) * 1000);
+
+    mockedInvoke
+      .mockResolvedValueOnce({
+        data: {
+          success: true,
+          frames: Array.from({ length: 6 }, (_, i) => ({
+            frameIndex: i,
+            timestampMs: timestamps[i],
+            items: [sampleItem('shirt', 'tops', i)],
+          })),
+        },
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: {
+          success: true,
+          frames: Array.from({ length: 6 }, (_, i) => ({
+            frameIndex: i,
+            timestampMs: timestamps[6 + i],
+            items: i === 2 ? [] : [sampleItem('pants', 'bottoms', 6 + i)],
+          })),
+        },
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: {
+          success: true,
+          frames: Array.from({ length: 2 }, (_, i) => ({
+            frameIndex: i,
+            timestampMs: timestamps[12 + i],
+            items: [sampleItem('jacket', 'outerwear', 12 + i)],
+          })),
+        },
+        error: null,
+      });
+
+    const response = await ExternalAIService.digitizeWardrobeFrames(frames, timestamps);
+
+    expect(response.success).toBe(true);
+    expect(response.frames).toHaveLength(14);
+    expect(mockedInvoke).toHaveBeenCalledTimes(3);
+    expect(mockedInvoke.mock.calls[0][1].body).toEqual({
+      operation: 'digitize_wardrobe_frames',
+      frames: frames.slice(0, 6),
+      timestampsMs: timestamps.slice(0, 6),
+    });
+    expect(mockedInvoke.mock.calls[1][1].body).toEqual({
+      operation: 'digitize_wardrobe_frames',
+      frames: frames.slice(6, 12),
+      timestampsMs: timestamps.slice(6, 12),
+    });
+    expect(mockedInvoke.mock.calls[2][1].body).toEqual({
+      operation: 'digitize_wardrobe_frames',
+      frames: frames.slice(12, 14),
+      timestampsMs: timestamps.slice(12, 14),
+    });
+    expect(response.frames[8].items).toEqual([]);
+    expect(response.frames[13].frameIndex).toBe(13);
+    expect(response.frames[13].timestampMs).toBe(14000);
+    expect(response.frames[13].items[0].cropDataUrl).toBe('data:image/jpeg;base64,crop-13');
+  });
+
+  it('rejects empty/invalid frame arrays and mismatched timestamps before invoking edge function', async () => {
+    await expect(ExternalAIService.digitizeWardrobeFrames([])).rejects.toThrow('Invalid video frames');
+    await expect(ExternalAIService.digitizeWardrobeFrames(['  '])).rejects.toThrow('Invalid video frames');
+    await expect(ExternalAIService.digitizeWardrobeFrames(['a', 'b'], [1000])).rejects.toThrow('Invalid frame timestamps');
+    await expect(ExternalAIService.digitizeWardrobeFrames(['a'], [-5])).rejects.toThrow('Invalid frame timestamps');
+    expect(mockedInvoke).not.toHaveBeenCalled();
+  });
+
+  it('rejects malformed or incomplete chunk responses', async () => {
+    mockedInvoke.mockResolvedValueOnce({
+      data: { success: true, frames: [{ frameIndex: 1, items: [] }] },
+      error: null,
+    });
+    await expect(ExternalAIService.digitizeWardrobeFrames(['f0'])).rejects.toThrow();
+
+    mockedInvoke.mockResolvedValueOnce({
+      data: { success: false, error: 'ai_classification_unavailable' },
+      error: null,
+    });
+    await expect(ExternalAIService.digitizeWardrobeFrames(['f0'])).rejects.toThrow('ai_classification_unavailable');
+  });
+
+  it('aborts cleanly via AbortSignal and enforces chunk deadlines with zero leaked timers', async () => {
+    jest.useFakeTimers();
+    const controller = new AbortController();
+    mockedInvoke.mockImplementationOnce(() => new Promise(() => {}));
+
+    const pending = ExternalAIService.digitizeWardrobeFrames(['f0', 'f1'], [1000, 2000], controller.signal);
+    const rejection = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    await Promise.resolve();
+    const internalSignal = mockedInvoke.mock.calls[0][1].signal;
+    controller.abort();
+    await rejection;
+    expect(internalSignal.aborted).toBe(true);
+    expect(jest.getTimerCount()).toBe(0);
+
+    // Timeout deadline when transport stalls and ignores abort
+    mockedInvoke.mockImplementationOnce(() => new Promise(() => {}));
+    const stalled = ExternalAIService.digitizeWardrobeFrames(['f0', 'f1']);
+    const stalledRejection = expect(stalled).rejects.toMatchObject({ name: 'TimeoutError' });
+    await Promise.resolve();
+    await jest.advanceTimersByTimeAsync(2 * 30_000 + 15_000);
+    await stalledRejection;
+    expect(jest.getTimerCount()).toBe(0);
+    jest.useRealTimers();
+  });
+});

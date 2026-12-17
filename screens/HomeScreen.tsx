@@ -442,7 +442,7 @@ const DailyOutfitSection = React.memo(({
           >
             <ActivityIndicator size="small" color={colors.accent.primary} />
             <ScaledText style={[styles.premiumSuggestionText, { marginTop: spacing.sm }]}>
-              {isOldMoney ? "Styling tonight's looks…" : "Styling today's looks…"}
+              {isOldMoney ? t('home.stylingTonightsLooks') : t('home.stylingTodaysLooks')}
             </ScaledText>
           </LiquidGlassCard>
         </View>
@@ -546,7 +546,7 @@ const DailyOutfitSection = React.memo(({
     <>
       <ActivityIndicator size="small" color={colors.accent.primary} />
       <ScaledText style={[suggestionTextStyle, { marginTop: spacing.md, textAlign: 'center' }]}>
-        Preparing new looks…
+        {t('home.preparingNewLooks')}
       </ScaledText>
     </>
   ) : (
@@ -1266,9 +1266,6 @@ const HomeScreen = () => {
           ) : null}
         </View>
 
-        <TouchableOpacity accessibilityRole="button" style={{paddingVertical:12}} onPress={()=>navigation.navigate('PurchaseIntelligence',{intent:'complete'})}>
-          <ScaledText>{t('purchase.intent.complete')}</ScaledText>
-        </TouchableOpacity>
         {showSkeleton ? (
           <View style={styles.essentialsLoadingBlock}>
             <ActivityIndicator size="small" color={colors.accent.primary} />

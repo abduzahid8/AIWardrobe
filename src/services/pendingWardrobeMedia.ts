@@ -13,12 +13,21 @@ function serialize<T>(action: () => Promise<T>): Promise<T> {
   fileWork = operation.then(() => undefined, () => undefined);
   return operation;
 }
+function stripPrivateVar(pathname: string): string {
+  return pathname.startsWith('/private/var/') ? pathname.slice('/private'.length) : pathname;
+}
+
 export function pendingWardrobeImageReference(uri: string) {
-  if (!uri.startsWith('file:')) return null;
+  if (!uri.startsWith('file:') || uri.includes('\\')) return null;
   try {
     const parsed = new URL(uri);
     if (parsed.search || parsed.hash) return null;
-    const match = parsed.pathname.match(managedPath);
+    const rawSegments = parsed.pathname.split('/');
+    if (rawSegments.length < 4 || rawSegments[rawSegments.length - 3] !== ROOT) return null;
+    const decoded = rawSegments.map(segment => decodeURIComponent(segment));
+    if (decoded.some(segment => segment === '..' || segment.includes('\0'))) return null;
+    const normalizedPath = stripPrivateVar(decoded.join('/'));
+    const match = normalizedPath.match(managedPath);
     return match ? { owner: match[1], id: match[2], extension: match[3] } : null;
   } catch { return null; }
 }

@@ -1,7 +1,7 @@
 import { Platform } from 'react-native';
 import * as FS from 'expo-file-system/legacy';
 import { authEvents } from '../../store/authEvents';
-import { findConfirmedScanReviewItems,acknowledgeSavedScanReviewItems,commitScanReview,listScanReviews,loadScanReview,acknowledgeScanReviewItem,findScanReviewBySource,clearAllScanReviews,subscribeScanReviews } from '../../src/services/scanReviews';
+import { MAX_SCAN_REVIEW_ITEMS, findConfirmedScanReviewItems,acknowledgeSavedScanReviewItems,commitScanReview,listScanReviews,loadScanReview,acknowledgeScanReviewItem,findScanReviewBySource,clearAllScanReviews,subscribeScanReviews } from '../../src/services/scanReviews';
 jest.mock('expo-file-system/legacy',()=>({documentDirectory:'file:///documents/',getInfoAsync:jest.fn(),makeDirectoryAsync:jest.fn(),readAsStringAsync:jest.fn(),writeAsStringAsync:jest.fn(),moveAsync:jest.fn(),deleteAsync:jest.fn(),readDirectoryAsync:jest.fn()}));
 const platformDescriptor=Object.getOwnPropertyDescriptor(Platform,'OS')!;
 afterEach(()=>Object.defineProperty(Platform,'OS',platformDescriptor));
@@ -177,4 +177,55 @@ it('legacy reconciliation finds only pending matching IDs and cannot remove phot
  await acknowledgeSavedScanReviewItems(owner,[saved.detectedItems[0].reviewItemId!]);
  expect(await findConfirmedScanReviewItems(owner,saved.detectedItems.map(i=>i.reviewItemId!))).toEqual([saved.detectedItems[1].reviewItemId]);
  expect(await findConfirmedScanReviewItems(owner,['99999999-9999-4999-8999-999999999999'])).toEqual([]);
+});
+it('persists and restores full-wardrobe scans with 35 items while preserving digitization metadata',async()=>{
+ expect(MAX_SCAN_REVIEW_ITEMS).toBe(100);
+ const manyResult:any={
+  digitizationStats:{framesSampled:24,keyframesAnalyzed:12,rawDetections:48,duplicatesMerged:13},
+  detectedItems:Array.from({length:35},(_,index)=>({
+   itemType:index%2===0?'shirt':'pants',
+   section:index%2===0?'tops':'bottoms',
+   color:index%2===0?'navy':'beige',
+   colorHex:index%2===0?'#1B2A4A':'#C7B299',
+   pattern:'solid',
+   style:'casual',
+   description:`Item ${index+1}`,
+   position:index%2===0?'upper':'lower',
+   confidence:0.9,
+   confidenceLevel:'high',
+   detectionSources:['wardrobe_video_digitizer'],
+   trackId:index+1,
+   framesDetected:3,
+   firstSeenMs:index*500,
+   lastSeenMs:index*500+1000,
+   bbox:[0.1,0.1,0.3,0.4],
+   frameImage:'data:image/jpeg;base64,AA==',
+  })),
+ };
+ const saved=await commitScanReview(owner,manyResult,'queue35');
+ expect(saved.detectedItems).toHaveLength(35);
+ const loaded=await loadScanReview(owner,saved.reviewId!);
+ expect(loaded).toEqual(saved);
+ expect(loaded.digitizationStats).toEqual(manyResult.digitizationStats);
+ expect(await listScanReviews(owner)).toEqual([expect.objectContaining({id:saved.reviewId,count:35})]);
+ await acknowledgeSavedScanReviewItems(owner,saved.detectedItems.map(i=>i.reviewItemId!));
+ expect(await listScanReviews(owner)).toEqual([]);
+});
+it('rejects scan reviews exceeding MAX_SCAN_REVIEW_ITEMS (101 items)',async()=>{
+ const makeItems=(count:number)=>Array.from({length:count},(_,index)=>({
+  itemType:'shirt',color:'white',style:'casual',description:`Item ${index+1}`,position:'upper',
+  confidence:0.85,confidenceLevel:'high',detectionSources:['wardrobe_video_digitizer'],frameImage:'data:image/jpeg;base64,AA==',
+ }));
+ await expect(commitScanReview(owner,{detectedItems:makeItems(MAX_SCAN_REVIEW_ITEMS+1)} as any,'queue101')).rejects.toThrow('Invalid scan review');
+ expect(files.size).toBe(0);
+ expect(await listScanReviews(owner)).toEqual([]);
+ const saved100=await commitScanReview(owner,{detectedItems:makeItems(MAX_SCAN_REVIEW_ITEMS)} as any,'queue100');
+ const uri=`file:///documents/aiwardrobe-scan-reviews/${owner}/${saved100.reviewId}.json`;
+ const parsed=JSON.parse(files.get(uri)!);
+ parsed.result.detectedItems.push({...parsed.result.detectedItems[0],reviewItemId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'});
+ files.set(uri,JSON.stringify(parsed));
+ const unavailable=jest.fn();
+ expect(await listScanReviews(owner,unavailable)).toEqual([]);
+ expect(unavailable).toHaveBeenCalledWith(1);
+ await expect(loadScanReview(owner,saved100.reviewId!)).rejects.toThrow('Invalid scan review');
 });

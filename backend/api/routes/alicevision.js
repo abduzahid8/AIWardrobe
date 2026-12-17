@@ -7,6 +7,11 @@
 
 import express from "express";
 import axios from "axios";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import multer from "multer";
+import FormData from "form-data";
 import { authenticateToken } from "../middleware/auth.js";
 import { aiLimiter } from "../middleware/rateLimit.js";
 import logger from "../utils/logger.js";
@@ -15,6 +20,77 @@ const router = express.Router();
 
 // AliceVision service URL (environment variable or default)
 const ALICEVISION_URL = process.env.ALICEVISION_URL || "http://localhost:5050";
+
+const ALLOWED_DIGITIZE_MODES = new Set(["auto", "hybrid", "vlm", "local"]);
+const ALLOWED_VIDEO_EXTENSIONS = new Set([".mp4", ".mov", ".m4v", ".webm", ".avi", ".mkv"]);
+const MAX_FRAME_CHARS = 10_000_000;
+const MAX_FRAMES_PER_REQUEST = 36;
+
+const videoUploadDir = path.join(os.tmpdir(), "alicevision-video-uploads");
+const videoUpload = multer({
+    storage: multer.diskStorage({
+        destination: (_req, _file, cb) => {
+            try {
+                fs.mkdirSync(videoUploadDir, { recursive: true });
+                cb(null, videoUploadDir);
+            } catch (err) {
+                cb(err);
+            }
+        },
+        filename: (_req, file, cb) => {
+            const ext = path.extname(file?.originalname || "").toLowerCase();
+            const safeExt = ALLOWED_VIDEO_EXTENSIONS.has(ext) ? ext : ".mp4";
+            cb(null, `upload_${Date.now()}_${Math.random().toString(36).slice(2, 8)}${safeExt}`);
+        },
+    }),
+    limits: { fileSize: 150 * 1024 * 1024 },
+});
+
+const maybeVideoUpload = (req, res, next) => {
+    const contentType = String(req.headers?.["content-type"] || "").toLowerCase();
+    if (contentType.includes("multipart/form-data")) {
+        return videoUpload.fields([
+            { name: "video", maxCount: 1 },
+            { name: "file", maxCount: 1 },
+        ])(req, res, (err) => {
+            if (err) {
+                return res.status(400).json({ error: err.message || "Invalid video upload" });
+            }
+            return next();
+        });
+    }
+    return next();
+};
+
+const cleanupUploadedFile = async (uploadedFile) => {
+    if (uploadedFile?.path) {
+        try {
+            await fs.promises.unlink(uploadedFile.path);
+        } catch {
+            // Ignore already-deleted temp files
+        }
+    }
+};
+
+const parseOptionalMaxKeyframes = (raw) => {
+    if (raw === undefined || raw === null || raw === "") {
+        return { valid: true, value: undefined };
+    }
+    const num = typeof raw === "number" ? raw : Number(String(raw).trim());
+    if (!Number.isInteger(num) || num < 1 || num > MAX_FRAMES_PER_REQUEST) {
+        return { valid: false, value: undefined };
+    }
+    return { valid: true, value: num };
+};
+
+const parseOptionalBoolean = (raw) => {
+    if (raw === undefined || raw === null || raw === "") return undefined;
+    if (typeof raw === "boolean") return raw;
+    const norm = String(raw).trim().toLowerCase();
+    if (norm === "true" || norm === "1" || norm === "yes") return true;
+    if (norm === "false" || norm === "0" || norm === "no") return false;
+    return undefined;
+};
 
 /**
  * Helper function to call AliceVision service
@@ -29,7 +105,9 @@ const callAliceVision = async (endpoint, data, timeout = 60000) => {
     } catch (error) {
         logger.error(`AliceVision ${endpoint} error:`, error.message);
         if (error.response) {
-            throw new Error(error.response.data?.detail || error.message);
+            const err = new Error(error.response.data?.detail || error.response.data?.error || error.message);
+            err.statusCode = error.response.status;
+            throw err;
         }
         throw error;
     }
@@ -458,6 +536,168 @@ router.post("/wardrobe/search", authenticateToken, async (req, res) => {
 });
 
 // ============================================
+// FULL-VIDEO WARDROBE DIGITIZATION
+// ============================================
+
+/**
+ * POST /alicevision/digitize-video
+ * Digitize all unique garments from a closet walkthrough video.
+ * Supports either multipart/form-data upload ("video" or "file" field)
+ * or JSON {"videoPath": "...", "mode": "auto|hybrid|vlm|local", "maxKeyframes": 24}.
+ */
+router.post("/digitize-video", authenticateToken, aiLimiter, maybeVideoUpload, async (req, res) => {
+    const uploadedFile = req.file || req.files?.video?.[0] || req.files?.file?.[0] || null;
+    try {
+        const body = req.body && typeof req.body === "object" ? req.body : {};
+        const mode = body.mode !== undefined ? String(body.mode).trim().toLowerCase() : "auto";
+        if (!ALLOWED_DIGITIZE_MODES.has(mode)) {
+            return res.status(400).json({ error: "Invalid mode; expected auto, hybrid, vlm, or local" });
+        }
+
+        const maxKfParsed = parseOptionalMaxKeyframes(body.maxKeyframes ?? body.max_keyframes);
+        if (!maxKfParsed.valid) {
+            return res.status(400).json({ error: `maxKeyframes must be an integer between 1 and ${MAX_FRAMES_PER_REQUEST}` });
+        }
+
+        const useGroundingDino = parseOptionalBoolean(body.useGroundingDino ?? body.use_grounding_dino);
+        const preferRembg = parseOptionalBoolean(body.preferRembg ?? body.prefer_rembg);
+
+        if (uploadedFile) {
+            if (uploadedFile.size === 0 || (uploadedFile.buffer && uploadedFile.buffer.length === 0)) {
+                return res.status(400).json({ error: "Uploaded video file is empty" });
+            }
+
+            const form = new FormData();
+            const filePayload = uploadedFile.buffer
+                ? uploadedFile.buffer
+                : fs.createReadStream(uploadedFile.path);
+            form.append("video", filePayload, {
+                filename: uploadedFile.originalname || "wardrobe.mp4",
+                contentType: uploadedFile.mimetype || "video/mp4",
+            });
+            form.append("mode", mode);
+            if (maxKfParsed.value !== undefined) {
+                form.append("maxKeyframes", String(maxKfParsed.value));
+            }
+            if (useGroundingDino !== undefined) {
+                form.append("useGroundingDino", String(useGroundingDino));
+            }
+            if (preferRembg !== undefined) {
+                form.append("preferRembg", String(preferRembg));
+            }
+
+            logger.info(`Digitizing uploaded wardrobe video (${uploadedFile.originalname || "upload"}, mode=${mode})...`, null, 'alicevision');
+
+            try {
+                const response = await axios.post(`${ALICEVISION_URL}/digitize-video`, form, {
+                    timeout: 180000,
+                    headers: form.getHeaders(),
+                    maxBodyLength: Infinity,
+                    maxContentLength: Infinity,
+                });
+                return res.json(response.data);
+            } catch (upstreamErr) {
+                logger.error("AliceVision /digitize-video upload error:", upstreamErr.message);
+                const status = upstreamErr.response?.status >= 400 && upstreamErr.response?.status < 500
+                    ? upstreamErr.response.status
+                    : 500;
+                const message = upstreamErr.response?.data?.detail || upstreamErr.response?.data?.error || upstreamErr.message;
+                return res.status(status).json({ error: message });
+            }
+        }
+
+        const videoPath = body.videoPath ?? body.video_path;
+        if (typeof videoPath !== "string" || !videoPath.trim() || videoPath.includes("\0") || videoPath.length > 2048) {
+            return res.status(400).json({ error: "Either a multipart video upload or a valid videoPath string is required" });
+        }
+
+        logger.info(`Digitizing wardrobe video path (mode=${mode})...`, null, 'alicevision');
+
+        const payload = {
+            videoPath: videoPath.trim(),
+            mode,
+            ...(maxKfParsed.value !== undefined ? { maxKeyframes: maxKfParsed.value } : {}),
+            ...(useGroundingDino !== undefined ? { useGroundingDino } : {}),
+            ...(preferRembg !== undefined ? { preferRembg } : {}),
+        };
+        const result = await callAliceVision("/digitize-video", payload, 180000);
+        return res.json(result);
+    } catch (error) {
+        logger.error("Digitize video error:", error.message);
+        const status = error.statusCode >= 400 && error.statusCode < 500 ? error.statusCode : 500;
+        return res.status(status).json({ error: error.message });
+    } finally {
+        await cleanupUploadedFile(uploadedFile);
+    }
+});
+
+/**
+ * POST /alicevision/digitize-frames
+ * Digitize all unique garments from ordered base64 video frames.
+ */
+router.post("/digitize-frames", authenticateToken, aiLimiter, async (req, res) => {
+    try {
+        const body = req.body && typeof req.body === "object" ? req.body : {};
+        const { frames, timestampsMs, mode: rawMode, maxKeyframes: rawMaxKf, useGroundingDino, preferRembg } = body;
+
+        if (!Array.isArray(frames) || frames.length === 0 || frames.length > MAX_FRAMES_PER_REQUEST) {
+            return res.status(400).json({
+                error: `frames must be a non-empty array of 1 to ${MAX_FRAMES_PER_REQUEST} base64 strings`,
+            });
+        }
+
+        for (let i = 0; i < frames.length; i++) {
+            const f = frames[i];
+            if (typeof f !== "string" || !f.trim() || f.length > MAX_FRAME_CHARS) {
+                return res.status(400).json({
+                    error: `frames[${i}] must be a non-empty base64 string under ${MAX_FRAME_CHARS} chars`,
+                });
+            }
+        }
+
+        if (timestampsMs !== undefined) {
+            if (
+                !Array.isArray(timestampsMs) ||
+                timestampsMs.length !== frames.length ||
+                !timestampsMs.every((t) => typeof t === "number" && Number.isFinite(t) && t >= 0)
+            ) {
+                return res.status(400).json({
+                    error: "timestampsMs must match frames length and contain finite non-negative numbers",
+                });
+            }
+        }
+
+        const mode = rawMode !== undefined ? String(rawMode).trim().toLowerCase() : "auto";
+        if (!ALLOWED_DIGITIZE_MODES.has(mode)) {
+            return res.status(400).json({ error: "Invalid mode; expected auto, hybrid, vlm, or local" });
+        }
+
+        const maxKfParsed = parseOptionalMaxKeyframes(rawMaxKf);
+        if (!maxKfParsed.valid) {
+            return res.status(400).json({ error: `maxKeyframes must be an integer between 1 and ${MAX_FRAMES_PER_REQUEST}` });
+        }
+
+        logger.info(`Digitizing ${frames.length} wardrobe frames (mode=${mode})...`, null, 'alicevision');
+
+        const payload = {
+            frames,
+            mode,
+            ...(timestampsMs !== undefined ? { timestampsMs } : {}),
+            ...(maxKfParsed.value !== undefined ? { maxKeyframes: maxKfParsed.value } : {}),
+            ...(typeof useGroundingDino === "boolean" ? { useGroundingDino } : {}),
+            ...(typeof preferRembg === "boolean" ? { preferRembg } : {}),
+        };
+
+        const result = await callAliceVision("/digitize-frames", payload, 180000);
+        return res.json(result);
+    } catch (error) {
+        logger.error("Digitize frames error:", error.message);
+        const status = error.statusCode >= 400 && error.statusCode < 500 ? error.statusCode : 500;
+        return res.status(status).json({ error: error.message });
+    }
+});
+
+// ============================================
 // HEALTH CHECK
 // ============================================
 
@@ -472,6 +712,8 @@ router.get("/health", async (req, res) => {
             status: "connected",
             alicevision: response.data,
             endpoints: [
+                "/alicevision/digitize-video",
+                "/alicevision/digitize-frames",
                 "/alicevision/keyframe",
                 "/alicevision/segment",
                 "/alicevision/lighting",

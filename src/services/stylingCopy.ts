@@ -4,6 +4,7 @@ import en from '../../i18n/locales/en.json';
 import { stylingExplanationKeys } from '../domain/stylingExplanation';
 import type { GarmentEvidence } from '../domain/garmentDescriptor';
 import type { StylingContext } from '../domain/stylingContext';
+import { normalizeEditorialTitle } from '../utils/outfitResultsLogic';
 
 function translate(key: string, values: Record<string, string> = {}): string {
   const fallback =
@@ -66,7 +67,9 @@ export function editorialCopy(items: GarmentEvidence[], context: StylingContext)
     sentences.push(translate('outfitMaker.qualityExplanation.paletteStory', values));
   else if (values.shape)
     sentences.push(translate('outfitMaker.qualityExplanation.shapeStory', values));
-  return sentences.join(' ');
+  const capitalizeSentence = (sentence: string) =>
+    sentence ? sentence.charAt(0).toUpperCase() + sentence.slice(1) : sentence;
+  return sentences.map(capitalizeSentence).join(' ');
 }
 
 /** Version 1 describes grounded facts, not server-localized prose. Render those
@@ -212,9 +215,9 @@ export function outfitConceptTitle(id: string, fallbackTitle?: string): string {
 export function outfitConceptDisplayTitle(
   id: string, suppliedTitle?: string, engineVersion?: string,
 ): string {
-  const title = typeof suppliedTitle === 'string' ? suppliedTitle.trim() : '';
+  const title = typeof suppliedTitle === 'string' ? normalizeEditorialTitle(suppliedTitle.trim()) : '';
   if (/^stylist-6-/i.test(String(engineVersion || '')) && title) return title;
-  return outfitConceptTitle(id, suppliedTitle);
+  return normalizeEditorialTitle(outfitConceptTitle(id, title || suppliedTitle));
 }
 
 /** Advice that adds information beyond the description: no empties, no

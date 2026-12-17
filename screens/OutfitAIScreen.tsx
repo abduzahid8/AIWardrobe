@@ -12,18 +12,11 @@ import type { RootStackParamList } from '../navigation/types';
 import * as Haptics from 'expo-haptics';
 import * as Location from 'expo-location';
 import Animated, {
-    useAnimatedStyle,
-    useSharedValue,
-    withRepeat,
-    withSequence,
-    withTiming,
-    withSpring,
     FadeIn,
     FadeInUp,
     FadeInDown,
-    SlideInRight,
-    Easing,
 } from 'react-native-reanimated';
+import TypingIndicator from '../features/outfit-ai/components/TypingIndicator';
 import { TahoeIconButton } from '../components/TahoeButton';
 import AppColors from '../constants/AppColors';
 import { useWardrobeItems } from '../src/hooks';
@@ -123,61 +116,6 @@ async function fetchWeather(): Promise<WeatherContext | null> {
     }
     return null;
 }
-
-// Typing Indicator Animation
-const TypingIndicator = () => {
-    const dot1Opacity = useSharedValue(0.3);
-    const dot2Opacity = useSharedValue(0.3);
-    const dot3Opacity = useSharedValue(0.3);
-
-    useEffect(() => {
-        dot1Opacity.value = withRepeat(
-            withSequence(
-                withTiming(1, { duration: 400 }),
-                withTiming(0.3, { duration: 400 })
-            ),
-            -1
-        );
-        const timer2 = setTimeout(() => {
-            dot2Opacity.value = withRepeat(
-                withSequence(
-                    withTiming(1, { duration: 400 }),
-                    withTiming(0.3, { duration: 400 })
-                ),
-                -1
-            );
-        }, 150);
-        const timer3 = setTimeout(() => {
-            dot3Opacity.value = withRepeat(
-                withSequence(
-                    withTiming(1, { duration: 400 }),
-                    withTiming(0.3, { duration: 400 })
-                ),
-                -1
-            );
-        }, 300);
-        return () => {
-            clearTimeout(timer2);
-            clearTimeout(timer3);
-        };
-    }, []);
-
-    const dot1Style = useAnimatedStyle(() => ({ opacity: dot1Opacity.value }));
-    const dot2Style = useAnimatedStyle(() => ({ opacity: dot2Opacity.value }));
-    const dot3Style = useAnimatedStyle(() => ({ opacity: dot3Opacity.value }));
-
-    return (
-        <View style={styles.typingContainer}>
-            <View style={styles.aiBubble}>
-                <View style={styles.typingDots}>
-                    <Animated.View style={[styles.typingDot, dot1Style]} />
-                    <Animated.View style={[styles.typingDot, dot2Style]} />
-                    <Animated.View style={[styles.typingDot, dot3Style]} />
-                </View>
-            </View>
-        </View>
-    );
-};
 
 // Chat Message Bubble with Adjustment Buttons
 const ChatBubble = ({ message, isAI, outfit, onAdjust, adjustmentOptions, t }: { message: string; isAI: boolean; outfit?: OutfitSuggestion; onAdjust?: (adjustment: string) => void; adjustmentOptions: { id: string; label: string; icon: string }[]; t: any }) => {
@@ -527,7 +465,13 @@ const OutfitAIScreen = () => {
                     ))}
 
                     {/* Typing indicator */}
-                    {isLoading && <TypingIndicator />}
+                    {isLoading && (
+                        <View style={styles.typingContainer}>
+                            <View style={styles.aiBubble}>
+                                <TypingIndicator />
+                            </View>
+                        </View>
+                    )}
 
                     {/* Quick Occasion Suggestions */}
                     {showSuggestions && (
@@ -782,16 +726,7 @@ const styles = StyleSheet.create({
     // Typing indicator
     typingContainer: {
         marginBottom: 16,
-    },
-    typingDots: {
-        flexDirection: 'row',
-        gap: 4,
-    },
-    typingDot: {
-        width: 8,
-        height: 8,
-        borderRadius: 4,
-        backgroundColor: COLORS.textMuted,
+        alignItems: 'flex-start',
     },
 
     // Suggestions

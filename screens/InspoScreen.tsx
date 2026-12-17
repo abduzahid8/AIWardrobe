@@ -324,9 +324,6 @@ const ProductCard = React.memo(({
                 </ScaledText>
             </View>
         </TouchableOpacity>
-        <TouchableOpacity accessibilityRole="button" style={{paddingVertical:8}} onPress={()=>purchaseNavigation.navigate('PurchaseIntelligence',{candidateId:item.id,candidate:item.catalogVariants?.find(variant=>variant.id===item.id) || {id:item.id,name:item.name,brand:item.brand,price:item.price,currency:item.currency,imageUrl:item.imageUrl,garmentType:item.garmentType,sourceUrl:item.sourceUrl,source:item.source},intent:'check'})}>
-            <ScaledText>{t('purchase.checkBeforeBuy')}</ScaledText>
-        </TouchableOpacity>
         {item.catalogVariants && (
             <CatalogVariantPicker variants={item.catalogVariants} selectedId={item.id}
                 onSelect={id => item.familyKey && item.onVariantSelect?.(item.familyKey, id)} />
@@ -836,9 +833,6 @@ const InspoScreen = () => {
 
     const renderShopHeader = useCallback(() => (
         <>
-            <TouchableOpacity accessibilityRole="button" style={{padding:16,marginBottom:12,borderRadius:16,backgroundColor:'#EBF1F8'}} onPress={()=>navigation.navigate('PurchaseIntelligence',{intent:'complete'})}>
-                <ScaledText>{t('purchase.hubTitle')}</ScaledText>
-            </TouchableOpacity>
             {/* Personal Stylist Button */}
             <Animated.View entering={FadeInDown.delay(80).duration(400)}>
                 <TouchableOpacity

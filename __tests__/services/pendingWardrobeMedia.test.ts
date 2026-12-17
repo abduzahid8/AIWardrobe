@@ -216,3 +216,13 @@ test('a body-read rejection does not prevent the next staged image from committi
  const results=await Promise.allSettled([stageNativeWardrobeImage(owner,id,'file:///cache/first.jpg'),stageNativeWardrobeImage(owner,next,'file:///cache/second.jpg')]);
  expect(results[0]).toMatchObject({status:'rejected'});expect(results[1]).toMatchObject({status:'fulfilled',value:expect.stringContaining(next)});
 });
+
+test('resolves Expo Go percent-encoded and /private/var managed wardrobe references',async()=>{
+ mockRoot='file:///var/mobile/Containers/Data/Application/test-app/Documents/ExponentExperienceData/%40abduzahid8%2Fwardrobe-app/';
+ const staged=await stageNativeWardrobeImage(owner,id,input);
+ const privateDecoded=staged
+  .replace('file:///var/', 'file:///private/var/')
+  .replace('%40abduzahid8%2Fwardrobe-app', '@abduzahid8/wardrobe-app');
+ expect(resolvePendingWardrobeImage(privateDecoded, owner)).toBe(staged);
+ expect(resolvePendingWardrobeImage(privateDecoded, other)).toBeUndefined();
+});

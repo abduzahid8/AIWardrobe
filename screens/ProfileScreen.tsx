@@ -1798,7 +1798,9 @@ const ProfileScreen = () => {
           </GlassPanel>
         </Animated.View>
 
-        <View style={styles.sectionBlock}><BetaFeedbackButton /></View>
+        {__DEV__ && process.env.EXPO_PUBLIC_STYLIST_DIAGNOSTICS === 'true' ? (
+          <View style={styles.sectionBlock}><BetaFeedbackButton /></View>
+        ) : null}
 
         {__DEV__ && isAdminUser && (
           <Animated.View entering={FadeInDown.delay(190).duration(350)} style={styles.sectionBlock}>

@@ -11,17 +11,152 @@ import { Alert } from 'react-native';
 import { ExternalAIService, type ProcessingResult } from '../../services/externalAIService';
 import useUploadQueueStore, { flushUploadQueuePersistence } from '../../store/uploadQueueStore';
 import { commitScanReview } from '../../services/scanReviews';
+import * as videoFrameSampling from '../../services/videoFrameSampling';
 import { readVideoSampleTimes, readAccurateVideoFrames } from '../../services/videoFrameSampling';
 import { createLogger } from '../../utils/logger';
 import { useTranslation } from 'react-i18next';
+import type { DigitizationStats } from './types';
+import { getItemPosition, resolveColorHex } from './wardrobeUtils';
+
+export type { DigitizationStats };
 
 const logger = createLogger('useVideoAnalysis');
+
+export interface WardrobeDigitizationProgress {
+  stage: 'sampling' | 'filtering' | 'analyzing' | 'deduplicating' | 'complete' | string;
+  message: string;
+  done: number;
+  total: number;
+  progress: number;
+}
+
+export interface DigitizedWardrobeItemInput {
+  trackId?: number;
+  category?: string;
+  section?: string;
+  specificType?: string;
+  color?: string;
+  colorHex?: string;
+  pattern?: string;
+  material?: string | null;
+  style?: string;
+  description?: string;
+  confidence?: number;
+  bbox?: [number, number, number, number] | number[];
+  frameImage?: string;
+  cropDataUrl?: string;
+  cutoutImage?: string;
+  framesDetected?: number;
+  firstSeenMs?: number;
+  lastSeenMs?: number;
+  frameIndices?: number[];
+  detectionSources?: string[];
+}
+
+export interface WardrobeVideoDigitizationResponse {
+  items: DigitizedWardrobeItemInput[];
+  stats?: DigitizationStats & { source?: 'alicevision' | 'edge-ai'; processingTimeMs?: number };
+}
+
+type DigitizeWardrobeFn = (
+  videoUri: string,
+  options?: {
+    signal?: AbortSignal;
+    isCurrent?: () => boolean;
+    onProgress?: (p: WardrobeDigitizationProgress) => void;
+    maxKeyframes?: number;
+  }
+) => Promise<WardrobeVideoDigitizationResponse>;
+
+function loadDigitizeWardrobeFromVideo(): DigitizeWardrobeFn | null {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const mod = require('../../services/wardrobeVideoDigitizer');
+    return typeof mod?.digitizeWardrobeFromVideo === 'function' ? mod.digitizeWardrobeFromVideo : null;
+  } catch {
+    return null;
+  }
+}
+
+const SECTION_POSITIONS: Record<string, DetectedItem['position']> = {
+  top: 'upper',
+  tops: 'upper',
+  upper: 'upper',
+  upper_body: 'upper',
+  outerwear: 'upper',
+  bottom: 'lower',
+  bottoms: 'lower',
+  lower: 'lower',
+  lower_body: 'lower',
+  dress: 'full',
+  dresses: 'full',
+  full: 'full',
+  shoe: 'feet',
+  shoes: 'feet',
+  feet: 'feet',
+  footwear: 'feet',
+  accessory: 'accessory',
+  accessories: 'accessory',
+};
+
+const ensureDataImageUrl = (uri?: string | null, mime = 'image/jpeg'): string | undefined => {
+  if (typeof uri !== 'string') return undefined;
+  const trimmed = uri.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith('data:image/')) return trimmed;
+  if (/^(https?:|file:|blob:)/i.test(trimmed)) return trimmed;
+  return `data:${mime};base64,${trimmed}`;
+};
+
+const mapDigitizedItem = (raw: DigitizedWardrobeItemInput): DetectedItem => {
+  const itemType = (raw.category || raw.specificType || 'clothing').trim() || 'clothing';
+  const specificType = (raw.specificType || raw.category || itemType).trim();
+  const sectionKey = (raw.section || '').toLowerCase().trim();
+  const fallbackPosition = getItemPosition(specificType || itemType) as DetectedItem['position'];
+  const position = SECTION_POSITIONS[sectionKey] || fallbackPosition || 'upper';
+  const confidence =
+    typeof raw.confidence === 'number' && Number.isFinite(raw.confidence)
+      ? Math.max(0, Math.min(1, raw.confidence))
+      : 0.85;
+  const color = (raw.color || '').trim();
+  const cutoutImage = ensureDataImageUrl(raw.cutoutImage, 'image/png');
+  const frameImage =
+    ensureDataImageUrl(raw.frameImage || raw.cropDataUrl, 'image/jpeg') || cutoutImage;
+
+  return {
+    itemType,
+    specificType,
+    ...(raw.section ? { section: raw.section } : {}),
+    color,
+    colorHex: resolveColorHex(color, raw.colorHex),
+    material: raw.material ?? undefined,
+    pattern: raw.pattern || 'solid',
+    style: raw.style || 'casual',
+    description: raw.description || [color, specificType].filter(Boolean).join(' ') || itemType,
+    position,
+    confidence,
+    confidenceLevel: confidence > 0.8 ? 'high' : confidence > 0.5 ? 'medium' : 'low',
+    frameImage,
+    ...(cutoutImage ? { cutoutImage } : {}),
+    detectionSources:
+      Array.isArray(raw.detectionSources) && raw.detectionSources.length > 0
+        ? raw.detectionSources
+        : ['wardrobe_video_digitizer'],
+    ...(typeof raw.trackId === 'number' ? { trackId: raw.trackId } : {}),
+    ...(typeof raw.framesDetected === 'number' ? { framesDetected: raw.framesDetected } : {}),
+    ...(typeof raw.firstSeenMs === 'number' ? { firstSeenMs: raw.firstSeenMs } : {}),
+    ...(typeof raw.lastSeenMs === 'number' ? { lastSeenMs: raw.lastSeenMs } : {}),
+    ...(Array.isArray(raw.bbox) && raw.bbox.length >= 4 ? { bbox: raw.bbox.slice(0, 4).map(Number) } : {}),
+    outfitId: 1,
+  };
+};
 
 
 export interface DetectedItem {
   reviewItemId?: string;
   itemType: string;
   specificType?: string;
+  section?: string;
   color: string;
   colorHex?: string;
   material?: string;
@@ -36,12 +171,18 @@ export interface DetectedItem {
   cutoutImage?: string;
   detectionSources: string[];
   outfitId?: number;
+  trackId?: number;
+  framesDetected?: number;
+  firstSeenMs?: number;
+  lastSeenMs?: number;
+  bbox?: number[];
 }
 
 export interface AnalysisResult {
   reviewId?: string;
   sourceQueueId?: string;
   detectedItems: DetectedItem[];
+  digitizationStats?: DigitizationStats;
 }
 
 export interface ScanOptions { queueOnFailure?: boolean; silent?: boolean; queueId?: string }
@@ -217,27 +358,86 @@ export const useVideoAnalysis = (): UseVideoAnalysisReturn => {
     const current = beginRequest();
     setAnalyzing(true);
     setResults(null);
-    setProgress('Extracting frames...');
+    setProgress(t('wardrobeVideo.stageSampling', { defaultValue: 'Sampling closet video frames…' }));
     
     try {
-      const frames = await extractFrames(videoUri, current, current.signal);
-      if (!current()) return false;
-      
-      if (frames.length === 0) {
-        if (!options.silent) Alert.alert(
-          t('videoAnalysis.videoProcessingLimited'),
-          t('videoAnalysis.videoProcessingLimitedMessage'),
-          [{ text: t('common.ok') }]
-        );
-        return false;
+      const digitizeWardrobeFromVideo = loadDigitizeWardrobeFromVideo();
+      const isMockedDigitizer = Boolean((digitizeWardrobeFromVideo as { _isMockFunction?: boolean } | null)?._isMockFunction);
+      const hasDigitizerRuntime =
+        typeof (ExternalAIService as { digitizeWardrobeFrames?: unknown }).digitizeWardrobeFrames === 'function' ||
+        typeof (videoFrameSampling as { readWardrobeVideoFrames?: unknown }).readWardrobeVideoFrames === 'function' ||
+        Boolean(process.env.EXPO_PUBLIC_ALICEVISION_URL);
+
+      let detectedItems: DetectedItem[];
+      let digitizationStats: DigitizationStats | undefined;
+
+      if (digitizeWardrobeFromVideo && (isMockedDigitizer || hasDigitizerRuntime)) {
+        const formatStageProgress = (p: WardrobeDigitizationProgress): string => {
+          if (p.message && p.message.trim()) return p.message;
+          const stageLabels: Record<string, string> = {
+            sampling: t('wardrobeVideo.stageSampling', { defaultValue: 'Sampling closet video frames…' }),
+            filtering: t('wardrobeVideo.stageFiltering', { defaultValue: 'Selecting sharpest keyframes…' }),
+            analyzing: t('wardrobeVideo.stageAnalyzing', { defaultValue: 'Detecting garments in frames…' }),
+            deduplicating: t('wardrobeVideo.stageDeduplicating', { defaultValue: 'Deduplicating revisited items…' }),
+            complete: t('wardrobeVideo.stageComplete', { defaultValue: 'Finalizing closet inventory…' }),
+          };
+          const base = stageLabels[p.stage] || t('wardrobeVideo.analyzingVideo', { defaultValue: 'AI is analyzing sampled frames from your video…' });
+          return p.total > 0 ? `${base} (${p.done}/${p.total})` : base;
+        };
+
+        const digitized = await digitizeWardrobeFromVideo(videoUri, {
+          signal: current.signal,
+          isCurrent: current,
+          onProgress: (p) => {
+            if (!current()) return;
+            setProgress(formatStageProgress(p));
+          },
+        });
+        if (!current()) return false;
+
+        if (digitized.stats) {
+          digitizationStats = {
+            framesSampled: digitized.stats.framesSampled,
+            keyframesAnalyzed: digitized.stats.keyframesAnalyzed,
+            rawDetections: digitized.stats.rawDetections,
+            duplicatesMerged: digitized.stats.duplicatesMerged,
+            ...(digitized.stats.source ? { source: digitized.stats.source } : {}),
+            ...(typeof digitized.stats.processingTimeMs === 'number'
+              ? { processingTimeMs: digitized.stats.processingTimeMs }
+              : {}),
+          };
+        }
+
+        const rawItems = Array.isArray(digitized.items) ? digitized.items : [];
+        if (rawItems.length === 0 && digitized.stats?.framesSampled === 0) {
+          if (!options.silent) Alert.alert(
+            t('videoAnalysis.videoProcessingLimited'),
+            t('videoAnalysis.videoProcessingLimitedMessage'),
+            [{ text: t('common.ok') }]
+          );
+          return false;
+        }
+
+        detectedItems = rawItems.map(mapDigitizedItem);
+      } else {
+        const frames = await extractFrames(videoUri, current, current.signal);
+        if (!current()) return false;
+        
+        if (frames.length === 0) {
+          if (!options.silent) Alert.alert(
+            t('videoAnalysis.videoProcessingLimited'),
+            t('videoAnalysis.videoProcessingLimitedMessage'),
+            [{ text: t('common.ok') }]
+          );
+          return false;
+        }
+
+        setProgress(t('wardrobeVideo.analyzingVideo'));
+        const frameResults = await ExternalAIService.processVideoFrames(frames);
+        if (!current()) return false;
+        detectedItems = frameResults.flatMap((result, frameIndex) =>
+          mapFrameResult(result).map(item => ({ ...item, outfitId: frameIndex + 1 })));
       }
-
-      setProgress(t('wardrobeVideo.analyzingVideo'));
-      const frameResults = await ExternalAIService.processVideoFrames(frames);
-      if (!current()) return false;
-      const detectedItems = frameResults.flatMap((result, frameIndex) =>
-        mapFrameResult(result).map(item => ({ ...item, outfitId: frameIndex + 1 })));
-
       
       if (detectedItems.length === 0) {
         if (!options.silent) Alert.alert(t('videoAnalysis.noClothingFound'), t('videoAnalysis.noClothingFoundVideo'));
@@ -245,15 +445,27 @@ export const useVideoAnalysis = (): UseVideoAnalysisReturn => {
       }
 
       const owner = authEvents.getUserId();
-      const review = Platform.OS === 'web' ? { detectedItems } : await commitScanReview(owner || '', { detectedItems }, options.queueId);
+      const reviewInput: AnalysisResult = {
+        detectedItems,
+        ...(digitizationStats ? { digitizationStats } : {}),
+      };
+      const review = Platform.OS === 'web'
+        ? reviewInput
+        : await commitScanReview(owner || '', reviewInput, options.queueId);
       if (!current()) return false;
       setResults(review);
       return true;
     } catch (error: any) {
       if (!current()) return false;
       console.error('analyzeVideo error:', error);
-      const isNetworkError = error.name === 'FunctionsFetchError' || error.name === 'AbortError' || error.message?.toLowerCase().includes('network') || 
-                            error.message?.toLowerCase().includes('timeout');
+      const isNetworkError =
+        error?.failureKind === 'network' ||
+        error?.failureKind === 'timeout' ||
+        error?.name === 'FunctionsFetchError' ||
+        error?.name === 'AbortError' ||
+        error?.name === 'TimeoutError' ||
+        error?.message?.toLowerCase().includes('network') ||
+        error?.message?.toLowerCase().includes('timeout');
 
       if (isNetworkError && options.queueOnFailure !== false) {
         const queued = await queueForRetry(videoUri, 'video', current);

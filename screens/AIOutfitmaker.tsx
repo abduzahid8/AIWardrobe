@@ -19,16 +19,17 @@ import { budgetFxContext, fitsBudgetAmount, type BudgetFxSnapshot } from '../src
 import { parseBudgetControl, strictestOutfitBudget } from '../src/domain/outfitBudgetSelection';
 import readinessLogger from '../src/utils/logger';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { View, TouchableOpacity, ScrollView, Dimensions, StyleSheet, Platform, Modal, TextInput, Alert, Linking, KeyboardAvoidingView } from 'react-native';
+import { View, TouchableOpacity, ScrollView, Dimensions, StyleSheet, Platform, Modal, TextInput, Alert, Linking, KeyboardAvoidingView, Pressable } from 'react-native';
 import { ScaledText } from '../components/ui/ScaledText';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import * as Haptics from "expo-haptics";
 import { LinearGradient } from 'expo-linear-gradient';
 
 import { BlurView } from 'expo-blur';
-import Reanimated, { FadeIn, FadeInUp, FadeOut, FadeOutUp } from 'react-native-reanimated';
+import Reanimated, { FadeIn, FadeInUp, FadeOut, FadeOutUp, useReducedMotion } from 'react-native-reanimated';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
 import { withRequestDeadline } from '../src/lib/requestDeadline';
@@ -48,6 +49,7 @@ import { authEvents } from '../store/authEvents';
 import { readCalendarLogs, updateCalendarLogs } from '../src/services/calendarStorage';
 import { createOutfitLog, resolveCalendarOccasion } from '../features/calendar/types';
 import AIThinkingAnimation from '../components/AIThinkingAnimation';
+import { extractResolvedOutfitPreviews, resolveMakerScreenPhase } from '../src/utils/thinkingArchitecture';
 import { canonicalizeMacroCategory } from '../src/utils/categoryMapper';
 import {
     analyzeDeckProductDiversity,
@@ -73,10 +75,26 @@ import { SHOP_CATALOG_ITEMS } from '../data/shopCatalogItems';
 import { CLASSIC_MENS_ITEMS } from '../data/inspoMensShopItems';
 import { useSubscriptionGate } from '../src/hooks/useSubscriptionGate';
 import { Image, ExpoImage } from '../src/components/MediaImage';
-import { ImageUnavailablePlaceholder, productImageLoadSource, useProductImageRetry } from '../src/components/ProductImageFallback';
+import { ImageUnavailablePlaceholder, productImageLoadSource, usableProductImageUri, useProductImageRetry } from '../src/components/ProductImageFallback';
+import { OutfitItemDetailModal } from '../components/OutfitItemDetailModal';
+import { OutfitStylistNotes } from '../components/OutfitStylistNotes';
+import {
+  buildSwapExcludedIds,
+  checkSwappedOutfitBudget,
+  filterDislikeFeedbackChips,
+  formatLocalizedPlanningDate,
+  hasAnyOfferCaveat,
+  isSafeHttpUrl,
+  localizedSlotLabel,
+  outfitComboKey,
+  resolveOutfitSwapSourceMode,
+} from '../src/utils/outfitResultsLogic';
 
 
 const { width, height } = Dimensions.get('window');
+
+const SHOP_CATALOG_COUNT_CACHE_TTL_MS = 5 * 60 * 1000;
+let cachedActiveShopCatalogCount: { value: number; fetchedAt: number } | null = null;
 
 interface OutfitItem {
   id?: string;
@@ -416,6 +434,21 @@ function outfitTotalDisplay(items: any[], catalog: any[] | undefined, rates: Bud
   return label ? { label, converted: false } : null;
 }
 
+/** Payload describing a tapped slot tile for the item-detail modal. */
+interface SlotInspectPayload {
+  item: OutfitItem;
+  slotLabel: string;
+  macro: string;
+  price?: number;
+  priceCurrency?: string;
+  buyUrl: string;
+  showBuyButton: boolean;
+  buyLabel: string;
+  isLocked: boolean;
+  canSwap: boolean;
+  swapSlot: Stylist6SwapSlot | null;
+}
+
 interface OutfitSlotGridProps {
   items: OutfitItem[];
   weather?: { temp: number; condition: string };
@@ -431,6 +464,8 @@ interface OutfitSlotGridProps {
   swappingSlot?: string | null;
   /** Invoked when the user taps Swap on an unlocked Stylist 6 tile. */
   onSwapSlot?: (slot: Stylist6SwapSlot, item: OutfitItem) => void;
+  /** Invoked when the user taps a tile body to inspect the piece. */
+  onInspectItem?: (payload: SlotInspectPayload) => void;
 }
 
 // Memoized slot cell with expo-image memory-disk caching. Previously each
@@ -459,6 +494,10 @@ const SlotCell = React.memo(function SlotCell({
   swapLabel,
   swappingLabel,
   onSwap,
+  isWardrobe,
+  isLocked,
+  inClosetLabel,
+  onInspect,
 }: {
   slotKey: string;
   label: string;
@@ -481,6 +520,10 @@ const SlotCell = React.memo(function SlotCell({
   swapLabel?: string;
   swappingLabel?: string;
   onSwap?: () => void;
+  isWardrobe?: boolean;
+  isLocked?: boolean;
+  inClosetLabel?: string;
+  onInspect?: () => void;
 }) {
   // Cards always show the original listing price and currency. Never convert
   // per-card prices: a converted guess would mislabel the listing, and
@@ -489,7 +532,6 @@ const SlotCell = React.memo(function SlotCell({
     ? formatMoney(price, priceCurrency)
     : null;
   const cleanBrand = typeof brand === 'string' ? brand.trim() : '';
-  const eyebrowText = cleanBrand ? `${label} · ${cleanBrand}` : label;
   const trimmedName = typeof name === 'string' ? name.trim() : '';
   const displayName =
     trimmedName.length > 4 &&
@@ -510,67 +552,91 @@ const SlotCell = React.memo(function SlotCell({
   const { phase, activeUri, onImageError, onImageLoad } = useProductImageRetry(
     bundledSource === null ? imageUri : null, 10000);
   const imageUnavailable = bundledSource === null && (phase === 'unavailable' || !activeUri);
+  const showClosetPill = Boolean(isWardrobe && inClosetLabel && !displayPrice);
   return (
     <View key={slotKey} style={slotStyles.cell}>
-      <View style={slotStyles.imageFrame}>
-        {imageUnavailable ? (
-          <ImageUnavailablePlaceholder
-            testID={`slot-photo-unavailable-${slotKey}`}
-            label={photoUnavailableLabel}
-            style={slotStyles.image}
-          />
-        ) : (
-          <ExpoImage
-            source={bundledSource ?? productImageLoadSource(activeUri)}
-            placeholderContentFit="contain"
-            style={slotStyles.image}
-            contentFit="contain"
-            cachePolicy="memory-disk"
-            recyclingKey={`${slotKey}-${itemId ?? ''}-${activeUri}`}
-            onError={bundledSource === null ? onImageError : undefined}
-            onLoad={bundledSource === null ? onImageLoad : undefined}
-          />
-        )}
-        {isSwapping ? <View pointerEvents="none" style={slotStyles.swappingOverlay} /> : null}
-        {canSwap && onSwap ? (
-          <TouchableOpacity
-            testID={`slot-swap-${slotKey}`}
-            style={[slotStyles.swapBadge, isSwapping ? slotStyles.swapBadgeBusy : null]}
-            onPress={handleSwap}
-            disabled={Boolean(isSwapping)}
-            activeOpacity={0.75}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            accessibilityRole="button"
-            accessibilityLabel={isSwapping ? (swappingLabel || 'Swapping…') : `${swapLabel || 'Swap'} ${label}`}
-            accessibilityState={{ busy: Boolean(isSwapping), disabled: Boolean(isSwapping) }}
-          >
-            <Ionicons name={isSwapping ? 'sync-outline' : 'swap-horizontal-outline'} size={15} color={isSwapping ? '#2B5CE9' : '#0A1931'} />
-          </TouchableOpacity>
-        ) : null}
-      </View>
-      <View style={slotStyles.labelWrap}>
-        <View style={slotStyles.metaStack}>
-          <ScaledText style={[slotStyles.label, { color: textSecondary }]} numberOfLines={1}>{eyebrowText}</ScaledText>
-          <ScaledText style={[slotStyles.name, { color: textPrimary }]} numberOfLines={2}>{displayName}</ScaledText>
-          {typeof price === 'number' && price > 0 && priceCurrency ? (
-            <ScaledText style={slotStyles.price} numberOfLines={1}>
-              {displayPrice || '—'}
-            </ScaledText>
-          ) : null}
+      <TouchableOpacity
+        testID={`slot-inspect-${slotKey}`}
+        style={slotStyles.cardBody}
+        activeOpacity={onInspect ? 0.9 : 1}
+        disabled={!onInspect}
+        onPress={onInspect}
+        accessibilityRole={onInspect ? 'button' : undefined}
+        accessibilityLabel={`${label}: ${displayName}`}
+      >
+        <View style={slotStyles.imageFrame}>
+          {imageUnavailable ? (
+            <ImageUnavailablePlaceholder
+              testID={`slot-photo-unavailable-${slotKey}`}
+              label={photoUnavailableLabel}
+              style={slotStyles.image}
+            />
+          ) : (
+            <ExpoImage
+              source={bundledSource ?? productImageLoadSource(activeUri)}
+              placeholderContentFit="contain"
+              style={slotStyles.image}
+              contentFit="contain"
+              cachePolicy="memory-disk"
+              recyclingKey={`${slotKey}-${itemId ?? ''}-${activeUri}`}
+              onError={bundledSource === null ? onImageError : undefined}
+              onLoad={bundledSource === null ? onImageLoad : undefined}
+            />
+          )}
+          {isSwapping ? <View pointerEvents="none" style={slotStyles.swappingOverlay} /> : null}
+          <View pointerEvents="none" style={slotStyles.slotBadge}>
+            {isLocked ? <Ionicons name="lock-closed" size={9} color="#0A1931" /> : null}
+            <ScaledText style={slotStyles.slotBadgeText} numberOfLines={1}>{label}</ScaledText>
+          </View>
         </View>
-        {showBuyButton ? (
-          <TouchableOpacity
-            style={slotStyles.buyButton}
-            onPress={handleBuy}
-            activeOpacity={0.8}
-            accessibilityRole="link"
-            accessibilityLabel={`${buyLabel} ${displayName}`}
-          >
-            <Ionicons name="bag-handle-outline" size={12} color="#FFFFFF" />
-            <ScaledText style={slotStyles.buyButtonText} numberOfLines={1} minScale={0.78}>{buyLabel}</ScaledText>
-          </TouchableOpacity>
-        ) : null}
-      </View>
+        <View style={slotStyles.labelWrap}>
+          <View style={slotStyles.metaStack}>
+            {cleanBrand ? (
+              <ScaledText style={[slotStyles.brandEyebrow, { color: textSecondary }]} numberOfLines={1}>{cleanBrand}</ScaledText>
+            ) : null}
+            <ScaledText style={[slotStyles.name, { color: textPrimary }]} numberOfLines={2}>{displayName}</ScaledText>
+            {displayPrice ? (
+              <ScaledText style={slotStyles.price} numberOfLines={1} minScale={0.82}>
+                {displayPrice}
+              </ScaledText>
+            ) : null}
+            {showClosetPill ? (
+              <View style={slotStyles.closetPill}>
+                <Ionicons name="shirt-outline" size={11} color="#2B5CE9" />
+                <ScaledText style={slotStyles.closetPillText} numberOfLines={1} minScale={0.82}>{inClosetLabel}</ScaledText>
+              </View>
+            ) : null}
+          </View>
+        </View>
+      </TouchableOpacity>
+      {canSwap && onSwap ? (
+        <TouchableOpacity
+          testID={`slot-swap-${slotKey}`}
+          style={[slotStyles.swapBadge, isSwapping ? slotStyles.swapBadgeBusy : null]}
+          onPress={handleSwap}
+          disabled={Boolean(isSwapping)}
+          activeOpacity={0.75}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          accessibilityRole="button"
+          accessibilityLabel={isSwapping ? (swappingLabel || 'Swapping…') : `${swapLabel || 'Swap'} ${label}`}
+          accessibilityState={{ busy: Boolean(isSwapping), disabled: Boolean(isSwapping) }}
+        >
+          <Ionicons name={isSwapping ? 'sync-outline' : 'swap-horizontal-outline'} size={15} color={isSwapping ? '#2B5CE9' : '#0A1931'} />
+        </TouchableOpacity>
+      ) : null}
+      {showBuyButton ? (
+        <TouchableOpacity
+          style={slotStyles.buyButton}
+          onPress={handleBuy}
+          activeOpacity={0.8}
+          accessibilityRole="link"
+          accessibilityLabel={`${buyLabel} ${displayName}`}
+        >
+          <Ionicons name="bag-handle-outline" size={12} color="#FFFFFF" />
+          <ScaledText style={slotStyles.buyButtonText} numberOfLines={1} minScale={0.78}>{buyLabel}</ScaledText>
+          <Ionicons name="open-outline" size={11} color="rgba(255,255,255,0.7)" />
+        </TouchableOpacity>
+      ) : null}
     </View>
   );
 });
@@ -584,43 +650,61 @@ function OutfitSlotGrid({
   lockedItemId,
   swappingSlot = null,
   onSwapSlot,
+  onInspectItem,
 }: OutfitSlotGridProps) {
   const D = useDesignTokens();
   const { t } = useTranslation();
 
   // Render the validated snapshot verbatim. Never replace shorts, recolor
-  // garments, or add a stock product while rendering a result.
-  const slotConfig = React.useMemo(() => items.map(item => {
-    const rawMacro = String(item.macroCategory || item.type || '').trim().toLowerCase();
-    const macro = rawMacro === 'accessory' || rawMacro === 'dress'
-      ? rawMacro
-      : canonicalizeMacroCategory(item.macroCategory || item.type || '');
-    const labels: Record<string, string> = {
-      top: t('calendar.top'),
-      outerwear: t('calendar.layer'),
-      bottom: t('calendar.bottom'),
-      shoes: t('calendar.shoes'),
-      accessory: t('outfitMaker.slotAccessory', 'Accessory'),
-      dress: t('outfitMaker.slotDress', 'Dress'),
-    };
-    const keys: Record<string, string> = { top: 'second-top', outerwear: 'main-top', bottom: 'pants', shoes: 'shoes', accessory: 'accessory', dress: 'dress' };
-    return { key: `${keys[macro] || macro}-${item.id}`, macro, label: labels[macro] || t('common.item'), item };
-  }), [items, t]);
+  // garments, or add a stock product while rendering a result. Cards are
+  // ordered head-to-toe so the 2x2 grid reads top → layer → bottom → shoes.
+  const slotConfig = React.useMemo(() => {
+    const rank: Record<string, number> = { top: 0, outerwear: 1, dress: 1, bottom: 2, shoes: 3, accessory: 4 };
+    return items.map((item, idx) => {
+      const rawMacro = String(item.macroCategory || item.type || '').trim().toLowerCase();
+      const macro = rawMacro === 'accessory' || rawMacro === 'dress'
+        ? rawMacro
+        : canonicalizeMacroCategory(item.macroCategory || item.type || '');
+      const labels: Record<string, string> = {
+        top: t('calendar.top'),
+        outerwear: t('calendar.layer'),
+        bottom: t('calendar.bottom'),
+        shoes: t('calendar.shoes'),
+        accessory: t('outfitMaker.slotAccessory', 'Accessory'),
+        dress: t('outfitMaker.slotDress', 'Dress'),
+      };
+      const keys: Record<string, string> = { top: 'second-top', outerwear: 'main-top', bottom: 'pants', shoes: 'shoes', accessory: 'accessory', dress: 'dress' };
+      return { idx, key: `${keys[macro] || macro}-${item.id}`, macro, label: labels[macro] || t('common.item'), item };
+    }).sort((a, b) => ((rank[a.macro] ?? 5) - (rank[b.macro] ?? 5)) || (a.idx - b.idx));
+  }, [items, t]);
 
   const handleBuy = useCallback(async (url: string) => {
+    if (!/^https?:\/\//i.test(String(url || ''))) {
+      Alert.alert(
+        t('outfitMaker.storeOpenErrorTitle', 'Could not open store'),
+        t('outfitMaker.storeOpenErrorMessage', 'Please try again or open the product in your browser.'),
+      );
+      return;
+    }
     try {
       await Linking.openURL(url);
     } catch (error) {
       console.warn('[stylist-buy] Could not open destination', error);
-      Alert.alert('Could not open store', 'Please try again or open the product in your browser.');
+      Alert.alert(
+        t('outfitMaker.storeOpenErrorTitle', 'Could not open store'),
+        t('outfitMaker.storeOpenErrorMessage', 'Please try again or open the product in your browser.'),
+      );
     }
-  }, []);
+  }, [t]);
 
   const buyLabel = t('outfitMaker.buy', 'Buy');
   const viewStoreLabel = t('outfitMaker.viewProductAtStore', 'Check at store');
+  // Compact two-column CTA: the long label truncates ("Проверить в м…").
+  const viewStoreShortLabel = t('outfitMaker.viewProductAtStoreShort', 'Check store');
   const photoUnavailableLabel = t('common.photoUnavailable', 'Photo unavailable');
   const swapLabel = t('outfitMaker.swapItem', 'Swap');
   const swappingLabel = t('outfitMaker.swappingItem', 'Swapping…');
+  const inClosetLabel = t('outfitMaker.inCloset', 'In closet');
   return (
     <View style={slotStyles.grid}>
       {slotConfig.filter((slot) => !!slot.item?.id && !!slot.item?.name).map((slot) => {
@@ -636,6 +720,8 @@ function OutfitSlotGrid({
           ? slot.macro
           : null) as Stylist6SwapSlot | null;
         const allowSwap = Boolean(canSwapItems && onSwapSlot && swappableSlot && !isLocked);
+        const isViewStore = shopCardActionMode(slot.item) === 'view_store';
+        const showBuy = showBuyButtons && slot.item.isWardrobe !== true && shopCardHasDirectListing(slot.item);
         return (
           <SlotCell
             key={slot.key}
@@ -649,8 +735,8 @@ function OutfitSlotGrid({
             imageUri={typeof src === 'object' ? src.uri : undefined}
             itemId={slot.item?.id ? String(slot.item.id) : undefined}
             buyUrl={buyUrl}
-            showBuyButton={showBuyButtons && slot.item.isWardrobe !== true && shopCardHasDirectListing(slot.item)}
-            buyLabel={shopCardActionMode(slot.item) === 'view_store' ? viewStoreLabel : buyLabel}
+            showBuyButton={showBuy}
+            buyLabel={isViewStore ? viewStoreShortLabel : buyLabel}
             photoUnavailableLabel={photoUnavailableLabel}
             textSecondary={D.textSecondary}
             textPrimary={D.textPrimary}
@@ -660,6 +746,24 @@ function OutfitSlotGrid({
             swapLabel={swapLabel}
             swappingLabel={swappingLabel}
             onSwap={allowSwap && swappableSlot && onSwapSlot ? () => onSwapSlot(swappableSlot, slot.item) : undefined}
+            isWardrobe={slot.item.isWardrobe === true}
+            isLocked={isLocked}
+            inClosetLabel={inClosetLabel}
+            onInspect={onInspectItem
+              ? () => onInspectItem({
+                  item: slot.item,
+                  slotLabel: slot.label,
+                  macro: slot.macro,
+                  price: quote?.price,
+                  priceCurrency: quote?.currency || undefined,
+                  buyUrl,
+                  showBuyButton: showBuy,
+                  buyLabel: isViewStore ? viewStoreLabel : buyLabel,
+                  isLocked,
+                  canSwap: allowSwap,
+                  swapSlot: swappableSlot,
+                })
+              : undefined}
           />
         );
       })}
@@ -694,20 +798,22 @@ const slotStyles = StyleSheet.create({
   cellFullWidth: {
     width: '100%',
   },
+  cardBody: {
+    flexGrow: 1,
+  },
   imageFrame: {
     width: '100%',
-    aspectRatio: 0.96,
-    backgroundColor: '#F5F6F8',
-    padding: 6,
+    aspectRatio: 0.85,
+    backgroundColor: '#F5F4F0',
+    padding: 0,
     position: 'relative',
     overflow: 'hidden',
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(15,23,42,0.05)',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(15,23,42,0.08)',
   },
   image: {
     width: '100%',
     height: '100%',
-    borderRadius: 10,
   },
   swappingOverlay: {
     position: 'absolute',
@@ -717,15 +823,44 @@ const slotStyles = StyleSheet.create({
     bottom: 0,
     backgroundColor: 'rgba(255,255,255,0.52)',
   },
+  slotBadge: {
+    position: 'absolute',
+    top: 8,
+    left: 8,
+    maxWidth: '62%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 99,
+    backgroundColor: 'rgba(255,255,255,0.82)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(15,23,42,0.10)',
+  },
+  slotBadgeText: {
+    fontSize: 9.5,
+    fontWeight: '700',
+    letterSpacing: 0.4,
+    textTransform: 'uppercase',
+    color: '#0A1931',
+    flexShrink: 1,
+  },
   labelWrap: {
     paddingHorizontal: 11,
     paddingTop: 10,
-    paddingBottom: 11,
+    paddingBottom: 10,
     flexGrow: 1,
     justifyContent: 'space-between',
   },
   metaStack: {
     gap: 2,
+  },
+  brandEyebrow: {
+    fontSize: 9.5,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
   },
   label: {
     ...LiquidGlass2026Theme.typography.scale.labelSmall,
@@ -750,16 +885,34 @@ const slotStyles = StyleSheet.create({
     color: '#0A1931',
     letterSpacing: -0.2,
   },
+  closetPill: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 99,
+    backgroundColor: '#EEF3FF',
+  },
+  closetPillText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: '#2B5CE9',
+  },
   buyButton: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 5,
-    marginTop: 9,
-    height: 32,
+    marginHorizontal: 10,
+    marginTop: 2,
+    marginBottom: 10,
+    height: 34,
     backgroundColor: '#0F1E36',
     paddingHorizontal: 10,
-    borderRadius: 10,
+    borderRadius: 11,
   },
   buyButtonText: {
     color: '#FFFFFF',
@@ -805,7 +958,16 @@ const AIOutfitGenerator = () => {
   const { requireFeature, consumeOrPaywall } = useSubscriptionGate();
   const [lookRatings, setLookRatings] = useState<Record<string, -1 | 1>>({});
   const [lookFeedbackTags, setLookFeedbackTags] = useState<Record<string, string[]>>({});
-  const [feedbackPending, setFeedbackPending] = useState<string | null>(null);
+  // Per-look pending keys: rating one look must never lock the other cards.
+  const [feedbackPendingKeys, setFeedbackPendingKeys] = useState<Record<string, true>>({});
+  const feedbackPendingRef = React.useRef<Record<string, true>>({});
+  const markFeedbackPending = (key: string, pending: boolean) => {
+    const next = { ...feedbackPendingRef.current };
+    if (pending) next[key] = true;
+    else delete next[key];
+    feedbackPendingRef.current = next;
+    setFeedbackPendingKeys(next);
+  };
   const [swappingSlotKey, setSwappingSlotKey] = useState<string | null>(null);
   const [swapUndoMap, setSwapUndoMap] = useState<Record<string, {
     previousOutfit: GeneratedOutfit;
@@ -814,12 +976,30 @@ const AIOutfitGenerator = () => {
   }>>({});
   const [swapExcludedByLook, setSwapExcludedByLook] = useState<Record<string, string[]>>({});
   const [swapErrorByLook, setSwapErrorByLook] = useState<Record<string, string>>({});
+  const [swapBudgetWarnByLook, setSwapBudgetWarnByLook] = useState<Record<string, { cap: string }>>({});
+  const swapAbortRef = React.useRef<AbortController | null>(null);
+  const [expandedNoteIds, setExpandedNoteIds] = useState<Record<string, boolean>>({});
+  const [inspectedItem, setInspectedItem] = useState<(SlotInspectPayload & { outfitId: string }) | null>(null);
+  // Honest partial-deck explanation, published only with a validated deck.
+  const [inventoryNote, setInventoryNote] = useState<string | null>(null);
+  const [savingLookKey, setSavingLookKey] = useState<string | null>(null);
+  const savingLookRef = React.useRef<string | null>(null);
+  const [plannedDateByCombo, setPlannedDateByCombo] = useState<Record<string, string>>({});
+  const savedWardrobeOutfits = useWardrobeStore((s) => s.outfits);
+  const savedComboKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const saved of savedWardrobeOutfits || []) {
+      if (!saved || (saved as any).saved !== true || !Array.isArray((saved as any).itemIds)) continue;
+      keys.add(outfitComboKey((saved as any).itemIds.map((id: string) => ({ id }))));
+    }
+    return keys;
+  }, [savedWardrobeOutfits]);
   const [optInAppearanceProfile] = useState<StylingAppearanceProfile | undefined>(undefined);
 
   const submitLookFeedback = async (look: GeneratedOutfit, rating: -1 | 1) => {
     const key = `${look.generationRequestId}:${look.id}`;
-    if (feedbackPending) return;
-    setFeedbackPending(key);
+    if (feedbackPendingRef.current[key]) return;
+    markFeedbackPending(key, true);
     try {
       const sameDirection = lookRatings[key] === rating;
       const existingTags = sameDirection ? (lookFeedbackTags[key] || []) : [];
@@ -836,7 +1016,7 @@ const AIOutfitGenerator = () => {
     } catch {
       Alert.alert(t('common.error'), t('outfitMaker.feedbackUnavailable'));
     } finally {
-      setFeedbackPending(null);
+      markFeedbackPending(key, false);
     }
   };
 
@@ -846,7 +1026,7 @@ const AIOutfitGenerator = () => {
     chip: StructuredFeedbackChip,
   ) => {
     const key = `${look.generationRequestId}:${look.id}`;
-    if (feedbackPending) return;
+    if (feedbackPendingRef.current[key]) return;
     const currentTags = lookFeedbackTags[key] || [];
     const nextTags = currentTags.includes(chip.id)
       ? currentTags.filter((tag) => tag !== chip.id)
@@ -854,7 +1034,7 @@ const AIOutfitGenerator = () => {
     const targetSlot: FeedbackTargetSlot | null = nextTags.includes('wrong_shoes')
       ? 'shoes'
       : (chip.targetSlot && nextTags.includes(chip.id) ? chip.targetSlot : null);
-    setFeedbackPending(key);
+    markFeedbackPending(key, true);
     try {
       await submitStylistLookFeedback(look, rating, {
         targetSlot,
@@ -867,7 +1047,7 @@ const AIOutfitGenerator = () => {
     } catch {
       Alert.alert(t('common.error'), t('outfitMaker.feedbackUnavailable'));
     } finally {
-      setFeedbackPending(null);
+      markFeedbackPending(key, false);
     }
   };
 
@@ -946,6 +1126,9 @@ const AIOutfitGenerator = () => {
   ) => {
     if (swappingSlotKey) return;
     const swapKey = `${outfit.id}:${targetSlot}`;
+    swapAbortRef.current?.abort();
+    const controller = new AbortController();
+    swapAbortRef.current = controller;
     setSwappingSlotKey(swapKey);
     setSwapErrorByLook((prev) => {
       if (!prev[outfit.id]) return prev;
@@ -953,19 +1136,33 @@ const AIOutfitGenerator = () => {
       delete next[outfit.id];
       return next;
     });
+    setSwapBudgetWarnByLook((prev) => {
+      if (!prev[outfit.id]) return prev;
+      const next = { ...prev };
+      delete next[outfit.id];
+      return next;
+    });
 
     try {
-      const priorExcluded = swapExcludedByLook[outfit.id] || [];
       const currentItemId = currentItem.id ? String(currentItem.id) : '';
-      const excludedIds = [...new Set([...priorExcluded, ...(currentItemId ? [currentItemId] : [])])];
+      // Never re-offer pieces already on this look, previously swapped away,
+      // or shown on a sibling look; the pinned anchor stays untouched.
+      const excludedIds = buildSwapExcludedIds({
+        currentItemId,
+        outfitItems: outfit.items,
+        siblingOutfits: outfits,
+        currentOutfitId: outfit.id,
+        priorExcluded: swapExcludedByLook[outfit.id] || [],
+        lockedItemId: baseItemId,
+      });
       const personalization = buildStylist6Personalization();
       const swapEngine: 'stylist6' | 'stylist6cloud' =
         isStylist6DevVersion(outfit.engineVersion) || (STYLIST6_DEV_ENABLED && devEngine === 'stylist6')
           ? 'stylist6'
           : 'stylist6cloud';
-      const swapSourceMode = (currentSource === 'wardrobe'
-        ? 'wardrobe'
-        : baseItemId ? 'mixed' : 'catalog') as 'wardrobe' | 'catalog' | 'mixed';
+      // Provenance comes from the pieces actually on the look, not the
+      // current screen toggle (the user may have flipped the source since).
+      const swapSourceMode = resolveOutfitSwapSourceMode(outfit.items, currentSource, baseItemId);
       const swapContext: Partial<Stylist6CloudRequest> = {
         style: outfit.stylingStyle || selectedStyle,
         occasion: selectedOccasion || 'Any',
@@ -984,15 +1181,20 @@ const AIOutfitGenerator = () => {
             .filter((item) => item?.isWardrobe !== false)
             .slice(0, 120)
         : undefined;
+      const localCatalogForSwap = swapEngine === 'stylist6' && swapSourceMode !== 'wardrobe' && liveShopMapped.length > 0
+        ? (liveShopMapped as unknown as Record<string, unknown>[])
+        : undefined;
       const swapped = await requestStylist6SlotSwap({
         outfit: outfit as unknown as Record<string, unknown>,
         targetSlot,
         context: swapContext,
         excludedIds,
         engine: swapEngine,
+        signal: controller.signal,
         ...(localWardrobeForSwap ? { wardrobeItems: localWardrobeForSwap } : {}),
+        ...(localCatalogForSwap ? { catalogRows: localCatalogForSwap } : {}),
       });
-      if (!isMounted.current) return;
+      if (!isMounted.current || controller.signal.aborted) return;
 
       const updatedRaw = swapped.outfit as Record<string, unknown>;
       const updatedItems = Array.isArray(updatedRaw.items)
@@ -1030,6 +1232,14 @@ const AIOutfitGenerator = () => {
         lastSwappedFromSku: swapped.previousItemId,
       };
 
+      // Honest budget check on the swapped look (real FX only, never guessed).
+      const budgetCheck = checkSwappedOutfitBudget({
+        items: updatedItems,
+        catalog: liveShopMapped,
+        budget: resultBudget,
+        displayRates,
+      });
+
       setSwapUndoMap((prev) => ({
         ...prev,
         [outfit.id]: {
@@ -1044,10 +1254,20 @@ const AIOutfitGenerator = () => {
           [outfit.id]: [...new Set([...(prev[outfit.id] || []), swapped.previousItemId as string])],
         }));
       }
-      setOutfits((current) => current.map((look, i) => (i === outfitIndex ? updatedOutfit : look)));
+      if (budgetCheck.overBudget) {
+        setSwapBudgetWarnByLook((prev) => ({
+          ...prev,
+          [outfit.id]: { cap: budgetCheck.capLabel || '' },
+        }));
+      }
+      setOutfits((current) => current.map((look) => (
+        look.id === outfit.id && look.generationRequestId === outfit.generationRequestId
+          ? updatedOutfit
+          : look
+      )));
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
     } catch {
-      if (isMounted.current) {
+      if (isMounted.current && !controller.signal.aborted) {
         setSwapErrorByLook((prev) => ({
           ...prev,
           [outfit.id]: t('outfitMaker.swapFailed', {
@@ -1056,25 +1276,32 @@ const AIOutfitGenerator = () => {
         }));
       }
     } finally {
-      if (isMounted.current) setSwappingSlotKey(null);
+      if (swapAbortRef.current === controller) swapAbortRef.current = null;
+      if (isMounted.current) setSwappingSlotKey((current) => (current === swapKey ? null : current));
     }
   };
 
-  const handleUndoSlotSwap = (outfitId: string, outfitIndex: number) => {
+  const handleUndoSlotSwap = (outfitId: string) => {
     const undo = swapUndoMap[outfitId];
     if (!undo) return;
-    setOutfits((current) => current.map((look, i) => (i === outfitIndex ? undo.previousOutfit : look)));
+    setOutfits((current) => current.map((look) => (
+      look.id === outfitId && look.generationRequestId === undo.previousOutfit.generationRequestId
+        ? undo.previousOutfit
+        : look
+    )));
     setSwapUndoMap((prev) => {
       const next = { ...prev };
       delete next[outfitId];
       return next;
     });
-    setSwapErrorByLook((prev) => {
-      if (!prev[outfitId]) return prev;
-      const next = { ...prev };
-      delete next[outfitId];
-      return next;
-    });
+    for (const setter of [setSwapErrorByLook, setSwapBudgetWarnByLook] as const) {
+      (setter as React.Dispatch<React.SetStateAction<Record<string, any>>>)((prev) => {
+        if (!prev[outfitId]) return prev;
+        const next = { ...prev };
+        delete next[outfitId];
+        return next;
+      });
+    }
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
   };
 
@@ -1122,8 +1349,78 @@ const AIOutfitGenerator = () => {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [quizStyleDefault]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoadingState] = useState(false);
   const [outfits, setOutfits] = useState<GeneratedOutfit[]>([]);
+  const [acknowledgedOutfits, setAcknowledgedOutfits] = useState<GeneratedOutfit[] | null>(null);
+  const hadLoadingBeforeOutfitsRef = React.useRef(false);
+  const reducedMotion = useReducedMotion() ?? false;
+
+  const setLoading = useCallback((next: boolean) => {
+    if (next) {
+      hadLoadingBeforeOutfitsRef.current = true;
+      setAcknowledgedOutfits(null);
+    }
+    setLoadingState(next);
+  }, []);
+
+  useEffect(() => {
+    if (loading) {
+      hadLoadingBeforeOutfitsRef.current = true;
+      setAcknowledgedOutfits(null);
+    } else if (outfits.length === 0) {
+      setAcknowledgedOutfits(null);
+    }
+  }, [loading, outfits.length]);
+
+  const candidateRevealPreviews = useMemo(
+    () =>
+      outfits.length > 0 &&
+      hadLoadingBeforeOutfitsRef.current &&
+      acknowledgedOutfits !== outfits &&
+      !reducedMotion
+        ? extractResolvedOutfitPreviews(outfits as any)
+        : undefined,
+    [acknowledgedOutfits, outfits, reducedMotion],
+  );
+
+  const isRevealingOutfits = Boolean(candidateRevealPreviews && candidateRevealPreviews.length > 0);
+  const resolvedRevealPreviews = isRevealingOutfits ? candidateRevealPreviews : undefined;
+
+  useEffect(() => {
+    if (!isRevealingOutfits) return;
+    const timer = setTimeout(() => {
+      hadLoadingBeforeOutfitsRef.current = false;
+      setAcknowledgedOutfits(outfits);
+    }, 1050);
+    return () => clearTimeout(timer);
+  }, [isRevealingOutfits, outfits]);
+
+  const makerPhase = resolveMakerScreenPhase({
+    loading,
+    outfitsCount: outfits.length,
+    isRevealingOutfits,
+  });
+
+  // Results-screen state belongs to exactly one deck. Reset (and abort any
+  // in-flight swap) whenever the deck is cleared or a new request replaces it.
+  const deckIsEmpty = outfits.length === 0;
+  const deckRequestId = outfits[0]?.generationRequestId;
+  useEffect(() => {
+    swapAbortRef.current?.abort();
+    swapAbortRef.current = null;
+    setSwappingSlotKey(null);
+    setSwapUndoMap({});
+    setSwapExcludedByLook({});
+    setSwapErrorByLook({});
+    setSwapBudgetWarnByLook({});
+    setExpandedNoteIds({});
+    setInspectedItem(null);
+    // The partial-deck note is published together with a new deck, so only
+    // clear it when the deck is emptied.
+    if (deckIsEmpty) setInventoryNote(null);
+  }, [deckIsEmpty, deckRequestId]);
+  useEffect(() => () => { swapAbortRef.current?.abort(); }, []);
+
   // Switching languages re-renders static labels via t(), but stored result
   // copy (descriptions, tips) was localized at generation time. Re-derive it
   // from the stored garments so the result screen refreshes without a new
@@ -1237,17 +1534,122 @@ const AIOutfitGenerator = () => {
     if (planningDate) setCalendarDate(planningDate);
   }, [planningDateKey]);
 
+  // Planned-state for the Calendar button: re-read stored day logs when the
+  // results screen appears and every time the calendar picker closes.
+  useEffect(() => {
+    if (makerPhase !== 'results' || calendarVisible) return;
+    let active = true;
+    void (async () => {
+      try {
+        const logs = await readCalendarLogs();
+        if (!active) return;
+        const today = localDateKey(new Date());
+        const next: Record<string, string> = {};
+        for (const [dateKey, log] of Object.entries(logs || {})) {
+          if (dateKey < today) continue;
+          const comboKey = outfitComboKey(((log as any)?.items || []) as any[]);
+          if (comboKey && (!next[comboKey] || dateKey < next[comboKey])) next[comboKey] = dateKey;
+        }
+        setPlannedDateByCombo(next);
+      } catch {
+        // Planned badge is best-effort; the calendar itself stays authoritative.
+      }
+    })();
+    return () => { active = false; };
+  }, [makerPhase, calendarVisible]);
+
   const D = useDesignTokens();
 
   // Wardrobe Items State
   const [wardrobeItems, setWardrobeItems] = useState<any[]>([]);
 
   // Use the live catalog from Supabase (all sources: Zara + Massimo Dutti)
-  const { items: liveShopCatalog, loading: shopCatalogLoading, error: shopCatalogError } = useShopCatalog({
+  const {
+    items: liveShopCatalog,
+    loading: shopCatalogLoading,
+    error: shopCatalogError,
+    hasMore: shopCatalogHasMore,
+  } = useShopCatalog({
     enabled: true,
     source: 'all',
     discovery: true,
   });
+
+  const [totalCatalogCount, setTotalCatalogCount] = useState<number | null>(() => {
+    if (
+      cachedActiveShopCatalogCount &&
+      Date.now() - cachedActiveShopCatalogCount.fetchedAt < SHOP_CATALOG_COUNT_CACHE_TTL_MS
+    ) {
+      return cachedActiveShopCatalogCount.value;
+    }
+    return null;
+  });
+
+  useEffect(() => {
+    if (currentSource !== 'shop') return;
+    if (
+      cachedActiveShopCatalogCount &&
+      Date.now() - cachedActiveShopCatalogCount.fetchedAt < SHOP_CATALOG_COUNT_CACHE_TTL_MS
+    ) {
+      setTotalCatalogCount(cachedActiveShopCatalogCount.value);
+      return;
+    }
+    let active = true;
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = controller
+      ? setTimeout(() => {
+          try {
+            controller.abort();
+          } catch {
+            // no-op
+          }
+        }, 10000)
+      : null;
+
+    const fetchCatalogCount = async () => {
+      try {
+        const table = supabase?.from?.('shop_catalog');
+        if (!table || typeof table.select !== 'function') return;
+        const selected = table.select('id', { count: 'exact', head: true });
+        if (!selected || typeof selected.eq !== 'function') return;
+        let query = selected.eq('is_active', true);
+        if (
+          controller &&
+          query &&
+          typeof (query as { abortSignal?: (signal: AbortSignal) => unknown }).abortSignal === 'function'
+        ) {
+          query = (query as { abortSignal: (signal: AbortSignal) => typeof query }).abortSignal(
+            controller.signal,
+          );
+        }
+        const res = await query;
+        if (!active || !res || res.error) return;
+        if (
+          typeof res.count === 'number' &&
+          Number.isFinite(res.count) &&
+          Number.isInteger(res.count) &&
+          res.count > 0
+        ) {
+          cachedActiveShopCatalogCount = { value: res.count, fetchedAt: Date.now() };
+          if (isMounted.current) setTotalCatalogCount(res.count);
+        }
+      } catch {
+        // Best-effort count only; falls back cleanly to liveShopMapped.length + shopCatalogHasMore.
+      } finally {
+        if (timeoutId) clearTimeout(timeoutId);
+      }
+    };
+    void fetchCatalogCount();
+    return () => {
+      active = false;
+      if (timeoutId) clearTimeout(timeoutId);
+      try {
+        controller?.abort();
+      } catch {
+        // no-op
+      }
+    };
+  }, [currentSource]);
 
   // Surface catalog fetch failures in dev logs — an empty live catalog with
   // a hidden error is what silently degrades outfits to static items.
@@ -1269,6 +1671,135 @@ const AIOutfitGenerator = () => {
       .filter((it: any) => hasUsableProductName(it.name, it.id)),
     [liveShopCatalog],
   );
+
+  const thinkingAnchorProp = useMemo(() => {
+    if (!baseItemId && !baseItem) return undefined;
+    const anchorSource = baseItem
+      || (baseItemId
+        ? (wardrobeItems as any[]).find((it) => String(it?.id) === String(baseItemId))
+          || (useWardrobeStore.getState().items as any[]).find((it) => String(it?.id) === String(baseItemId))
+        : undefined);
+    const id = String(anchorSource?.id || baseItemId || '');
+    if (!id) return undefined;
+    const rawImage = anchorSource?.imageUrl ?? (anchorSource as any)?.image;
+    const image = usableProductImageUri(rawImage);
+    return {
+      id,
+      name: anchorSource?.name || (anchorSource as any)?.type || (anchorSource as any)?.subCategory,
+      macroCategory: anchorSource?.macroCategory,
+      ...(image ? { image } : {}),
+    };
+  }, [baseItem, baseItemId, wardrobeItems]);
+
+  const thinkingClothingItems = useMemo(() => {
+    const rawPool = currentSource === 'shop' ? liveShopMapped : (wardrobeItems as any[]);
+    if (!Array.isArray(rawPool) || rawPool.length === 0) return [];
+
+    const buckets: Record<'top' | 'outerwear' | 'bottom' | 'shoes' | 'other', {
+      id: string;
+      image: string;
+      name?: string;
+      type?: string;
+      category?: string;
+      macroCategory?: string;
+    }[]> = {
+      top: [],
+      outerwear: [],
+      bottom: [],
+      shoes: [],
+      other: [],
+    };
+    const seen = new Set<string>();
+
+    for (const item of rawPool) {
+      if (!item) continue;
+      const uri = usableProductImageUri((item as any).image ?? (item as any).imageUrl);
+      if (!uri || seen.has(uri)) continue;
+      seen.add(uri);
+      const entry = {
+        id: String((item as any).id || uri),
+        image: uri,
+        name: (item as any).name,
+        type: (item as any).type ?? (item as any).subCategory,
+        category: (item as any).category,
+        macroCategory: (item as any).macroCategory,
+      };
+      const macro = String((item as any).macroCategory || '').trim().toLowerCase();
+      if (macro === 'top' || macro === 'outerwear' || macro === 'bottom' || macro === 'shoes') {
+        buckets[macro].push(entry);
+      } else {
+        const text = `${entry.type || ''} ${entry.category || ''} ${entry.name || ''}`.toLowerCase();
+        if (/\b(?:(?:shoe|sneaker|boot|loafer|sandal|trainer|heel|mule|slipper|oxford)s?|derby|derbies|footwear)\b/.test(text)) {
+          buckets.shoes.push(entry);
+        } else if (/\b(?:(?:pant|trouser|jean|chino|short|skirt|bottom|jogger|legging)s?|lower[_\s-]?body)\b/.test(text)) {
+          buckets.bottom.push(entry);
+        } else if (/\b(?:(?:jacket|coat|blazer|cardigan|sweater|knit|hoodie|vest|bomber|parka|overcoat|pullover|layer)s?|trench(?:es)?|outerwear)\b/.test(text)) {
+          buckets.outerwear.push(entry);
+        } else if (/\b(?:(?:shirt|tee|t-shirt|polo|blouse|top|henley|camisole)s?|upper[_\s-]?body)\b/.test(text)) {
+          buckets.top.push(entry);
+        } else {
+          buckets.other.push(entry);
+        }
+      }
+    }
+
+    const isSupabaseStorage = (uri: string) => /supabase\.co\/storage/i.test(uri);
+    const order = ['top', 'outerwear', 'bottom', 'shoes', 'other'] as const;
+    for (const slot of order) {
+      buckets[slot].sort(
+        (a, b) => Number(isSupabaseStorage(b.image)) - Number(isSupabaseStorage(a.image)),
+      );
+    }
+
+    const interleaved: typeof buckets.top = [];
+    let round = 0;
+    while (interleaved.length < 36) {
+      let pushed = false;
+      for (const slot of order) {
+        if (round < buckets[slot].length) {
+          interleaved.push(buckets[slot][round]);
+          pushed = true;
+          if (interleaved.length >= 36) break;
+        }
+      }
+      if (!pushed) break;
+      round += 1;
+    }
+    return interleaved;
+  }, [currentSource, liveShopMapped, wardrobeItems]);
+
+  useEffect(() => {
+    if (loading) return;
+    const candidateUris = [
+      ...(thinkingAnchorProp?.image ? [thinkingAnchorProp.image] : []),
+      ...thinkingClothingItems.map((it) => it.image),
+    ]
+      .filter((uri): uri is string => Boolean(uri) && /^https?:\/\//i.test(uri))
+      .slice(0, 24);
+    if (candidateUris.length === 0) return;
+
+    const headerUris: string[] = [];
+    const plainUris: string[] = [];
+    for (const uri of candidateUris) {
+      const source = productImageLoadSource(uri);
+      if (source.headers) {
+        headerUris.push(uri);
+      } else {
+        plainUris.push(uri);
+      }
+    }
+    if (headerUris.length > 0) {
+      Promise.resolve(
+        ExpoImage.prefetch(headerUris, {
+          cachePolicy: 'memory-disk',
+          headers: { Accept: 'image/jpeg' },
+        }),
+      ).catch(() => {});
+    }
+    if (plainUris.length > 0) {
+      Promise.resolve(ExpoImage.prefetch(plainUris, 'memory-disk')).catch(() => {});
+    }
+  }, [loading, thinkingAnchorProp, thinkingClothingItems]);
 
   // Prevent setState after unmount
   const isMounted = React.useRef(true);
@@ -1651,16 +2182,65 @@ const AIOutfitGenerator = () => {
     Alert.alert(t('outfitMaker.saved'), t('outfitMaker.outfitSavedCloset'));
   };
 
-  const handleSaveOutfitPress = (outfit: GeneratedOutfit) => {
+  const openCollectionPickerFor = (outfit: GeneratedOutfit) => {
     setPendingSaveOutfit(outfit);
     setCollectionPickerVisible(true);
   };
 
-  const handleCollectionSelect = (collectionId: string) => {
+  const handleSaveOutfitPress = (outfit: GeneratedOutfit) => {
+    // A look that is already saved must not be duplicated by a stray tap;
+    // offer the explicit "another collection" path instead.
+    if (savedComboKeys.has(outfitComboKey(outfit.items))) {
+      Alert.alert(
+        t('outfitMaker.alreadySavedTitle', 'Already saved'),
+        t('outfitMaker.alreadySavedBody', 'This outfit is already in your closet. Save it to another collection?'),
+        [
+          { text: t('common.cancel'), style: 'cancel' },
+          {
+            text: t('outfitMaker.saveAnotherCollection', 'Choose collection'),
+            onPress: () => openCollectionPickerFor(outfit),
+          },
+        ],
+      );
+      return;
+    }
+    openCollectionPickerFor(outfit);
+  };
+
+  const handleCollectionSelect = async (collectionId: string) => {
     setCollectionPickerVisible(false);
-    if (pendingSaveOutfit) {
-      saveOutfitToCloset(pendingSaveOutfit, collectionId);
-      setPendingSaveOutfit(null);
+    const outfit = pendingSaveOutfit;
+    setPendingSaveOutfit(null);
+    if (!outfit) return;
+    const lookKey = outfitComboKey(outfit.items);
+    // Synchronous guard: two quick taps must never start two saves.
+    if (savingLookRef.current) return;
+    savingLookRef.current = lookKey;
+    setSavingLookKey(lookKey);
+    try {
+      await saveOutfitToCloset(outfit, collectionId);
+    } finally {
+      savingLookRef.current = null;
+      if (isMounted.current) setSavingLookKey(null);
+    }
+  };
+
+  const openStoreUrl = async (url: string) => {
+    if (!isSafeHttpUrl(url)) {
+      Alert.alert(
+        t('outfitMaker.storeOpenErrorTitle', 'Could not open store'),
+        t('outfitMaker.storeOpenErrorMessage', 'Please try again or open the product in your browser.'),
+      );
+      return;
+    }
+    try {
+      await Linking.openURL(url);
+    } catch (error) {
+      console.warn('[stylist-buy] Could not open destination', error);
+      Alert.alert(
+        t('outfitMaker.storeOpenErrorTitle', 'Could not open store'),
+        t('outfitMaker.storeOpenErrorMessage', 'Please try again or open the product in your browser.'),
+      );
     }
   };
 
@@ -1750,14 +2330,6 @@ const AIOutfitGenerator = () => {
     setCalendarDate(planningDate ?? new Date());
     setCalendarVisible(true);
   };
-
-  const buildEffectivePrompt = useCallback(() => {
-    const occasionLabel = OCCASION_PRESETS.find((o) => o.id === selectedOccasion)?.label;
-    const trimmed = userPrompt.trim();
-    if (occasionLabel && trimmed) return `${occasionLabel}: ${trimmed}`;
-    if (occasionLabel) return occasionLabel;
-    return trimmed;
-  }, [selectedOccasion, userPrompt]);
 
   // ── iOS grouped checkmark row (shared by source / occasion / style) ──
   const renderCheckRow = (
@@ -2634,6 +3206,15 @@ const AIOutfitGenerator = () => {
           setLastEngineVersion(String(data.generationVersion || 'unknown'));
           setLastEngineDetail(stylist6VisualDiagnostic(data) || (data?.diagnostics?.visualVerdict ? `visual ${String(data.diagnostics.visualVerdict)}` : (s6Active ? 'local bridge' : null)));
           setOutfits(shownOutfits);
+          // Honest partial-deck explanation (published with the validated deck).
+          const partialNoteText = shownOutfits.length > 0 && shownOutfits.length < 3
+            ? (s6VerifiedPartial
+                ? t('outfitMaker.visualApprovedPartial', { count: shownOutfits.length })
+                : data?.inventoryReason === 'distinct_editorial_inventory_limited'
+                  ? t('outfitMaker.distinctInventoryLimited')
+                  : null)
+            : null;
+          setInventoryNote(partialNoteText);
           // History persistence must not turn already rendered success into
           // an error (or charge a use for a screen cleared by a cache failure).
           try { await recordDisplayedDeck(shownOutfits, scope, requestId); }
@@ -2685,7 +3266,396 @@ const AIOutfitGenerator = () => {
     }
   };
 
-  if (outfits.length > 0) {
+  if (makerPhase === 'results') {
+    const resultsStyleLabel = getAiStyleLabel(outfits[0]?.stylingStyle || selectedStyle, t);
+    const resultsOccasionLabel = selectedOccasion ? getOccasionLabel(selectedOccasion, t) : undefined;
+    const resultsSourceLabel = currentSource === 'shop'
+      ? t('outfitMaker.newClothing', { defaultValue: 'New clothing' })
+      : t('outfitMaker.fromWardrobe', { defaultValue: 'From wardrobe' });
+    const resultsTemp = outfits.find((look) => look.weather?.temp != null)?.weather?.temp;
+    const resultsContextLine = [
+      resultsStyleLabel,
+      resultsOccasionLabel,
+      resultsSourceLabel,
+      resultsTemp != null ? `${resultsTemp}°C` : undefined,
+      t('outfitMaker.looksCount', { count: outfits.length, defaultValue: '{{count}} looks' }),
+    ].filter(Boolean).join(' · ');
+    const quickDates = [
+      { offset: 0, label: t('outfitMaker.today', 'Today') },
+      { offset: 1, label: t('outfitMaker.tomorrow', 'Tomorrow') },
+      { offset: 2, label: t('outfitMaker.inTwoDays', 'In 2 days') },
+    ].map((entry) => {
+      const date = new Date();
+      date.setHours(12, 0, 0, 0);
+      date.setDate(date.getDate() + entry.offset);
+      return { ...entry, date, active: localDateKey(date) === localDateKey(calendarDate) };
+    });
+    const modalBottomPad = Math.max(insets.bottom, 12) + 16;
+
+    const renderLookCard = (outfit: GeneratedOutfit, index: number) => {
+      const isStylist6Look = isStylist6CloudVersion(outfit.engineVersion)
+        || isStylist6DevVersion(outfit.engineVersion);
+      const canSwapLook = isStylist6Look && (
+        isStylist6DevVersion(outfit.engineVersion)
+          ? STYLIST6_DEV_ENABLED
+          : STYLIST6_CLOUD_ENABLED
+      );
+      const activeSwapSlot = swappingSlotKey?.startsWith(`${outfit.id}:`)
+        ? swappingSlotKey.slice(outfit.id.length + 1)
+        : null;
+      const undoEntry = swapUndoMap[outfit.id];
+      const swapError = swapErrorByLook[outfit.id];
+      const budgetWarn = swapBudgetWarnByLook[outfit.id];
+
+      const total = outfitTotalDisplay(outfit.items as any[], liveShopMapped, displayRates, resultBudget);
+      const mixedSubtotals = !total && mixedCurrencyPriced(outfit.items as any[], liveShopMapped)
+        ? outfitCurrencySubtotals(outfit.items as any[], liveShopMapped)
+        : [];
+      const priceText = total
+        ? total.label
+        : mixedSubtotals.length >= 2
+          ? mixedSubtotals.map(({ currency, price }) => formatMoney(price, currency)).join(' + ')
+          : null;
+      const showReferenceRate = Boolean(total?.converted && total.referenceDate);
+      const showAvailabilityHint = hasAnyOfferCaveat(outfit.items as any[]);
+      const showFeedback = canRecordLookFeedback(outfit);
+
+      const feedbackKey = `${outfit.generationRequestId}:${outfit.id}`;
+      const activeRating = lookRatings[feedbackKey];
+      const selectedTags = lookFeedbackTags[feedbackKey] || [];
+      const feedbackBusy = Boolean(feedbackPendingKeys[feedbackKey]);
+      const feedbackChips = activeRating === -1
+        ? filterDislikeFeedbackChips(DISLIKE_FEEDBACK_CHIPS, outfit.items as any[])
+        : activeRating === 1
+          ? LIKE_FEEDBACK_CHIPS
+          : [];
+      const shoesItem = (outfit.items as OutfitItem[]).find((item) =>
+        canonicalizeMacroCategory(item.macroCategory || item.type || '') === 'shoes');
+      const shoesLocked = Boolean(shoesItem && baseItemId && String(shoesItem.id) === String(baseItemId));
+      const showSwapShoesCta = Boolean(
+        canSwapLook && shoesItem && !shoesLocked && selectedTags.includes('wrong_shoes'));
+
+      const comboKey = outfitComboKey(outfit.items);
+      const isSaved = savedComboKeys.has(comboKey);
+      const isSaving = savingLookKey === comboKey;
+      let calendarComboKey = '';
+      try {
+        calendarComboKey = outfitComboKey(
+          stylistCalendarItems(outfit.items, outfit.compositionProtocol) as any[]);
+      } catch {
+        calendarComboKey = '';
+      }
+      const plannedDateKey = calendarComboKey ? plannedDateByCombo[calendarComboKey] : undefined;
+      const plannedDate = plannedDateKey ? parseCalendarDate(plannedDateKey) : undefined;
+
+      const directionId = outfit.direction?.id;
+      const directionSubtitle = directionId
+        ? t(`outfitMaker.direction_${directionId}`, { defaultValue: '' })
+        : '';
+      const noteTips = Array.isArray(outfit.stylingTipsList) && outfit.stylingTipsList.length > 0
+        ? outfit.stylingTipsList
+        : outfit.stylingTips ? [outfit.stylingTips] : undefined;
+
+      return (
+        <View key={outfit.id} testID={`stylistResult-${index}`} style={styles.lookCard}>
+          <View style={styles.lookCardHeader}>
+            <View style={styles.lookTitleGroup}>
+              <View style={styles.lookIndexBadge}>
+                <ScaledText style={styles.lookIndexBadgeText}>
+                  {String(index + 1).padStart(2, '0')}
+                </ScaledText>
+              </View>
+              <View style={styles.lookTitleCol}>
+                <ScaledText style={styles.lookConceptTitle} numberOfLines={2}>
+                  {outfit.concept
+                    ? outfitConceptDisplayTitle(outfit.concept.id, outfit.concept.title, outfit.engineVersion)
+                    : t('outfitMaker.lookNumber', { number: index + 1, defaultValue: 'Look {{number}}' })}
+                </ScaledText>
+                {directionSubtitle ? (
+                  <ScaledText style={styles.lookDirectionText} numberOfLines={1}>{directionSubtitle}</ScaledText>
+                ) : null}
+              </View>
+            </View>
+            {outfit.weather ? (
+              <View style={styles.weatherChip}>
+                <Ionicons name="cloud-outline" size={13} color={D.textSecondary} />
+                <ScaledText style={styles.weatherChipText}>{outfit.weather.temp}°C</ScaledText>
+              </View>
+            ) : null}
+          </View>
+
+          <OutfitSlotGrid
+            items={outfit.items}
+            weather={outfit.weather}
+            priceCatalog={liveShopMapped}
+            showBuyButtons={currentSource === 'shop'}
+            canSwapItems={canSwapLook}
+            lockedItemId={baseItemId}
+            swappingSlot={activeSwapSlot}
+            onSwapSlot={canSwapLook
+              ? (slot, item) => void handleSlotSwap(outfit, index, slot, item)
+              : undefined}
+            onInspectItem={(payload) => setInspectedItem({ ...payload, outfitId: outfit.id })}
+          />
+          {undoEntry ? (
+            <View testID={`stylistSwapUndoBanner-${index}`} style={styles.swapStatusBanner}>
+              <Ionicons name="checkmark-circle-outline" size={15} color={D.accent} />
+              <ScaledText style={styles.swapStatusText} numberOfLines={2}>
+                {t('outfitMaker.swappedPiece', {
+                  defaultValue: 'Swapped {{slot}}',
+                  slot: localizedSlotLabel(undoEntry.swappedSlot, t),
+                })}
+              </ScaledText>
+              <TouchableOpacity
+                testID={`stylistSwapUndo-${index}`}
+                accessibilityRole="button"
+                onPress={() => handleUndoSlotSwap(outfit.id)}
+                style={styles.swapUndoBtn}
+              >
+                <ScaledText style={styles.swapUndoBtnText}>
+                  {t('common.undo', { defaultValue: 'Undo' })}
+                </ScaledText>
+              </TouchableOpacity>
+            </View>
+          ) : null}
+          {budgetWarn ? (
+            <View testID={`stylistSwapBudgetWarn-${index}`} style={styles.swapBudgetBanner}>
+              <Ionicons name="warning-outline" size={15} color="#B45309" />
+              <ScaledText style={styles.swapBudgetText} numberOfLines={3}>
+                {t('outfitMaker.swapOverBudgetNote', {
+                  defaultValue: 'After swapping, this look exceeds your {{cap}} budget.',
+                  cap: budgetWarn.cap,
+                })}
+              </ScaledText>
+              {undoEntry ? (
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  onPress={() => handleUndoSlotSwap(outfit.id)}
+                  style={styles.swapUndoBtn}
+                >
+                  <ScaledText style={styles.swapUndoBtnText}>
+                    {t('common.undo', { defaultValue: 'Undo' })}
+                  </ScaledText>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          ) : null}
+          {swapError ? (
+            <View testID={`stylistSwapError-${index}`} style={styles.swapErrorBanner}>
+              <Ionicons name="alert-circle-outline" size={14} color="#B91C1C" />
+              <ScaledText style={styles.swapErrorText}>{swapError}</ScaledText>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel={t('outfitMaker.dismiss', 'Dismiss')}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                onPress={() => setSwapErrorByLook((prev) => {
+                  const next = { ...prev };
+                  delete next[outfit.id];
+                  return next;
+                })}
+              >
+                <Ionicons name="close" size={15} color="#991B1B" />
+              </TouchableOpacity>
+            </View>
+          ) : null}
+
+          <OutfitStylistNotes
+            testID={`stylistNotes-${index}`}
+            summary={outfit.stylistNote || outfit.description}
+            whyItFlattersYou={outfit.whyItFlattersYou}
+            colorStory={outfit.colorStory}
+            silhouetteFormula={outfit.silhouetteFormula}
+            tips={noteTips}
+            expanded={Boolean(expandedNoteIds[outfit.id])}
+            onToggle={() => setExpandedNoteIds((prev) => ({ ...prev, [outfit.id]: !prev[outfit.id] }))}
+          />
+
+          {priceText || showFeedback ? (
+            <View style={styles.cardMetaSection}>
+              <View style={styles.cardMetaRow}>
+                <View style={styles.cardTotalCol}>
+                  {priceText ? (
+                    <>
+                      <ScaledText style={styles.priceRowLabel}>{t('outfitMaker.outfitTotal')}</ScaledText>
+                      <ScaledText style={styles.priceRowValue} minScale={0.75} numberOfLines={1}>
+                        {priceText}
+                      </ScaledText>
+                      {showReferenceRate ? (
+                        <ScaledText style={styles.priceFootnote} numberOfLines={1} minScale={0.8}>
+                          {t('outfitMaker.referenceRate', { date: total?.referenceDate })}
+                        </ScaledText>
+                      ) : null}
+                      {showAvailabilityHint ? (
+                        <ScaledText style={styles.priceFootnote} numberOfLines={1} minScale={0.8}>
+                          {t('outfitMaker.storeAvailabilityHint', 'Check final price & size at store')}
+                        </ScaledText>
+                      ) : null}
+                    </>
+                  ) : null}
+                </View>
+                {showFeedback ? (
+                  <View testID={`stylistTasteFeedback-${index}`} style={styles.feedbackThumbGroup}>
+                    {activeRating ? (
+                      <Ionicons name="checkmark-circle" size={16} color="#059669" />
+                    ) : null}
+                    {([1, -1] as const).map((rating) => {
+                      const isSelected = activeRating === rating;
+                      return (
+                        <TouchableOpacity
+                          key={rating}
+                          testID={`stylistTaste-${rating === 1 ? 'like' : 'dislike'}-${index}`}
+                          accessibilityRole="button"
+                          accessibilityLabel={t(rating === 1 ? 'outfitMaker.feedbackLike' : 'outfitMaker.feedbackDislike')}
+                          accessibilityState={{
+                            selected: isSelected,
+                            disabled: feedbackBusy,
+                          }}
+                          disabled={feedbackBusy}
+                          onPress={() => void submitLookFeedback(outfit, rating)}
+                          style={[
+                            styles.feedbackThumbBtn,
+                            isSelected && (rating === 1 ? styles.feedbackThumbLikeActive : styles.feedbackThumbDislikeActive),
+                            feedbackBusy ? { opacity: 0.5 } : null,
+                          ]}
+                        >
+                          <Ionicons
+                            name={
+                              rating === 1
+                                ? (isSelected ? 'thumbs-up' : 'thumbs-up-outline')
+                                : (isSelected ? 'thumbs-down' : 'thumbs-down-outline')
+                            }
+                            size={18}
+                            color={
+                              isSelected
+                                ? (rating === 1 ? '#059669' : '#0A1931')
+                                : D.textSecondary
+                            }
+                          />
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                ) : null}
+              </View>
+              {showFeedback && feedbackChips.length > 0 ? (
+                <View testID={`stylistFeedbackChips-${index}`} style={styles.feedbackChipsRow}>
+                  {feedbackChips.map((chip) => {
+                    const selected = selectedTags.includes(chip.id);
+                    return (
+                      <TouchableOpacity
+                        key={chip.id}
+                        testID={`stylistFeedbackChip-${chip.id}-${index}`}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected, disabled: feedbackBusy }}
+                        disabled={feedbackBusy}
+                        activeOpacity={0.75}
+                        onPress={() => void toggleLookFeedbackChip(outfit, activeRating, chip)}
+                        style={[
+                          styles.feedbackChip,
+                          selected ? styles.feedbackChipSelected : null,
+                        ]}
+                      >
+                        <ScaledText
+                          style={[
+                            styles.feedbackChipText,
+                            selected ? styles.feedbackChipTextSelected : null,
+                          ]}
+                        >
+                          {t(chip.labelKey, { defaultValue: chip.defaultLabel })}
+                        </ScaledText>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              ) : null}
+              {showSwapShoesCta && shoesItem ? (
+                <TouchableOpacity
+                  testID={`stylistSwapShoesCta-${index}`}
+                  accessibilityRole="button"
+                  activeOpacity={0.8}
+                  disabled={Boolean(swappingSlotKey)}
+                  onPress={() => void handleSlotSwap(outfit, index, 'shoes', shoesItem)}
+                  style={[styles.swapShoesCta, swappingSlotKey ? { opacity: 0.55 } : null]}
+                >
+                  <Ionicons name="swap-horizontal-outline" size={15} color="#FFFFFF" />
+                  <ScaledText style={styles.swapShoesCtaText} numberOfLines={1} minScale={0.8}>
+                    {t('outfitMaker.swapWrongShoesCta', 'Swap shoes')}
+                  </ScaledText>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          ) : null}
+
+          <View style={styles.actionRow}>
+            <TouchableOpacity
+              testID={`stylistCalendar-${index}`}
+              activeOpacity={0.85}
+              style={[styles.primaryAction, plannedDate ? styles.primaryActionPlanned : null]}
+              onPress={() => openCalendarForOutfit(outfit)}
+              accessibilityRole="button"
+              accessibilityLabel={plannedDate
+                ? `${t('outfitMaker.plannedShort', 'Planned')} ${formatLocalizedPlanningDate(plannedDate, i18n.language)}`
+                : planningDate
+                  ? t('outfitMaker.planForDate', {
+                      defaultValue: 'Plan for {{date}}',
+                      date: formatLocalizedPlanningDate(planningDate, i18n.language),
+                    })
+                  : t('outfitMaker.addToCalendar')}
+            >
+              {plannedDate ? null : (
+                <LinearGradient colors={[D.accent, '#4F6FF7']} style={StyleSheet.absoluteFill} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} />
+              )}
+              <Ionicons
+                name={plannedDate ? 'checkmark-circle' : 'calendar-outline'}
+                size={17}
+                color={plannedDate ? '#047857' : '#FFFFFF'}
+              />
+              <ScaledText
+                style={[styles.primaryActionText, plannedDate ? styles.primaryActionTextPlanned : null]}
+                numberOfLines={1}
+                minScale={0.7}
+              >
+                {plannedDate
+                  ? t('outfitMaker.plannedShort', 'Planned')
+                  : t('outfitMaker.calendarShort', 'Calendar')}
+              </ScaledText>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              testID={`stylistSave-${index}`}
+              activeOpacity={0.85}
+              disabled={isSaving}
+              style={[styles.secondaryAction, isSaved ? styles.secondaryActionSaved : null, isSaving ? { opacity: 0.6 } : null]}
+              onPress={() => handleSaveOutfitPress(outfit)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: isSaved, disabled: isSaving }}
+              accessibilityLabel={planningDate
+                ? t('outfitMaker.saveAndConnectTrip', { defaultValue: 'Save + Connect to trip' })
+                : t('outfitMaker.saveOutfit')}
+            >
+              <Ionicons
+                name={isSaved ? 'bookmark' : 'bookmark-outline'}
+                size={17}
+                color={isSaved ? '#2B5CE9' : '#0A1931'}
+              />
+              <ScaledText
+                style={[styles.secondaryActionText, isSaved ? styles.secondaryActionTextSaved : null]}
+                numberOfLines={1}
+                minScale={0.7}
+              >
+                {isSaved
+                  ? t('outfitMaker.savedShort', 'Saved')
+                  : t('outfitMaker.saveShort', 'Save')}
+              </ScaledText>
+            </TouchableOpacity>
+          </View>
+        </View>
+      );
+    };
+
+    const inspected = inspectedItem;
+    const inspectedOutfit = inspected ? outfits.find((look) => look.id === inspected.outfitId) : undefined;
+
     return (
       <View style={styles.container}>
         <LinearGradient colors={D.heroGradient} style={StyleSheet.absoluteFill} />
@@ -2717,7 +3687,7 @@ const AIOutfitGenerator = () => {
                   <ScaledText style={styles.planningTitle} minScale={0.65}>
                     {t('outfitMaker.planningFor', {
                       defaultValue: 'Planning for {{date}}',
-                      date: formatPlanningDate(planningDate),
+                      date: formatLocalizedPlanningDate(planningDate, i18n.language),
                     })}
                   </ScaledText>
                   <ScaledText style={styles.planningSubtitle} minScale={0.65}>
@@ -2729,22 +3699,26 @@ const AIOutfitGenerator = () => {
               </View>
             </View>
           )}
-          {resultBudget && (
-            <View testID="activeBudgetStatus" style={styles.budgetPillWrap}>
-              <View
-                style={styles.budgetPill}
-                accessibilityLabel={t('outfitMaker.activeBudget', {
-                  defaultValue: 'Active budget: {{amount}}. Every shown look is checked against this cap.',
-                  amount: formatMoney(resultBudget.amount, resultBudget.currency),
-                })}
-              >
-                <Ionicons name="wallet-outline" size={13} color={D.accent} />
-                <ScaledText style={styles.budgetPillText} numberOfLines={1}>
-                  {formatMoney(resultBudget.amount, resultBudget.currency)}
-                </ScaledText>
+
+          <View testID="aiResultsContext" style={styles.contextStrip}>
+            <ScaledText style={styles.contextText} numberOfLines={2}>{resultsContextLine}</ScaledText>
+            {resultBudget && (
+              <View testID="activeBudgetStatus" style={styles.budgetPillWrap}>
+                <View
+                  style={styles.budgetPill}
+                  accessibilityLabel={t('outfitMaker.activeBudget', {
+                    defaultValue: 'Active budget: {{amount}}. Every shown look is checked against this cap.',
+                    amount: formatMoney(resultBudget.amount, resultBudget.currency),
+                  })}
+                >
+                  <Ionicons name="wallet-outline" size={13} color={D.accent} />
+                  <ScaledText style={styles.budgetPillText} numberOfLines={1}>
+                    {formatMoney(resultBudget.amount, resultBudget.currency)}
+                  </ScaledText>
+                </View>
               </View>
-            </View>
-          )}
+            )}
+          </View>
 
           <ScrollView
             testID="stylistResultsScroll"
@@ -2756,240 +3730,51 @@ const AIOutfitGenerator = () => {
               gap: 18,
             }}
           >
-            {outfits.map((outfit, index) => (
-              <View key={outfit.id} testID={`stylistResult-${index}`} style={styles.lookCard}>
-                <View style={styles.lookCardHeader}>
-                  <View style={styles.lookTitleGroup}>
-                    <View style={styles.lookIndexBadge}>
-                      <ScaledText style={styles.lookIndexBadgeText}>
-                        {String(index + 1).padStart(2, '0')}
-                      </ScaledText>
-                    </View>
-                    <ScaledText style={styles.lookConceptTitle} numberOfLines={2}>
-                      {outfit.concept
-                        ? outfitConceptDisplayTitle(outfit.concept.id, outfit.concept.title, outfit.engineVersion)
-                        : t('outfitMaker.lookNumber', { number: index + 1, defaultValue: 'Look {{number}}' })}
-                    </ScaledText>
-                  </View>
-                  {outfit.weather ? (
-                    <View style={styles.weatherChip}>
-                      <Ionicons name="cloud-outline" size={13} color={D.textSecondary} />
-                      <ScaledText style={styles.weatherChipText}>{outfit.weather.temp}°C</ScaledText>
-                    </View>
-                  ) : null}
-                </View>
-
-                {(() => {
-                  const isStylist6Look = isStylist6CloudVersion(outfit.engineVersion)
-                    || isStylist6DevVersion(outfit.engineVersion);
-                  const canSwapLook = isStylist6Look && (
-                    isStylist6DevVersion(outfit.engineVersion)
-                      ? STYLIST6_DEV_ENABLED
-                      : STYLIST6_CLOUD_ENABLED
-                  );
-                  const activeSwapSlot = swappingSlotKey?.startsWith(`${outfit.id}:`)
-                    ? swappingSlotKey.slice(outfit.id.length + 1)
-                    : null;
-                  const undoEntry = swapUndoMap[outfit.id];
-                  const swapError = swapErrorByLook[outfit.id];
-                  return (
-                    <>
-                      <OutfitSlotGrid
-                        items={outfit.items}
-                        weather={outfit.weather}
-                        priceCatalog={liveShopMapped}
-                        showBuyButtons={currentSource === 'shop'}
-                        canSwapItems={canSwapLook}
-                        lockedItemId={baseItemId}
-                        swappingSlot={activeSwapSlot}
-                        onSwapSlot={canSwapLook
-                          ? (slot, item) => void handleSlotSwap(outfit, index, slot, item)
-                          : undefined}
-                      />
-                      {undoEntry ? (
-                        <View testID={`stylistSwapUndoBanner-${index}`} style={styles.swapStatusBanner}>
-                          <Ionicons name="checkmark-circle-outline" size={15} color={D.accent} />
-                          <ScaledText style={styles.swapStatusText} numberOfLines={1}>
-                            {t('outfitMaker.swappedPiece', {
-                              defaultValue: 'Swapped {{slot}}',
-                              slot: undoEntry.swappedSlot,
-                            })}
-                          </ScaledText>
-                          <TouchableOpacity
-                            testID={`stylistSwapUndo-${index}`}
-                            accessibilityRole="button"
-                            onPress={() => handleUndoSlotSwap(outfit.id, index)}
-                            style={styles.swapUndoBtn}
-                          >
-                            <ScaledText style={styles.swapUndoBtnText}>
-                              {t('common.undo', { defaultValue: 'Undo' })}
-                            </ScaledText>
-                          </TouchableOpacity>
-                        </View>
-                      ) : null}
-                      {swapError ? (
-                        <View testID={`stylistSwapError-${index}`} style={styles.swapErrorBanner}>
-                          <Ionicons name="alert-circle-outline" size={14} color="#B91C1C" />
-                          <ScaledText style={styles.swapErrorText}>{swapError}</ScaledText>
-                        </View>
-                      ) : null}
-                    </>
-                  );
-                })()}
-
-                {(() => {
-                  const total = outfitTotalDisplay(outfit.items as any[], liveShopMapped, displayRates, resultBudget);
-                  const mixedSubtotals = !total && mixedCurrencyPriced(outfit.items as any[], liveShopMapped)
-                    ? outfitCurrencySubtotals(outfit.items as any[], liveShopMapped)
-                    : [];
-                  const priceText = total
-                    ? total.label
-                    : mixedSubtotals.length >= 2
-                      ? mixedSubtotals.map(({ currency, price }) => formatMoney(price, currency)).join(' + ')
-                      : null;
-                  const showFeedback = canRecordLookFeedback(outfit);
-                  if (!priceText && !showFeedback) return null;
-
-                  const feedbackKey = `${outfit.generationRequestId}:${outfit.id}`;
-                  const activeRating = lookRatings[feedbackKey];
-                  const selectedTags = lookFeedbackTags[feedbackKey] || [];
-                  const feedbackChips = activeRating === -1
-                    ? DISLIKE_FEEDBACK_CHIPS
-                    : activeRating === 1
-                      ? LIKE_FEEDBACK_CHIPS
-                      : [];
-
-                  return (
-                    <View style={styles.cardMetaSection}>
-                      <View style={styles.cardMetaRow}>
-                        <View style={styles.cardTotalCol}>
-                          {priceText ? (
-                            <>
-                              <ScaledText style={styles.priceRowLabel}>{t('outfitMaker.outfitTotal')}</ScaledText>
-                              <ScaledText style={styles.priceRowValue} minScale={0.75} numberOfLines={1}>
-                                {priceText}
-                              </ScaledText>
-                            </>
-                          ) : null}
-                        </View>
-                        {showFeedback ? (
-                          <View testID={`stylistTasteFeedback-${index}`} style={styles.feedbackThumbGroup}>
-                            {([1, -1] as const).map((rating) => {
-                              const isSelected = activeRating === rating;
-                              return (
-                                <TouchableOpacity
-                                  key={rating}
-                                  testID={`stylistTaste-${rating === 1 ? 'like' : 'dislike'}-${index}`}
-                                  accessibilityRole="button"
-                                  accessibilityLabel={t(rating === 1 ? 'outfitMaker.feedbackLike' : 'outfitMaker.feedbackDislike')}
-                                  accessibilityState={{
-                                    selected: isSelected,
-                                    disabled: feedbackPending !== null,
-                                  }}
-                                  disabled={feedbackPending !== null}
-                                  onPress={() => void submitLookFeedback(outfit, rating)}
-                                  style={[
-                                    styles.feedbackThumbBtn,
-                                    isSelected && (rating === 1 ? styles.feedbackThumbLikeActive : styles.feedbackThumbDislikeActive),
-                                    feedbackPending ? { opacity: 0.5 } : null,
-                                  ]}
-                                >
-                                  <Ionicons
-                                    name={
-                                      rating === 1
-                                        ? (isSelected ? 'thumbs-up' : 'thumbs-up-outline')
-                                        : (isSelected ? 'thumbs-down' : 'thumbs-down-outline')
-                                    }
-                                    size={18}
-                                    color={
-                                      isSelected
-                                        ? (rating === 1 ? '#059669' : '#0A1931')
-                                        : D.textSecondary
-                                    }
-                                  />
-                                </TouchableOpacity>
-                              );
-                            })}
-                          </View>
-                        ) : null}
-                      </View>
-                      {showFeedback && feedbackChips.length > 0 ? (
-                        <View testID={`stylistFeedbackChips-${index}`} style={styles.feedbackChipsRow}>
-                          {feedbackChips.map((chip) => {
-                            const selected = selectedTags.includes(chip.id);
-                            return (
-                              <TouchableOpacity
-                                key={chip.id}
-                                testID={`stylistFeedbackChip-${chip.id}-${index}`}
-                                accessibilityRole="button"
-                                accessibilityState={{ selected, disabled: feedbackPending !== null }}
-                                disabled={feedbackPending !== null}
-                                activeOpacity={0.75}
-                                onPress={() => void toggleLookFeedbackChip(outfit, activeRating, chip)}
-                                style={[
-                                  styles.feedbackChip,
-                                  selected ? styles.feedbackChipSelected : null,
-                                ]}
-                              >
-                                <ScaledText
-                                  style={[
-                                    styles.feedbackChipText,
-                                    selected ? styles.feedbackChipTextSelected : null,
-                                  ]}
-                                >
-                                  {t(chip.labelKey, { defaultValue: chip.defaultLabel })}
-                                </ScaledText>
-                              </TouchableOpacity>
-                            );
-                          })}
-                        </View>
-                      ) : null}
-                    </View>
-                  );
-                })()}
-
-                <View style={styles.actionRow}>
-                  <TouchableOpacity
-                    activeOpacity={0.85}
-                    style={styles.primaryAction}
-                    onPress={() => openCalendarForOutfit(outfit)}
-                  >
-                    <LinearGradient colors={[D.accent, '#4F6FF7']} style={StyleSheet.absoluteFill} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} />
-                    <Ionicons name="calendar-outline" size={17} color="#FFFFFF" />
-                    <ScaledText style={styles.primaryActionText} minScale={0.65}>
-                      {planningDate
-                        ? t('outfitMaker.planForDate', {
-                            defaultValue: 'Plan for {{date}}',
-                            date: formatPlanningDate(planningDate),
-                          })
-                        : t('outfitMaker.addToCalendar')}
-                    </ScaledText>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    activeOpacity={0.85}
-                    style={styles.secondaryAction}
-                    onPress={() => handleSaveOutfitPress(outfit)}
-                  >
-                    <Ionicons name="bookmark-outline" size={17} color="#0A1931" />
-                    <ScaledText style={styles.secondaryActionText} minScale={0.65}>
-                      {planningDate
-                        ? t('outfitMaker.saveAndConnectTrip', {
-                            defaultValue: 'Save + Connect to trip',
-                          })
-                        : t('outfitMaker.saveOutfit')}
-                    </ScaledText>
-                  </TouchableOpacity>
-                </View>
+            {outfits.length < 3 && inventoryNote ? (
+              <View testID="stylistPartialDeckNote" style={styles.partialBanner}>
+                <Ionicons name="information-circle-outline" size={16} color="#92400E" />
+                <ScaledText style={styles.partialBannerText}>{inventoryNote}</ScaledText>
               </View>
-            ))}
+            ) : null}
+            {outfits.map((outfit, index) => renderLookCard(outfit, index))}
+
+            <View style={styles.resultsFooter}>
+              <TouchableOpacity
+                testID="aiResultsNewLooks"
+                accessibilityRole="button"
+                activeOpacity={0.85}
+                style={styles.footerPrimary}
+                onPress={() => void handleGeneratePress()}
+              >
+                <Ionicons name="sparkles-outline" size={16} color="#FFFFFF" />
+                <ScaledText style={styles.footerPrimaryText} numberOfLines={1} minScale={0.7}>
+                  {t('outfitMaker.generateNewLooks', 'New looks')}
+                </ScaledText>
+              </TouchableOpacity>
+              <TouchableOpacity
+                testID="aiResultsEditFilters"
+                accessibilityRole="button"
+                activeOpacity={0.85}
+                style={styles.footerSecondary}
+                onPress={() => { setOutfits([]); setDevDiagExpanded(false); }}
+              >
+                <Ionicons name="options-outline" size={16} color="#0A1931" />
+                <ScaledText style={styles.footerSecondaryText} numberOfLines={1} minScale={0.7}>
+                  {t('outfitMaker.adjustPreferences', 'Edit filters')}
+                </ScaledText>
+              </TouchableOpacity>
+            </View>
             {__DEV__ && process.env.EXPO_PUBLIC_STYLIST_DIAGNOSTICS === 'true' ? (() => {
               const compactEngineLabel = lastEngineVersion
                 ? (isStylist6DevVersion(lastEngineVersion)
                   ? 'S6 Local'
                   : isStylist6CloudVersion(lastEngineVersion)
                     ? 'S6 Cloud'
-                    : lastEngineVersion)
+                    : /^stylist-6/i.test(lastEngineVersion)
+                      ? 'S6'
+                      : /^stylist-5/i.test(lastEngineVersion)
+                        ? 'S5'
+                        : 'Stylist')
                 : 'Dev';
               const compactVisualTag = lastEngineDetail?.startsWith('NVIDIA_APPLIED')
                 ? 'Visual OK'
@@ -3041,15 +3826,44 @@ const AIOutfitGenerator = () => {
 
         <Modal animationType="slide" transparent visible={calendarVisible} onRequestClose={() => setCalendarVisible(false)}>
           <View style={styles.modalOverlay}>
-            <BlurView intensity={Platform.OS === 'ios' ? 60 : 100} tint="light" style={StyleSheet.absoluteFill} />
-            <View style={styles.modalCard}>
+            <Pressable
+              style={StyleSheet.absoluteFill}
+              onPress={() => setCalendarVisible(false)}
+              accessibilityRole="button"
+              accessibilityLabel={t('common.cancel')}
+            >
+              <BlurView intensity={Platform.OS === 'ios' ? 60 : 100} tint="light" style={StyleSheet.absoluteFill} />
+            </Pressable>
+            <View style={[styles.modalCard, { paddingBottom: modalBottomPad }]}>
+              <View style={styles.modalHandle} />
               <ScaledText style={styles.modalTitle} minScale={0.65}>{t('outfitMaker.saveToCalendar')}</ScaledText>
               <ScaledText style={styles.modalSubtitle} minScale={0.65}>{t('outfitMaker.pickDate')}</ScaledText>
+              <View style={styles.quickDateRow}>
+                {quickDates.map((entry) => (
+                  <TouchableOpacity
+                    key={entry.offset}
+                    testID={`calendarQuickDate-${entry.offset}`}
+                    activeOpacity={0.8}
+                    onPress={() => setCalendarDate(entry.date)}
+                    style={[styles.quickDatePill, entry.active ? styles.quickDatePillActive : null]}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: entry.active }}
+                  >
+                    <ScaledText
+                      style={[styles.quickDatePillText, entry.active ? styles.quickDatePillTextActive : null]}
+                      numberOfLines={1}
+                      minScale={0.75}
+                    >
+                      {entry.label}
+                    </ScaledText>
+                  </TouchableOpacity>
+                ))}
+              </View>
               <View style={styles.datePickerRow}>
                 <TouchableOpacity onPress={() => setCalendarDate(current => shiftCalendarDay(current, -1))}>
                   <Ionicons name="chevron-back" size={24} color={D.textPrimary} />
                 </TouchableOpacity>
-                <ScaledText style={styles.datePickerValue} minScale={0.6}>{calendarDate.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}</ScaledText>
+                <ScaledText style={styles.datePickerValue} minScale={0.6}>{formatLocalizedPlanningDate(calendarDate, i18n.language)}</ScaledText>
                 <TouchableOpacity onPress={() => setCalendarDate(current => shiftCalendarDay(current, 1))}>
                   <Ionicons name="chevron-forward" size={24} color={D.textPrimary} />
                 </TouchableOpacity>
@@ -3073,27 +3887,46 @@ const AIOutfitGenerator = () => {
         {/* Collection Category Picker Modal */}
         <Modal animationType="slide" transparent visible={collectionPickerVisible} onRequestClose={() => setCollectionPickerVisible(false)}>
           <View style={styles.modalOverlay}>
-            <BlurView intensity={Platform.OS === 'ios' ? 60 : 100} tint="light" style={StyleSheet.absoluteFill} />
-            <View style={styles.modalCard}>
+            <Pressable
+              style={StyleSheet.absoluteFill}
+              onPress={() => setCollectionPickerVisible(false)}
+              accessibilityRole="button"
+              accessibilityLabel={t('common.cancel')}
+            >
+              <BlurView intensity={Platform.OS === 'ios' ? 60 : 100} tint="light" style={StyleSheet.absoluteFill} />
+            </Pressable>
+            <View style={[styles.modalCard, { paddingBottom: modalBottomPad }]}>
+              <View style={styles.modalHandle} />
               <ScaledText style={styles.modalTitle} minScale={0.65}>{t('outfitMaker.chooseCollection')}</ScaledText>
               <ScaledText style={styles.modalSubtitle} minScale={0.65}>{t('outfitMaker.collectionSubtitle')}</ScaledText>
               <View style={styles.collectionGrid}>
-                {COLLECTION_CATEGORIES.map((cat) => (
-                  <TouchableOpacity
-                    key={cat.id}
-                    style={styles.collectionOption}
-                    onPress={() => handleCollectionSelect(cat.id)}
-                    activeOpacity={0.7}
-                  >
-                    <LinearGradient
-                      colors={[D.accent + '20', D.accent + '10']}
-                      style={StyleSheet.absoluteFill}
-                      start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
-                    />
-                    <Ionicons name={cat.icon as any} size={24} color={D.accent} />
-                    <ScaledText style={styles.collectionOptionText}>{cat.label}</ScaledText>
-                  </TouchableOpacity>
-                ))}
+                {COLLECTION_CATEGORIES.map((cat) => {
+                  const suggested = cat.id === selectedOccasion;
+                  return (
+                    <TouchableOpacity
+                      key={cat.id}
+                      testID={`collectionOption-${cat.id}`}
+                      style={[styles.collectionOption, suggested ? styles.collectionOptionSuggested : null]}
+                      onPress={() => void handleCollectionSelect(cat.id)}
+                      activeOpacity={0.7}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: suggested }}
+                    >
+                      <LinearGradient
+                        colors={[D.accent + (suggested ? '33' : '20'), D.accent + (suggested ? '1A' : '10')]}
+                        style={StyleSheet.absoluteFill}
+                        start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
+                      />
+                      {suggested ? (
+                        <View style={styles.collectionSuggestedMark}>
+                          <Ionicons name="checkmark-circle" size={15} color={D.accent} />
+                        </View>
+                      ) : null}
+                      <Ionicons name={cat.icon as any} size={24} color={D.accent} />
+                      <ScaledText style={styles.collectionOptionText}>{cat.label}</ScaledText>
+                    </TouchableOpacity>
+                  );
+                })}
               </View>
               <TouchableOpacity style={styles.modalCancel} onPress={() => setCollectionPickerVisible(false)}>
                 <ScaledText style={styles.modalCancelText}>{t('common.cancel')}</ScaledText>
@@ -3101,38 +3934,117 @@ const AIOutfitGenerator = () => {
             </View>
           </View>
         </Modal>
+
+        <OutfitItemDetailModal
+          visible={Boolean(inspected)}
+          item={inspected?.item ?? null}
+          slotLabel={inspected?.slotLabel ?? ''}
+          price={inspected?.price}
+          priceCurrency={inspected?.priceCurrency}
+          displayRates={displayRates}
+          buyUrl={inspected?.buyUrl}
+          showBuyButton={Boolean(inspected?.showBuyButton)}
+          buyLabel={inspected?.buyLabel ?? t('outfitMaker.buy', 'Buy')}
+          isLocked={inspected?.isLocked}
+          canSwap={Boolean(inspected?.canSwap)}
+          isSwapping={Boolean(inspected && swappingSlotKey === `${inspected.outfitId}:${inspected.swapSlot}`)}
+          onClose={() => setInspectedItem(null)}
+          onBuy={(url) => void openStoreUrl(url)}
+          onSwap={inspected && inspectedOutfit && inspected.swapSlot
+            ? () => void handleSlotSwap(
+                inspectedOutfit,
+                outfits.indexOf(inspectedOutfit),
+                inspected.swapSlot as Stylist6SwapSlot,
+                inspected.item,
+              )
+            : undefined}
+        />
       </View>
     );
   }
 
   // ── AI thinking view (same page, after setup animates out) ──────────
-  // Shows HOW the AI is thinking: quiz style → occasion → source scan.
-  if (loading) {
+  // Shows the 3 distinct AI thinking processes grounded in live inputs.
+  if (makerPhase === 'thinking') {
     const selectedStyleLabel = getAiStyleLabel(selectedStyle, t);
     const occasionLabel = selectedOccasion ? getOccasionLabel(selectedOccasion, t) : undefined;
     const sourceLabel = currentSource === 'shop'
       ? t('outfitMaker.newClothing', { defaultValue: 'New clothing' })
       : t('outfitMaker.fromWardrobe', { defaultValue: 'From wardrobe' });
-    // Map wardrobe items for the animation
-    const animationItems = wardrobeItems.slice(0, 24).map((item: any) => ({
-      id: item.id || String(Math.random()),
-      image: item.imageUrl || (typeof item.image === 'string' ? item.image : ''),
-      name: item.name || item.type,
-      type: item.type,
-      category: item.category,
-    })).filter((item: any) => item.image);
+    const thinkingSourceMode = (
+      currentSource === 'wardrobe'
+        ? 'wardrobe'
+        : baseItemId ? 'mixed' : 'catalog'
+    ) as 'wardrobe' | 'catalog' | 'mixed';
+    const thinkingWeather = resolveStylistWeather(userPrompt, weather);
+    const thinkingBudgetLabel = (() => {
+      // Omit shop budget chip in pure wardrobe mode without mixed/catalog spending.
+      if (thinkingSourceMode === 'wardrobe') return undefined;
+      try {
+        const controlBudget = parseBudgetControl(budgetAmount, budgetCurrency);
+        const textBudget = parseBudgetFromText(userPrompt);
+        const resolved = controlBudget || textBudget;
+        return resolved ? formatMoney(resolved.amount, resolved.currency) : undefined;
+      } catch {
+        return undefined;
+      }
+    })();
+
+    const thinkingPoolCount = currentSource === 'shop'
+      ? (totalCatalogCount ?? liveShopMapped.length)
+      : wardrobeItems.length;
+    const thinkingPoolHasMore = currentSource === 'shop'
+      ? (!totalCatalogCount && shopCatalogHasMore)
+      : false;
+
+    const thinkingPromptText = userPrompt.trim() || undefined;
+
+    const thinkingWeatherProp = thinkingWeather && (
+      (typeof thinkingWeather.temp === 'number' && Number.isFinite(thinkingWeather.temp)) ||
+      (typeof thinkingWeather.condition === 'string' && thinkingWeather.condition.trim().length > 0)
+    )
+      ? {
+          ...(typeof thinkingWeather.temp === 'number' && Number.isFinite(thinkingWeather.temp)
+            ? { temp: thinkingWeather.temp }
+            : {}),
+          ...(typeof thinkingWeather.condition === 'string' && thinkingWeather.condition.trim().length > 0
+            ? { condition: thinkingWeather.condition }
+            : {}),
+        }
+      : undefined;
 
     return (
       <View style={styles.container}>
+        <StatusBar style="dark" />
         <LinearGradient
-          colors={LiquidGlass2026Theme.colors.gradients.liquidGlass}
+          colors={['#F8FAFF', '#F2F5FC', '#FFFFFF']}
           style={StyleSheet.absoluteFill}
         />
         {/* Full-screen: no header — animation bleeds edge-to-edge */}
         <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1 }}>
-          <Reanimated.View entering={FadeIn.duration(350)} style={{ flex: 1, overflow: 'hidden' }}>
+          <Reanimated.View
+            entering={reducedMotion ? undefined : FadeIn.duration(320)}
+            style={{ flex: 1, overflow: 'hidden' }}
+          >
             <View style={{ flex: 1, overflow: 'hidden' }}>
-              <AIThinkingAnimation styleName={selectedStyleLabel} clothingItems={animationItems} source={currentSource} />
+              <AIThinkingAnimation
+                engine={devEngine}
+                nvidiaVisual={devEngine !== 'stylist5' && nvidiaVisual === true}
+                styleName={selectedStyleLabel}
+                poolCount={thinkingPoolCount}
+                poolHasMore={thinkingPoolHasMore}
+                source={currentSource}
+                sourceMode={thinkingSourceMode}
+                occasionLabel={occasionLabel}
+                sourceLabel={sourceLabel}
+                weather={thinkingWeatherProp}
+                budgetLabel={thinkingBudgetLabel}
+                promptText={thinkingPromptText}
+                anchorItem={thinkingAnchorProp}
+                clothingItems={thinkingClothingItems}
+                resolvedOutfits={resolvedRevealPreviews}
+                topInset={insets.top}
+              />
             </View>
             {/* Floating cancel — overlays animation, takes no layout space */}
             <SafeAreaView
@@ -3142,7 +4054,11 @@ const AIOutfitGenerator = () => {
             >
               <View style={{ paddingHorizontal: 16, paddingTop: 8, alignItems: 'flex-start' }} pointerEvents="box-none">
                 <TouchableOpacity
-                  onPress={cancelOutfitGeneration}
+                  onPress={() => {
+                    hadLoadingBeforeOutfitsRef.current = false;
+                    setAcknowledgedOutfits(null);
+                    cancelOutfitGeneration();
+                  }}
                   style={styles.backButton}
                   hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
                   accessibilityRole="button"
@@ -3152,25 +4068,6 @@ const AIOutfitGenerator = () => {
                 </TouchableOpacity>
               </View>
             </SafeAreaView>
-            {/* Thought-process context line: style → occasion → source */}
-            <View style={styles.thinkingContextWrap} pointerEvents="none">
-              <View style={styles.thinkingContextPill}>
-                <Ionicons name="person-outline" size={13} color="#173A65" />
-                <ScaledText style={styles.thinkingContextText} numberOfLines={1}>
-                  {selectedStyleLabel}
-                  {occasionLabel ? ` · ${occasionLabel}` : ''}
-                  {` · ${sourceLabel}`}
-                </ScaledText>
-              </View>
-              {(() => {
-                const p = buildEffectivePrompt();
-                return p ? (
-                  <ScaledText style={styles.thinkingPromptText} numberOfLines={2}>
-                    “{p}”
-                  </ScaledText>
-                ) : null;
-              })()}
-            </View>
           </Reanimated.View>
         </SafeAreaView>
       </View>
@@ -3601,15 +4498,15 @@ const AIOutfitGenerator = () => {
                   {'Engine (dev only)'}
                 </ScaledText>
                 <View style={{flexDirection:'row', gap:6}}>
-                  {(['stylist5','stylist6','stylist6cloud'] as const).map(engine => (
+                  {(['stylist6cloud','stylist6'] as const).map(engine => (
                     <TouchableOpacity key={engine} testID={`stylistEnginePick-${engine}`}
                       accessibilityRole="radio" accessibilityState={{checked:devEngine===engine}}
-                      accessibilityLabel={engine === 'stylist5' ? 'Stylist 5' : engine === 'stylist6' ? 'Stylist 6 local' : 'Stylist 6 cloud staging'}
+                      accessibilityLabel={engine === 'stylist6' ? 'Stylist 6 local' : 'Stylist 6 cloud staging'}
                       onPress={() => setDevEngine(engine)}
                       style={{paddingHorizontal:12,paddingVertical:7,borderRadius:10,
                         backgroundColor:devEngine===engine?D.accent:'rgba(23,58,101,0.08)'}}>
                       <ScaledText style={{color:devEngine===engine?'#FFF':D.textPrimary,fontWeight:'700'}}>
-                        {engine === 'stylist5' ? 'Stylist 5' : engine === 'stylist6' ? 'Stylist 6 (local)' : 'Stylist 6 (cloud)'}
+                        {engine === 'stylist6' ? 'Stylist 6 (local)' : 'Stylist 6 (cloud)'}
                       </ScaledText>
                     </TouchableOpacity>
                   ))}
@@ -3717,6 +4614,10 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.06,
     shadowRadius: 12,
     elevation: 3,
+  },
+  thinkingBackButton: {
+    backgroundColor: 'rgba(255, 255, 255, 0.10)',
+    borderColor: 'rgba(255, 255, 255, 0.16)',
   },
   headerTitle: {
     flex: 1,
@@ -4218,8 +5119,7 @@ const styles = StyleSheet.create({
     letterSpacing: 0.4,
   },
   budgetPillWrap: {
-    paddingHorizontal: 16,
-    paddingBottom: 6,
+    marginTop: 6,
     alignItems: 'center',
   },
   budgetPill: {
@@ -4306,12 +5206,13 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
   },
   secondaryAction: {
+    flex: 1,
     height: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    paddingHorizontal: 16,
+    paddingHorizontal: 12,
     borderRadius: 14,
     backgroundColor: '#F8FAFC',
     borderWidth: 1,
@@ -5129,38 +6030,6 @@ const styles = StyleSheet.create({
     color: '#FFF',
     letterSpacing: -0.2,
   },
-  thinkingContextWrap: {
-    position: 'absolute',
-    bottom: 62,
-    left: 20,
-    right: 20,
-    alignItems: 'center',
-    gap: 8,
-  },
-  thinkingContextPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: 'rgba(255,255,255,0.92)',
-    borderWidth: 1,
-    borderColor: 'rgba(24,58,103,0.12)',
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 20,
-    maxWidth: '100%',
-  },
-  thinkingContextText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#0A1931',
-    flexShrink: 1,
-  },
-  thinkingPromptText: {
-    fontSize: 13,
-    fontStyle: 'italic',
-    color: '#64748B',
-    textAlign: 'center',
-  },
   resultsHeader: {
     paddingVertical: 6,
   },
@@ -5207,7 +6076,6 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(10,25,49,0.08)',
   },
   lookConceptTitle: {
-    flex: 1,
     fontSize: 18,
     lineHeight: 23,
     fontWeight: '700',
@@ -5315,6 +6183,187 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 12,
     color: '#991B1B',
+  },
+
+  // ── Results screen v2 ─────────────────────────────────────────────
+  contextStrip: {
+    paddingHorizontal: 20,
+    paddingTop: 2,
+    paddingBottom: 8,
+    alignItems: 'center',
+  },
+  contextText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#475569',
+    textAlign: 'center',
+    letterSpacing: 0.1,
+  },
+  partialBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 14,
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: 'rgba(180,83,9,0.20)',
+  },
+  partialBannerText: {
+    flex: 1,
+    fontSize: 12.5,
+    lineHeight: 17,
+    color: '#92400E',
+    fontWeight: '500',
+  },
+  lookTitleCol: {
+    flex: 1,
+    gap: 2,
+  },
+  lookDirectionText: {
+    fontSize: 11.5,
+    fontWeight: '500',
+    color: '#64748B',
+    letterSpacing: 0.1,
+  },
+  swapBudgetBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 12,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: 12,
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: 'rgba(180,83,9,0.22)',
+  },
+  swapBudgetText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#92400E',
+  },
+  priceFootnote: {
+    fontSize: 10.5,
+    color: '#64748B',
+    marginTop: 1,
+  },
+  swapShoesCta: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 10,
+    height: 36,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    backgroundColor: '#0F1E36',
+  },
+  swapShoesCtaText: {
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  primaryActionPlanned: {
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: 'rgba(5,150,105,0.30)',
+  },
+  primaryActionTextPlanned: {
+    color: '#047857',
+  },
+  secondaryActionSaved: {
+    backgroundColor: '#EEF3FF',
+    borderColor: 'rgba(43,92,233,0.30)',
+  },
+  secondaryActionTextSaved: {
+    color: '#2B5CE9',
+  },
+  resultsFooter: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 2,
+  },
+  footerPrimary: {
+    flex: 1,
+    height: 46,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingHorizontal: 12,
+    borderRadius: 15,
+    backgroundColor: '#0F1E36',
+  },
+  footerPrimaryText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  footerSecondary: {
+    flex: 1,
+    height: 46,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingHorizontal: 12,
+    borderRadius: 15,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: 'rgba(15,23,42,0.12)',
+  },
+  footerSecondaryText: {
+    color: '#0A1931',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  modalHandle: {
+    alignSelf: 'center',
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(15,23,42,0.18)',
+    marginBottom: 14,
+    marginTop: -10,
+  },
+  quickDateRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 12,
+  },
+  quickDatePill: {
+    flex: 1,
+    paddingVertical: 9,
+    paddingHorizontal: 6,
+    borderRadius: 99,
+    alignItems: 'center',
+    backgroundColor: 'rgba(255,255,255,0.7)',
+    borderWidth: 1,
+    borderColor: 'rgba(15,23,42,0.10)',
+  },
+  quickDatePillActive: {
+    backgroundColor: '#0F1E36',
+    borderColor: '#0F1E36',
+  },
+  quickDatePillText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#0A1931',
+  },
+  quickDatePillTextActive: {
+    color: '#FFFFFF',
+  },
+  collectionOptionSuggested: {
+    borderColor: 'rgba(43,92,233,0.55)',
+    borderWidth: 1.5,
+  },
+  collectionSuggestedMark: {
+    position: 'absolute',
+    top: 5,
+    right: 5,
   },
 });
 

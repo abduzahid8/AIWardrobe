@@ -65,6 +65,8 @@ export interface AuthActions {
         gender?: string,
         profileImage?: string,
     ) => Promise<void>;
+    verifySignupOtp: (email: string, code: string) => Promise<void>;
+    resendSignupOtp: (email: string) => Promise<void>;
     login: (email: string, password: string) => Promise<void>;
     signInWithApple: () => Promise<void>;
     signInWithGoogle: () => Promise<void>;
@@ -608,6 +610,39 @@ const useAuthStore = create<AuthStore>((set, get) => ({
         }
     },
 
+    verifySignupOtp: async (email, code) => {
+        const normalizedEmail = email.trim().toLowerCase();
+        const normalizedCode = code.trim();
+        log.debug('Verify signup OTP attempt', { email: normalizedEmail });
+        set({ loading: true, error: null });
+        try {
+            const { data, error } = await supabase.auth.verifyOtp({
+                email: normalizedEmail,
+                token: normalizedCode,
+                type: 'signup',
+            });
+            if (error) throw error;
+            if (data.session) {
+                await onAuthSuccess(set, get, data.session, 'email');
+                analyticsService.trackSignup('email');
+            } else {
+                throw new Error('Verification failed: no session returned. Please try again.');
+            }
+        } catch (err) {
+            setAuthError(set, err, 'Verification failed');
+        }
+    },
+
+    resendSignupOtp: async (email) => {
+        const normalizedEmail = email.trim().toLowerCase();
+        log.debug('Resend signup OTP attempt', { email: normalizedEmail });
+        const { error } = await supabase.auth.resend({
+            type: 'signup',
+            email: normalizedEmail,
+        });
+        if (error) throw error;
+    },
+
     login: async (email, password) => {
         const normalizedEmail = email.trim().toLowerCase();
         log.debug('Login attempt', { email: normalizedEmail });
@@ -975,7 +1010,7 @@ async function recoverPendingSignOut(): Promise<void> {
 
 // Serialize the whole action, not only SDK calls: profile publication, IAP
 // identity and local cleanup must complete before the next identity starts.
-const coordinatedActions = ['initializeAuth', 'handleDeepLink', 'register', 'login',
+const coordinatedActions = ['initializeAuth', 'handleDeepLink', 'register', 'verifySignupOtp', 'login',
     'signInWithApple', 'signInWithGoogle', 'logout', 'deleteAccount', 'updatePassword'] as const;
 for (const name of coordinatedActions) {
     const action = useAuthStore.getState()[name] as (...args: never[]) => Promise<void>;

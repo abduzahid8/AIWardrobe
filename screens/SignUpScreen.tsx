@@ -40,8 +40,14 @@ const SignUpScreen = () => {
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const [isSent, setIsSent] = useState(false);
   const [sentEmail, setSentEmail] = useState("");
+  const [otpCode, setOtpCode] = useState("");
+  const [otpError, setOtpError] = useState<string | null>(null);
+  const [isVerifying, setIsVerifying] = useState(false);
+  const [isResending, setIsResending] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [resendNotice, setResendNotice] = useState(false);
   const navigation = useNavigation();
-  const { register, signInWithApple, signInWithGoogle } = useAuthStore();
+  const { register, verifySignupOtp, resendSignupOtp, signInWithApple, signInWithGoogle } = useAuthStore();
   const [appleAuthAvailable, setAppleAuthAvailable] = useState(false);
   const authRequestInFlight = useRef(false);
 
@@ -53,6 +59,12 @@ const SignUpScreen = () => {
       AppleAuthentication.isAvailableAsync().then(setAppleAuthAvailable).catch(() => {});
     }
   }, []);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setTimeout(() => setResendCooldown((s) => Math.max(0, s - 1)), 1000);
+    return () => clearTimeout(timer);
+  }, [resendCooldown]);
 
   const handleAppleSignUp = async () => {
     if (authRequestInFlight.current || isLoading || isGoogleLoading) return;
@@ -141,15 +153,21 @@ const SignUpScreen = () => {
       await register(normalizedEmail, password, trimmedUsername);
     } catch (error: any) {
       const errorMessage = error.message || t('signUp.registrationFailed');
-      logger.error('Signup error', errorMessage);
 
       // Email-confirmation required is a SUCCESS state (account created,
       // user must click the email link) — show check-email UI, not an error.
       if (errorMessage.includes(SUPABASE_AUTH_ERRORS.EMAIL_CONFIRMATION_REQUIRED)) {
+        logger.info('Email confirmation required for signup');
         setSentEmail(normalizedEmail);
+        setOtpCode("");
+        setOtpError(null);
+        setResendNotice(false);
+        setResendCooldown(60);
         setIsSent(true);
         return;
       }
+
+      logger.error('Signup error', errorMessage);
       if (error instanceof AccountNameError) {
         Alert.alert(
           t(error.code === 'username_exists' ? 'signUp.usernameTaken' : error.code === 'invalid_handle' ? 'signUp.invalidUsername' : 'signUp.connectionFailed'),
@@ -175,7 +193,49 @@ const SignUpScreen = () => {
     }
   };
 
-  const busy = isLoading || isGoogleLoading;
+  const handleVerifyOtp = async () => {
+    const cleaned = otpCode.replace(/\D/g, '');
+    if (cleaned.length < 6 || isVerifying || authRequestInFlight.current) return;
+    authRequestInFlight.current = true;
+    setIsVerifying(true);
+    setOtpError(null);
+    try {
+      await verifySignupOtp(sentEmail, cleaned);
+    } catch (error: any) {
+      setOtpError(
+        error?.message ||
+          t('signUp.invalidVerificationCode', {
+            defaultValue: 'Invalid or expired code. Please check and try again.',
+          }),
+      );
+    } finally {
+      authRequestInFlight.current = false;
+      setIsVerifying(false);
+    }
+  };
+
+  const handleResendOtp = async () => {
+    if (isResending || resendCooldown > 0 || !sentEmail) return;
+    setIsResending(true);
+    setOtpError(null);
+    try {
+      await resendSignupOtp(sentEmail);
+      setResendCooldown(60);
+      setResendNotice(true);
+    } catch (error: any) {
+      Alert.alert(
+        t('common.error', { defaultValue: 'Error' }),
+        error?.message ||
+          t('signUp.resendFailed', {
+            defaultValue: 'Could not resend code. Please try again in a minute.',
+          }),
+      );
+    } finally {
+      setIsResending(false);
+    }
+  };
+
+  const busy = isLoading || isGoogleLoading || isVerifying;
 
   const PasswordCheckItem = ({ isValid, text }: { isValid: boolean; text: string }) => (
     <View style={styles.checkItem}>
@@ -215,20 +275,98 @@ const SignUpScreen = () => {
                 </Animated.View>
                 <Animated.View entering={entering(80)}>
                   <ScaledText style={styles.successTitle}>
-                    {t('signUp.checkYourEmail', { defaultValue: 'Check your email' })}
+                    {t('signUp.verifyYourEmail', { defaultValue: 'Verify your email' })}
                   </ScaledText>
                   <ScaledText style={styles.successMessage}>
-                    {t('signUp.confirmationLinkSent', { defaultValue: 'We sent a confirmation link to' })}{'\n'}
+                    {t('signUp.confirmationCodeSent', {
+                      defaultValue: 'We sent a verification code to',
+                    })}{'\n'}
                     <ScaledText style={styles.emailHighlight}>{sentEmail}</ScaledText>
                   </ScaledText>
+
+                  <View style={[styles.inputCard, otpError && styles.inputCardError]}>
+                    <TextInput
+                      style={[styles.input, styles.otpInput]}
+                      value={otpCode}
+                      onChangeText={(text) => {
+                        setOtpCode(text.replace(/\D/g, '').slice(0, 8));
+                        if (otpError) setOtpError(null);
+                      }}
+                      placeholder="00000000"
+                      placeholderTextColor="rgba(10,25,49,0.25)"
+                      keyboardType="number-pad"
+                      textContentType="oneTimeCode"
+                      autoComplete="one-time-code"
+                      maxLength={8}
+                      returnKeyType="done"
+                      onSubmitEditing={handleVerifyOtp}
+                      editable={!isVerifying}
+                      testID="signupOtpInput"
+                      accessibilityLabel={t('signUp.verificationCode', {
+                        defaultValue: 'Verification code',
+                      })}
+                    />
+                  </View>
+
+                  {otpError ? (
+                    <ScaledText style={styles.otpErrorText}>{otpError}</ScaledText>
+                  ) : null}
+                  {resendNotice && !otpError ? (
+                    <ScaledText style={styles.resendNoticeText}>
+                      {t('signUp.codeResent', { defaultValue: 'A new verification code was sent.' })}
+                    </ScaledText>
+                  ) : null}
+
                   <TouchableOpacity
-                    onPress={() => (navigation as any).navigate('SignIn')}
-                    style={styles.primaryButton}
-                    testID="signUpBackToSignIn"
+                    onPress={() => {
+                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                      handleVerifyOtp();
+                    }}
+                    style={[
+                      styles.primaryButton,
+                      (otpCode.length < 6 || isVerifying) && styles.primaryButtonDim,
+                    ]}
+                    disabled={otpCode.length < 6 || isVerifying}
+                    testID="verifySignupOtpButton"
                     accessibilityRole="button"
                     activeOpacity={0.85}
                   >
-                    <ScaledText style={styles.primaryButtonText}>{t('auth.signIn')}</ScaledText>
+                    <ScaledText style={styles.primaryButtonText}>
+                      {isVerifying
+                        ? t('signUp.verifyingCode', { defaultValue: 'Verifying...' })
+                        : t('signUp.verifyAndContinue', { defaultValue: 'Verify & Continue' })}
+                    </ScaledText>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    onPress={handleResendOtp}
+                    disabled={isResending || resendCooldown > 0}
+                    style={styles.linkButton}
+                    testID="resendSignupOtpButton"
+                    accessibilityRole="button"
+                  >
+                    <ScaledText
+                      style={[
+                        styles.linkText,
+                        (isResending || resendCooldown > 0) && styles.linkTextMuted,
+                      ]}
+                    >
+                      {resendCooldown > 0
+                        ? t('signUp.resendCodeCountdown', {
+                            seconds: resendCooldown,
+                            defaultValue: `Resend code (${resendCooldown}s)`,
+                          })
+                        : t('signUp.resendCode', { defaultValue: 'Resend code' })}
+                    </ScaledText>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    onPress={() => (navigation as any).navigate('SignIn')}
+                    style={styles.linkButton}
+                    testID="signUpBackToSignIn"
+                    accessibilityRole="button"
+                  >
+                    <ScaledText style={styles.linkTextMuted}>{t('auth.signIn')}</ScaledText>
                   </TouchableOpacity>
                 </Animated.View>
               </View>
@@ -725,5 +863,23 @@ const styles = StyleSheet.create({
   emailHighlight: {
     color: '#0A1931',
     fontWeight: '700',
+  },
+  otpInput: {
+    textAlign: 'center',
+    fontSize: 22,
+    fontWeight: '700',
+    letterSpacing: 8,
+  },
+  otpErrorText: {
+    color: '#B91C1C',
+    fontSize: 13,
+    textAlign: 'center',
+    marginBottom: 8,
+  },
+  resendNoticeText: {
+    color: '#15803D',
+    fontSize: 13,
+    textAlign: 'center',
+    marginBottom: 8,
   },
 });

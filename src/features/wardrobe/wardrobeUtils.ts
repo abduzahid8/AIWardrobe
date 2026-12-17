@@ -4,6 +4,142 @@
  */
 
 import { DetectedItem } from './types';
+import { mapColorToId } from '../../utils/mappingUtils';
+
+export type ClosetFilterCategory = 'tops' | 'bottoms' | 'shoes' | 'accessories';
+
+export const COLOR_HEX_MAP: Record<string, string> = {
+    black: '#1C1C1E',
+    white: '#FFFFFF',
+    grey: '#8E8E93',
+    beige: '#C7B299',
+    cream: '#FFFDD0',
+    brown: '#8B4513',
+    red: '#FF3B30',
+    pink: '#FF6B9D',
+    orange: '#FF9500',
+    yellow: '#FFCC00',
+    green: '#34C759',
+    teal: '#5AC8FA',
+    blue: '#007AFF',
+    navy: '#1B2A4A',
+    purple: '#AF52DE',
+    multicolor: '#FF6B6B',
+};
+
+const normalizeHexColor = (hex?: string | null): string | null => {
+    if (typeof hex !== 'string') return null;
+    const trimmed = hex.trim();
+    if (/^#[0-9a-f]{6}$/i.test(trimmed)) return trimmed.toUpperCase();
+    if (/^#[0-9a-f]{3}$/i.test(trimmed)) {
+        return `#${trimmed[1]}${trimmed[1]}${trimmed[2]}${trimmed[2]}${trimmed[3]}${trimmed[3]}`.toUpperCase();
+    }
+    return null;
+};
+
+/** Resolves an accurate #RRGGBB hex color from an explicit hex or canonical color name. */
+export const resolveColorHex = (colorName?: string | null, explicitHex?: string | null): string => {
+    const validExplicit = normalizeHexColor(explicitHex);
+    if (validExplicit) return validExplicit;
+    const raw = (colorName || '').trim();
+    if (!raw) return COLOR_HEX_MAP.grey;
+    const colorId = mapColorToId(raw);
+    return COLOR_HEX_MAP[colorId] ?? COLOR_HEX_MAP.grey;
+};
+
+/**
+ * Maps a detected garment type and/or AI section to the 4 closet filter buckets
+ * (`tops`, `bottoms`, `shoes`, `accessories`), keeping outerwear and dresses mapped
+ * to `'tops'` for closet filter compatibility while callers retain `subCategory`.
+ */
+export const mapToClosetCategory = (categoryOrType: string, section?: string): ClosetFilterCategory => {
+    const cat = (categoryOrType || '').toLowerCase().trim();
+    const sec = (section || '').toLowerCase().trim();
+
+    if (/\b(shoe|shoes|sneaker|sneakers|boot|boots|ankle boot|sandal|sandals|heel|heels|loafer|loafers|slipper|slippers|trainer|trainers|oxford|oxfords|derby|derbies|moccasin|moccasins|mule|mules|pump|pumps|flat|flats|footwear)\b/.test(cat)) {
+        return 'shoes';
+    }
+    if (/\b(trouser|trousers|pant|pants|jean|jeans|short|shorts|skirt|skirts|legging|leggings|chino|chinos|jogger|joggers|slack|slacks|cargo|culotte|culottes|bermuda|bermudas|sweatpants|bottom|bottoms|lower_body|lower-body)\b/.test(cat)) {
+        return 'bottoms';
+    }
+    if (/\b(bag|bags|backpack|backpacks|tote|totes|purse|purses|clutch|clutches|wallet|wallets|hat|hats|cap|caps|beanie|beanies|scarf|scarves|belt|belts|sunglass|sunglasses|glasses|watch|watches|jewelry|jewellery|necklace|necklaces|bracelet|bracelets|earring|earrings|ring|rings|tie|ties|bowtie|glove|gloves|sock|socks|accessory|accessories)\b/.test(cat)) {
+        return 'accessories';
+    }
+    if (/\b(shirt|shirts|t-shirt|tshirt|t-shirt_top|tee|tees|top|tops|blouse|blouses|polo|polos|tank|tanks|camisole|sweater|sweaters|pullover|pullovers|hoodie|hoodies|cardigan|cardigans|sweatshirt|sweatshirts|knit|turtleneck|jacket|jackets|coat|coats|blazer|blazers|outerwear|parka|trench|windbreaker|puffer|vest|gilet|suit|suits|dress|dresses|jumpsuit|romper|overalls|upper_clothes|upper_body|upper-body)\b/.test(cat)) {
+        return 'tops';
+    }
+
+    if (sec === 'bottoms' || sec === 'bottom' || sec === 'lower' || sec === 'lower_body' || sec === 'lower-body') return 'bottoms';
+    if (sec === 'shoes' || sec === 'shoe' || sec === 'feet' || sec === 'footwear') return 'shoes';
+    if (sec === 'accessories' || sec === 'accessory') return 'accessories';
+    if (sec === 'tops' || sec === 'top' || sec === 'outerwear' || sec === 'dresses' || sec === 'dress' || sec === 'upper' || sec === 'upper_body' || sec === 'upper-body' || sec === 'full') return 'tops';
+
+    return 'tops';
+};
+
+export interface ClosetDuplicateCandidate {
+    id?: string;
+    name?: string;
+    category?: string;
+    subCategory?: string;
+    primaryColor?: string;
+    color?: string;
+    material?: string;
+}
+
+const normalizeGarmentToken = (value?: string | null): string =>
+    (value || '')
+        .toLowerCase()
+        .replace(/[_-]+/g, ' ')
+        .replace(/\b(t shirt|tee)\b/g, 'tshirt')
+        .replace(/\b(trousers|slacks)\b/g, 'pants')
+        .replace(/\b(trainers|running shoes)\b/g, 'sneakers')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+/**
+ * Checks whether a newly digitized item likely duplicates an existing closet item
+ * based on closet category, canonical color, and garment sub-type/name overlap.
+ */
+export const findLikelyClosetDuplicate = (
+    item: Pick<DetectedItem, 'itemType' | 'specificType' | 'section' | 'color' | 'material'>,
+    existingItems: ReadonlyArray<ClosetDuplicateCandidate>
+): ClosetDuplicateCandidate | null => {
+    const rawColor = (item.color || '').trim();
+    if (!rawColor || rawColor.toLowerCase() === 'unknown') return null;
+    const targetColor = mapColorToId(rawColor);
+    const targetType = normalizeGarmentToken(item.specificType || item.itemType);
+    if (!targetType) return null;
+    const targetCategory = mapToClosetCategory(item.itemType, item.section);
+    const targetWords = new Set(targetType.split(' ').filter(w => w.length > 2));
+    const targetMaterial = (item.material || '').toLowerCase().trim();
+
+    for (const existing of existingItems) {
+        const existingColorRaw = (existing.primaryColor || existing.color || '').trim();
+        if (!existingColorRaw) continue;
+        if (mapColorToId(existingColorRaw) !== targetColor) continue;
+
+        const existingCategory = mapToClosetCategory(existing.subCategory || existing.category || '', existing.category);
+        if (existingCategory !== targetCategory) continue;
+
+        const existingType = normalizeGarmentToken(existing.subCategory || existing.name || existing.category);
+        if (!existingType) continue;
+
+        const exactOrSub = existingType === targetType || existingType.includes(targetType) || targetType.includes(existingType);
+        const existingWords = existingType.split(' ').filter(w => w.length > 2);
+        const wordOverlap = existingWords.some(w => targetWords.has(w));
+        if (!exactOrSub && !wordOverlap) continue;
+
+        const existingMaterial = (existing.material || '').toLowerCase().trim();
+        if (targetMaterial && existingMaterial && targetMaterial !== existingMaterial && !exactOrSub) {
+            continue;
+        }
+
+        return existing;
+    }
+
+    return null;
+};
 
 export const CLOTHING_IMAGES: Record<string, string> = {
     'jacket':   'https://images.unsplash.com/photo-1551028719-00167b16eac5?w=400&h=500&fit=crop',
@@ -162,7 +298,7 @@ export const mergeShoeCategories = (items: DetectedItem[]): DetectedItem[] => {
             position: 'feet',
             confidence: firstShoe.confidence,
             bbox: firstShoe.bbox,
-            colorHex: firstShoe.colorHex || '#000000',
+            colorHex: resolveColorHex(firstShoe.color, firstShoe.colorHex),
         });
     }
     return otherItems;

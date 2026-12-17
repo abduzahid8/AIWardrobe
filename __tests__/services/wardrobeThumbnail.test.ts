@@ -6,7 +6,8 @@ import * as FileSystem from 'expo-file-system/legacy';
 import {authEvents} from '../../store/authEvents';
 jest.mock('../../src/components/MediaImage',()=>({Image:{getSize:jest.fn()}}));
 jest.mock('expo-image-manipulator',()=>({ImageManipulator:{manipulate:jest.fn()},SaveFormat:{PNG:'png',JPEG:'jpeg'}}));
-jest.mock('expo-file-system/legacy',()=>({documentDirectory:'file:///Documents/',cacheDirectory:'file:///cache/',deleteAsync:jest.fn()}));
+let mockCacheDirectory='file:///cache/';
+jest.mock('expo-file-system/legacy',()=>({documentDirectory:'file:///Documents/',get cacheDirectory(){return mockCacheDirectory;},deleteAsync:jest.fn()}));
 jest.mock('../../src/services/pendingWardrobeMedia',()=>({...jest.requireActual('../../src/services/pendingWardrobeMedia'),stageNativeWardrobeImage:jest.fn()}));
 jest.mock('../../lib/supabase',()=>({supabase:{}}));
 const owner='11111111-1111-4111-8111-111111111111',id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',thumb='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -114,4 +115,17 @@ it.each(['png','webp','heic','heif'])('potentially transparent %s originals reta
  await createNativeWardrobeThumbnail(owner,thumb,source.replace(/\.png$/,'.'+extension));
  expect(save).toHaveBeenCalledWith({format:'png',compress:1});
  expect(stageNativeWardrobeImage).toHaveBeenCalledWith(owner,thumb,temporary,'image/png');
+});
+
+test('accepts Expo Go URL-encoded cache directories when ImageManipulator returns decoded /private/var URIs',async()=>{
+ const previousCache = mockCacheDirectory;
+ mockCacheDirectory = 'file:///var/mobile/Containers/Data/Application/test-app/Library/Caches/ExponentExperienceData/%40abduzahid8%2Fwardrobe-app/';
+ const decodedTemp = 'file:///private/var/mobile/Containers/Data/Application/test-app/Library/Caches/ExponentExperienceData/@abduzahid8/wardrobe-app/ImageManipulator/output.png';
+ save.mockResolvedValueOnce({ uri: decodedTemp, width: 384, height: 512 });
+ try {
+  await expect(createNativeWardrobeThumbnail(owner, thumb, source)).resolves.toBe('file:///Documents/thumbnail.png');
+  expect(FileSystem.deleteAsync).toHaveBeenCalledWith(decodedTemp, { idempotent: true });
+ } finally {
+  mockCacheDirectory = previousCache;
+ }
 });

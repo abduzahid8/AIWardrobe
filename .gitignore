@@ -72,6 +72,9 @@ tests/
 !backend/mobile-vton-service/tests/
 !backend/api/tests/
 !backend/stylist-node/test/
+!backend/alicevision-video/tests/
+!backend/alicevision-video/tests/**
+backend/alicevision-video/tests/__pycache__/
 /dist*/
 
 # One-off test/demo files

@@ -3,9 +3,18 @@
  * Extracted from WardrobeVideoScreen to enable reuse and testability.
  */
 
+export interface DigitizationStats {
+    framesSampled: number;
+    keyframesAnalyzed: number;
+    rawDetections: number;
+    duplicatesMerged: number;
+}
+
 export interface DetectedItem {
+    reviewItemId?: string;
     itemType: string;
     specificType?: string;
+    section?: string;
     classificationPath?: string;
     color: string;
     colorHex?: string;
@@ -47,6 +56,8 @@ export interface DetectedItem {
     attributes?: Record<string, string | number | boolean>;
     outfitId?: number;
     framesDetected?: number;
+    firstSeenMs?: number;
+    lastSeenMs?: number;
     trackId?: number;
     cutoutImage?: string;
     detectionBox?: number[];
@@ -92,6 +103,9 @@ export interface OutfitResponse {
 }
 
 export interface AnalysisResult {
+    reviewId?: string;
+    sourceQueueId?: string;
     detectedItems: DetectedItem[];
     frameImage?: string;
+    digitizationStats?: DigitizationStats;
 }

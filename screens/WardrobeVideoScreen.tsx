@@ -7,8 +7,8 @@
  *   src/features/wardrobe/types.ts             (shared types)
  */
 
-import React, { useState, useEffect, useRef } from 'react';
-import { View, TouchableOpacity, StyleSheet, ScrollView, Alert, Platform, Dimensions } from 'react-native';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { View, TouchableOpacity, StyleSheet, ScrollView, Alert, Platform, Dimensions, ActivityIndicator } from 'react-native';
 import { ScaledText } from '../components/ui/ScaledText';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -23,27 +23,36 @@ import Animated, {
     withRepeat,
     withSequence,
     withTiming,
-    withSpring,
-    withDelay,
     FadeIn,
     FadeInDown,
     FadeInUp,
     Easing,
-    interpolate,
-    useAnimatedProps,
     cancelAnimation,
 } from 'react-native-reanimated';
 import { authEvents } from '../store/authEvents';
-import { listScanReviews, loadScanReview, subscribeScanReviews, type ScanReviewSummary } from '../src/services/scanReviews';
+import {
+    acknowledgeSavedScanReviewItems,
+    listScanReviews,
+    loadScanReview,
+    subscribeScanReviews,
+    type ScanReviewSummary,
+} from '../src/services/scanReviews';
 import { PendingScanQueue } from '../components/wardrobe/PendingScanQueue';
 import CorrectionModal from '../src/components/CorrectionModal';
+import { Image } from '../src/components/MediaImage';
 import { mapCategoryToType } from '../src/utils/mappingUtils';
 import { RootStackParamList } from '../navigation/types';
 import { supabase } from '../lib/supabase';
 import useAuthStore from '../store/auth';
-import useWardrobeStore from '../store/wardrobeStore';
+import useWardrobeStore, { flushWardrobePersistence } from '../store/wardrobeStore';
 import uploadQueueProcessor from '../src/services/uploadQueueProcessor';
 import { useVideoAnalysis, type DetectedItem } from '../src/features/wardrobe/useVideoAnalysis';
+import {
+    findLikelyClosetDuplicate,
+    mapToClosetCategory,
+    resolveColorHex,
+    type ClosetFilterCategory,
+} from '../src/features/wardrobe/wardrobeUtils';
 import { createLogger } from '../src/utils/logger';
 import { useTranslation } from 'react-i18next';
 
@@ -68,18 +77,10 @@ const GLASS = {
     textSecondary: 'rgba(60, 60, 67, 0.6)',
     success: '#30D158',      // iOS system green
     successGlow: 'rgba(48, 209, 88, 0.2)',
+    warning: '#FF9F0A',      // iOS system orange
+    warningGlow: 'rgba(255, 159, 10, 0.16)',
     cardBg: 'rgba(255, 255, 255, 0.65)',
     overlayGradient: ['#F2F1F6', '#E8E7ED', '#DDDCE2'] as const,
-};
-
-/** Map YOLOv8 classifier categories to closet filter categories */
-const mapToClosetCategory = (yoloCategory: string): string => {
-    const cat = (yoloCategory || '').toLowerCase();
-    if (['shirt', 't-shirt_top', 't-shirt', 'pullover', 'coat', 'dress', 'jacket', 'hoodie', 'sweater', 'blouse', 'top'].some(k => cat.includes(k))) return 'tops';
-    if (['trouser', 'pants', 'jeans', 'shorts', 'skirt', 'leggings'].some(k => cat.includes(k))) return 'bottoms';
-    if (['sneaker', 'ankle boot', 'sandal', 'shoe', 'boot', 'heel', 'loafer', 'slipper'].some(k => cat.includes(k))) return 'shoes';
-    if (['bag', 'hat', 'scarf', 'belt', 'sunglasses', 'watch', 'jewelry', 'cap', 'beanie'].some(k => cat.includes(k))) return 'accessories';
-    return 'tops';
 };
 
 // ─── Animated Liquid Glass Spinner ───
@@ -215,6 +216,29 @@ const WardrobeVideoScreen = () => {
         item: DetectedItem | null;
         index: number;
     }>({ visible: false, item: null, index: -1 });
+    const closetItems = useWardrobeStore(state => state.items);
+    const [activeCategoryFilter, setActiveCategoryFilter] = useState<'all' | ClosetFilterCategory>('all');
+    const [selectedIndices, setSelectedIndices] = useState<Set<number>>(() => new Set());
+    const [preferCutout, setPreferCutout] = useState(true);
+    const [editedItems, setEditedItems] = useState<Record<number, Partial<DetectedItem>>>({});
+    const [isSavingBatch, setIsSavingBatch] = useState(false);
+
+    useEffect(() => {
+        setActiveCategoryFilter('all');
+        setEditedItems({});
+        if (!results?.detectedItems?.length) {
+            setSelectedIndices(new Set());
+            return;
+        }
+        const existingClosetItems = useWardrobeStore.getState().items;
+        const initialSelection = new Set<number>();
+        results.detectedItems.forEach((item, index) => {
+            if (!findLikelyClosetDuplicate(item, existingClosetItems)) {
+                initialSelection.add(index);
+            }
+        });
+        setSelectedIndices(initialSelection);
+    }, [results]);
 
     // Auto-start if params provided
     React.useEffect(() => {
@@ -265,33 +289,46 @@ const WardrobeVideoScreen = () => {
 
     const pickVideoWeb = () => {
         logger.debug('Web file picker activated');
-        
-        // Create a file input element
+
+        // Create a file input element supporting both photos and closet walkthrough videos
         const input = document.createElement('input');
         input.type = 'file';
-        input.accept = 'image/*'; // Only accept images on web
+        input.accept = 'image/*,video/*';
         input.multiple = false;
-        
+
         input.onchange = async (event) => {
             const file = (event.target as HTMLInputElement).files?.[0];
-            if (file) {
-                logger.debug('Web file selected', file);
-                
+            if (!file) return;
+            logger.debug('Web file selected', { name: file.name, type: file.type, size: file.size });
+
+            const isVideo = file.type.startsWith('video/') || /\.(mp4|mov|m4v|webm|avi|mkv)$/i.test(file.name);
+            if (isVideo) {
+                const objectUrl = URL.createObjectURL(file);
                 try {
-                    // Convert file to base64
-                    const base64 = await fileToBase64(file);
-                    logger.debug('File converted to base64', { length: base64.length });
-                    
-                    // Process as image
-                    logger.debug('Web: Processing image file');
-                    analyzeImage(base64);
+                    await analyzeVideo(objectUrl);
                 } catch (error) {
-                    console.error('Web file processing error:', error);
+                    console.error('Web video processing error:', error);
                     Alert.alert(t('common.error'), t('wardrobeVideo.processFailed'));
+                } finally {
+                    URL.revokeObjectURL(objectUrl);
                 }
+                return;
+            }
+
+            try {
+                // Convert image file to base64
+                const base64 = await fileToBase64(file);
+                logger.debug('File converted to base64', { length: base64.length });
+
+                // Process as image
+                logger.debug('Web: Processing image file');
+                await analyzeImage(base64);
+            } catch (error) {
+                console.error('Web file processing error:', error);
+                Alert.alert(t('common.error'), t('wardrobeVideo.processFailed'));
             }
         };
-        
+
         // Trigger the file picker
         input.click();
     };
@@ -421,47 +458,96 @@ const WardrobeVideoScreen = () => {
     };
 
     const saveToWardrobe = async () => {
-        if (!results || results.detectedItems.length === 0) return;
+        if (!results || results.detectedItems.length === 0 || isSavingBatch) return;
+        const selectedEntries = results.detectedItems
+            .map((item, index) => ({
+                index,
+                item: editedItems[index] ? { ...item, ...editedItems[index] } : item,
+            }))
+            .filter(entry => selectedIndices.has(entry.index));
+
+        if (selectedEntries.length === 0) {
+            Alert.alert(
+                t('wardrobeVideo.noSelectionTitle', { defaultValue: 'No Items Selected' }),
+                t('wardrobeVideo.noSelectionMessage', { defaultValue: 'Select at least one garment to save to your closet.' })
+            );
+            return;
+        }
+
         const { user } = useAuthStore.getState();
         if (!user) {
             Alert.alert(t('wardrobeVideo.loginRequired'), t('wardrobeVideo.loginToSave'));
             return;
         }
+
+        const saveRevision = authEvents.getRevision();
+        setIsSavingBatch(true);
+        const savedReviewItemIds: string[] = [];
+
         try {
             const { addItem } = useWardrobeStore.getState();
 
-            // Optionally upsert profile metadata if needed, though auth usually handles it
-            await supabase
-                .from('profiles')
-                .upsert(
-                    { id: user.id, email: user.email, username: user.username || '' },
-                    { onConflict: 'id' }
+            try {
+                await supabase
+                    .from('profiles')
+                    .upsert(
+                        { id: user.id, email: user.email, username: user.username || '' },
+                        { onConflict: 'id' }
+                    );
+            } catch (profileErr) {
+                logger.warn('Profile metadata upsert skipped during local save', profileErr);
+            }
+
+            for (const { item } of selectedEntries) {
+                if (authEvents.getRevision() !== saveRevision) return;
+                const imgUrl = item.cutoutImage || item.frameImage || '';
+                const resolvedColorHex = resolveColorHex(item.color, item.colorHex);
+                const resolvedPattern = item.pattern || 'solid';
+                const resolvedCategory = mapToClosetCategory(item.itemType, item.section);
+                const subCategory = item.specificType || item.itemType;
+
+                logger.info('Adding item to queue', subCategory);
+
+                await addItem(
+                    {
+                        userId: user.id,
+                        imageUrl: imgUrl,
+                        category: resolvedCategory as any,
+                        subCategory,
+                        primaryColor: item.color,
+                        colorHex: resolvedColorHex,
+                        pattern: resolvedPattern,
+                        material: item.material || '',
+                        brand: '',
+                        name: item.description || item.productDescription || `${item.color} ${subCategory}`.trim(),
+                        seasons: [],
+                        occasions: [],
+                        detectionConfidence: item.confidence || 0.8,
+                    },
+                    item.reviewItemId && authEvents.getUserId() === user.id
+                        ? { idempotencyId: item.reviewItemId }
+                        : undefined
                 );
 
-            for (const item of results.detectedItems) {
-                const imgUrl = item.frameImage || item.cutoutImage || '';
-                logger.info('Adding item to queue', item.itemType);
+                if (item.reviewItemId) {
+                    savedReviewItemIds.push(item.reviewItemId);
+                }
+            }
 
-                await addItem({
-                    userId: user.id,
-                    imageUrl: imgUrl,
-                    category: mapToClosetCategory(item.itemType) as any,
-                    subCategory: item.itemType,
-                    primaryColor: item.color,
-                    colorHex: '#000000',
-                    pattern: 'solid',
-                    material: item.material || '',
-                    brand: '',
-                    name: item.description || item.productDescription || `${item.color} ${item.itemType}`,
-                    seasons: [],
-                    occasions: [],
-                    detectionConfidence: item.confidence || 0.8,
-                });
+            if (authEvents.getRevision() !== saveRevision) return;
+            await flushWardrobePersistence();
+
+            if (results.reviewId && savedReviewItemIds.length > 0 && authEvents.getRevision() === saveRevision) {
+                try {
+                    await acknowledgeSavedScanReviewItems(user.id, savedReviewItemIds);
+                } catch (ackError) {
+                    logger.warn('Saved items locally; scan-review acknowledgement will retry', ackError);
+                }
             }
 
             Alert.alert(
                 t('wardrobeVideo.savedLocally'),
-                t('wardrobeVideo.itemsSaved', { count: results.detectedItems.length }),
+                t('wardrobeVideo.itemsSaved', { count: selectedEntries.length }),
                 [
                     {
                         text: t('wardrobeVideo.viewWardrobe'), onPress: () => {
@@ -473,23 +559,116 @@ const WardrobeVideoScreen = () => {
                 ]
             );
         } catch (error: any) {
-            Alert.alert(t('common.error'), t('wardrobeVideo.saveFailed', { error: error.message || '' }));
+            if (authEvents.getRevision() !== saveRevision) return;
+            if (savedReviewItemIds.length > 0) {
+                await flushWardrobePersistence().catch(() => undefined);
+                if (results.reviewId && authEvents.getRevision() === saveRevision) {
+                    await acknowledgeSavedScanReviewItems(user.id, savedReviewItemIds).catch(() => undefined);
+                }
+            }
+            if (error?.code === 'WARDROBE_LIMIT_REACHED') {
+                Alert.alert(
+                    t('clothingEditor.wardrobeFull', { defaultValue: 'Wardrobe Limit Reached' }),
+                    t('clothingEditor.freePlanLimit', {
+                        defaultValue: 'Your current plan allows up to {{limit}} wardrobe items. Upgrade to save more.',
+                        limit: error.limit ?? 20,
+                    })
+                );
+            } else {
+                Alert.alert(t('common.error'), t('wardrobeVideo.saveFailed', { error: error?.message || '' }));
+            }
+        } finally {
+            setIsSavingBatch(false);
         }
     };
 
-    // Group items by outfitId for display
-    const outfitGroups = React.useMemo(() => {
-        if (!results) return {};
-        const groups: Record<number, DetectedItem[]> = {};
-        results.detectedItems.forEach(item => {
-            const id = item.outfitId || 1;
-            if (!groups[id]) groups[id] = [];
-            groups[id].push(item);
+    const reviewEntries = useMemo(() => {
+        if (!results) return [];
+        return results.detectedItems.map((item, index) => {
+            const displayItem = editedItems[index] ? { ...item, ...editedItems[index] } : item;
+            const closetCategory = mapToClosetCategory(displayItem.itemType, displayItem.section);
+            const duplicateMatch = findLikelyClosetDuplicate(displayItem, closetItems);
+            return { item, index, displayItem, closetCategory, duplicateMatch };
         });
-        return groups;
-    }, [results]);
+    }, [results, editedItems, closetItems]);
 
-    const sortedOutfitIds = Object.keys(outfitGroups).map(Number).sort((a, b) => a - b);
+    const categoryCounts = useMemo(() => {
+        const counts: Record<'all' | ClosetFilterCategory, number> = {
+            all: reviewEntries.length,
+            tops: 0,
+            bottoms: 0,
+            shoes: 0,
+            accessories: 0,
+        };
+        for (const entry of reviewEntries) {
+            counts[entry.closetCategory]++;
+        }
+        return counts;
+    }, [reviewEntries]);
+
+    const filteredEntries = useMemo(() => {
+        if (activeCategoryFilter === 'all') return reviewEntries;
+        return reviewEntries.filter(entry => entry.closetCategory === activeCategoryFilter);
+    }, [reviewEntries, activeCategoryFilter]);
+
+    const hasCutouts = useMemo(
+        () => reviewEntries.some(entry => Boolean(entry.displayItem.cutoutImage)),
+        [reviewEntries]
+    );
+
+    const visibleIndices = useMemo(
+        () => filteredEntries.map(entry => entry.index),
+        [filteredEntries]
+    );
+
+    const allVisibleSelected = visibleIndices.length > 0 && visibleIndices.every(idx => selectedIndices.has(idx));
+
+    const toggleItemSelection = (index: number) => {
+        setSelectedIndices(prev => {
+            const next = new Set(prev);
+            if (next.has(index)) next.delete(index);
+            else next.add(index);
+            return next;
+        });
+    };
+
+    const toggleSelectAllVisible = () => {
+        setSelectedIndices(prev => {
+            const next = new Set(prev);
+            if (allVisibleSelected) {
+                for (const idx of visibleIndices) next.delete(idx);
+            } else {
+                for (const idx of visibleIndices) next.add(idx);
+            }
+            return next;
+        });
+    };
+
+    const selectedCount = useMemo(() => {
+        if (!results) return 0;
+        let count = 0;
+        results.detectedItems.forEach((_, idx) => {
+            if (selectedIndices.has(idx)) count++;
+        });
+        return count;
+    }, [results, selectedIndices]);
+
+    const categoryFilterTabs: Array<{ id: 'all' | ClosetFilterCategory; label: string }> = [
+        { id: 'all', label: t('closet.all', { defaultValue: 'All' }) },
+        { id: 'tops', label: t('closet.tops', { defaultValue: 'Tops' }) },
+        { id: 'bottoms', label: t('closet.bottoms', { defaultValue: 'Bottoms' }) },
+        { id: 'shoes', label: t('closet.shoes', { defaultValue: 'Shoes' }) },
+        { id: 'accessories', label: t('closet.accessories', { defaultValue: 'Accessories' }) },
+    ];
+
+    const summaryStats = useMemo(() => {
+        const uniqueItems = results?.detectedItems.length ?? 0;
+        const duplicatesMerged = results?.digitizationStats?.duplicatesMerged ?? 0;
+        const keyframesAnalyzed =
+            results?.digitizationStats?.keyframesAnalyzed ??
+            (results ? new Set(results.detectedItems.map(item => item.outfitId || 1)).size : 0);
+        return { uniqueItems, duplicatesMerged, keyframesAnalyzed };
+    }, [results]);
 
     return (
         <View style={styles.container}>
@@ -575,10 +754,7 @@ const WardrobeVideoScreen = () => {
                                     </View>
                                     <ScaledText style={styles.uploadTitle}>{t('wardrobeVideo.selectGallery')}</ScaledText>
                                     <ScaledText style={styles.uploadSubtitle}>
-                                        {Platform.OS === 'web' 
-                                            ? t('wardrobeVideo.choosePhoto') 
-                                            : t('wardrobeVideo.chooseVideoOrPhoto')
-                                        }
+                                        {t('wardrobeVideo.chooseVideoOrPhoto', { defaultValue: 'Choose a video or photo from your device' })}
                                     </ScaledText>
                                 </BlurView>
                             </TouchableOpacity>
@@ -620,79 +796,229 @@ const WardrobeVideoScreen = () => {
                                 </TouchableOpacity>
                             </View>
 
-                            {/* Outfit groups */}
-                            {sortedOutfitIds.map((outfitId, outfitIndex) => (
-                                <Animated.View
-                                    key={outfitId}
-                                    entering={FadeInDown.delay(outfitIndex * 100).springify().damping(18)}
-                                    style={styles.outfitGroup}
-                                >
-                                    {/* Outfit badge row */}
-                                    <View style={styles.outfitHeader}>
-                                        <View style={styles.outfitBadge}>
-                                            <LinearGradient
-                                                colors={[GLASS.accent, '#5856D6']}
-                                                style={styles.outfitBadgeGradient}
-                                            >
-                                                <ScaledText style={styles.outfitBadgeText}>{outfitIndex + 1}</ScaledText>
-                                            </LinearGradient>
-                                        </View>
-                                        <ScaledText style={styles.outfitTitle}>{t('wardrobeVideo.frame', { index: outfitIndex + 1 })}</ScaledText>
-                                        <ScaledText style={styles.outfitCount}>
-                                            ({t('wardrobeVideo.itemsCount', { count: outfitGroups[outfitId].length })})
-                                        </ScaledText>
-                                    </View>
+                            {/* Summary stats banner */}
+                            <BlurView intensity={35} tint="light" style={styles.statsBanner}>
+                                <View style={styles.statCell}>
+                                    <ScaledText style={styles.statValue}>{summaryStats.uniqueItems}</ScaledText>
+                                    <ScaledText style={styles.statLabel}>
+                                        {t('wardrobeVideo.uniqueItemsLabel', { defaultValue: 'Unique Items' })}
+                                    </ScaledText>
+                                </View>
+                                <View style={styles.statDivider} />
+                                <View style={styles.statCell}>
+                                    <ScaledText style={styles.statValue}>{summaryStats.duplicatesMerged}</ScaledText>
+                                    <ScaledText style={styles.statLabel}>
+                                        {t('wardrobeVideo.duplicatesMergedLabel', { defaultValue: 'Duplicates Merged' })}
+                                    </ScaledText>
+                                </View>
+                                <View style={styles.statDivider} />
+                                <View style={styles.statCell}>
+                                    <ScaledText style={styles.statValue}>{summaryStats.keyframesAnalyzed}</ScaledText>
+                                    <ScaledText style={styles.statLabel}>
+                                        {t('wardrobeVideo.keyframesAnalyzedLabel', { defaultValue: 'Keyframes' })}
+                                    </ScaledText>
+                                </View>
+                            </BlurView>
 
-                                    {/* Item cards */}
-                                    {outfitGroups[outfitId].map((item, itemIdx) => (
-                                        <Animated.View
-                                            key={itemIdx}
-                                            entering={FadeInDown.delay(150 + itemIdx * 80).springify().damping(20)}
+                            {/* Category filter pills */}
+                            <ScrollView
+                                horizontal
+                                showsHorizontalScrollIndicator={false}
+                                contentContainerStyle={styles.filterPillsRow}
+                                style={styles.filterPillsScroll}
+                            >
+                                {categoryFilterTabs.map(tab => {
+                                    const active = activeCategoryFilter === tab.id;
+                                    const count = categoryCounts[tab.id];
+                                    return (
+                                        <TouchableOpacity
+                                            key={tab.id}
+                                            style={[styles.filterPill, active && styles.filterPillActive]}
+                                            onPress={() => setActiveCategoryFilter(tab.id)}
+                                            activeOpacity={0.8}
+                                            accessibilityRole="button"
+                                            accessibilityState={{ selected: active }}
                                         >
-                                            <TouchableOpacity
-                                                style={styles.resultCard}
-                                                accessibilityRole="button"
-                                                accessibilityLabel={`${t('wardrobeVideo.reviewSave')}: ${item.itemType}, ${item.color}`}
-                                                onPress={() => handleReviewAndSave(results.detectedItems.indexOf(item))}
-                                                activeOpacity={0.85}
-                                            >
-                                                <BlurView intensity={20} tint="light" style={styles.resultCardBlur}>
-                                                    {/* Item icon */}
+                                            <ScaledText style={[styles.filterPillText, active && styles.filterPillTextActive]}>
+                                                {`${tab.label} (${count})`}
+                                            </ScaledText>
+                                        </TouchableOpacity>
+                                    );
+                                })}
+                            </ScrollView>
+
+                            {/* Selection & Cutout/Crop Toolbar */}
+                            <View style={styles.reviewToolbar}>
+                                <TouchableOpacity
+                                    style={styles.selectAllPill}
+                                    onPress={toggleSelectAllVisible}
+                                    activeOpacity={0.75}
+                                    accessibilityRole="button"
+                                >
+                                    <Ionicons
+                                        name={allVisibleSelected ? 'checkbox' : 'square-outline'}
+                                        size={18}
+                                        color={GLASS.accent}
+                                    />
+                                    <ScaledText style={styles.selectAllText}>
+                                        {allVisibleSelected
+                                            ? t('wardrobeVideo.deselectAll', { defaultValue: 'Deselect All' })
+                                            : t('wardrobeVideo.selectAll', { defaultValue: 'Select All' })}
+                                    </ScaledText>
+                                </TouchableOpacity>
+
+                                {hasCutouts && (
+                                    <View style={styles.previewModeToggle}>
+                                        <TouchableOpacity
+                                            style={[styles.previewModeBtn, preferCutout && styles.previewModeBtnActive]}
+                                            onPress={() => setPreferCutout(true)}
+                                            activeOpacity={0.8}
+                                        >
+                                            <ScaledText style={[styles.previewModeText, preferCutout && styles.previewModeTextActive]}>
+                                                {t('wardrobeVideo.cutoutView', { defaultValue: 'Cutout' })}
+                                            </ScaledText>
+                                        </TouchableOpacity>
+                                        <TouchableOpacity
+                                            style={[styles.previewModeBtn, !preferCutout && styles.previewModeBtnActive]}
+                                            onPress={() => setPreferCutout(false)}
+                                            activeOpacity={0.8}
+                                        >
+                                            <ScaledText style={[styles.previewModeText, !preferCutout && styles.previewModeTextActive]}>
+                                                {t('wardrobeVideo.cropView', { defaultValue: 'Crop' })}
+                                            </ScaledText>
+                                        </TouchableOpacity>
+                                    </View>
+                                )}
+                            </View>
+
+                            {/* Digitized garment cards */}
+                            {filteredEntries.map(({ item, index, displayItem, duplicateMatch }, cardPos) => {
+                                const isSelected = selectedIndices.has(index);
+                                const swatchHex = resolveColorHex(displayItem.color, displayItem.colorHex);
+                                const previewUri = preferCutout
+                                    ? displayItem.cutoutImage || displayItem.frameImage
+                                    : displayItem.frameImage || displayItem.cutoutImage;
+                                const titleLabel = displayItem.specificType || displayItem.itemType;
+                                const detailParts = [
+                                    displayItem.color,
+                                    displayItem.pattern && displayItem.pattern !== 'solid' ? displayItem.pattern : '',
+                                    displayItem.material || '',
+                                ].filter(Boolean);
+
+                                return (
+                                    <Animated.View
+                                        key={`${index}-${displayItem.trackId ?? 'item'}`}
+                                        entering={FadeInDown.delay(Math.min(cardPos, 10) * 45).springify().damping(20)}
+                                    >
+                                        <View style={[styles.resultCard, isSelected && styles.resultCardSelected]}>
+                                            <BlurView intensity={25} tint="light" style={styles.resultCardBlur}>
+                                                {/* Multi-select checkbox */}
+                                                <TouchableOpacity
+                                                    style={styles.checkboxHit}
+                                                    onPress={() => toggleItemSelection(index)}
+                                                    activeOpacity={0.7}
+                                                    accessibilityRole="checkbox"
+                                                    accessibilityState={{ checked: isSelected }}
+                                                    accessibilityLabel={`${t('wardrobeVideo.selectItem', { defaultValue: 'Select item' })} ${titleLabel}`}
+                                                >
+                                                    <Ionicons
+                                                        name={isSelected ? 'checkbox' : 'square-outline'}
+                                                        size={22}
+                                                        color={isSelected ? GLASS.accent : GLASS.textSecondary}
+                                                    />
+                                                </TouchableOpacity>
+
+                                                {/* Card main tap opens full ClothingDetailEditor */}
+                                                <TouchableOpacity
+                                                    style={styles.resultMainTap}
+                                                    accessibilityRole="button"
+                                                    accessibilityLabel={`${t('wardrobeVideo.reviewSave')}: ${displayItem.itemType}, ${displayItem.color}`}
+                                                    onPress={() => handleReviewAndSave(results.detectedItems.indexOf(item))}
+                                                    activeOpacity={0.85}
+                                                >
+                                                    {/* Cutout / Crop thumbnail */}
                                                     <View style={styles.resultIconWrap}>
-                                                        <View style={[
-                                                            styles.resultIconBg,
-                                                            { backgroundColor: item.colorHex || GLASS.accentLight }
-                                                        ]}>
-                                                            <Ionicons
-                                                                name={
-                                                                    item.position === 'upper' ? 'shirt' :
-                                                                        item.position === 'lower' ? 'layers' :
-                                                                            item.position === 'feet' ? 'footsteps' : 'shirt'
-                                                                }
-                                                                size={18}
-                                                                color="#fff"
-                                                            />
-                                                        </View>
+                                                        {previewUri ? (
+                                                            <View style={styles.resultThumbFrame}>
+                                                                <Image
+                                                                    source={{ uri: previewUri }}
+                                                                    style={styles.resultThumb}
+                                                                    resizeMode="cover"
+                                                                />
+                                                            </View>
+                                                        ) : (
+                                                            <View style={[styles.resultIconBg, { backgroundColor: swatchHex }]}>
+                                                                <Ionicons
+                                                                    name={
+                                                                        displayItem.position === 'upper' ? 'shirt' :
+                                                                            displayItem.position === 'lower' ? 'layers' :
+                                                                                displayItem.position === 'feet' ? 'footsteps' : 'shirt'
+                                                                    }
+                                                                    size={18}
+                                                                    color="#fff"
+                                                                />
+                                                            </View>
+                                                        )}
                                                     </View>
 
                                                     {/* Item info */}
                                                     <View style={styles.resultInfo}>
-                                                        <ScaledText style={styles.resultType}>{item.itemType}</ScaledText>
-                                                        <ScaledText style={styles.resultDetails}>
-                                                            {item.color}{item.material ? ` · ${item.material}` : ''}
+                                                        <View style={styles.resultTitleRow}>
+                                                            <ScaledText style={styles.resultType} numberOfLines={1}>
+                                                                {titleLabel}
+                                                            </ScaledText>
+                                                            <View
+                                                                style={[styles.colorDot, { backgroundColor: swatchHex }]}
+                                                                accessibilityLabel={displayItem.color || swatchHex}
+                                                            />
+                                                        </View>
+                                                        <ScaledText style={styles.resultDetails} numberOfLines={1}>
+                                                            {detailParts.join(' · ')}
                                                         </ScaledText>
-                                                    </View>
 
-                                                    {/* Check badge */}
-                                                    <View style={styles.checkBadge}>
-                                                        <Ionicons name="checkmark-circle" size={22} color={GLASS.success} />
+                                                        {(Boolean(displayItem.framesDetected && displayItem.framesDetected > 0) || Boolean(duplicateMatch)) && (
+                                                            <View style={styles.metaPillsRow}>
+                                                                {Boolean(displayItem.framesDetected && displayItem.framesDetected > 0) && (
+                                                                    <View style={styles.framesPill}>
+                                                                        <Ionicons name="videocam-outline" size={11} color={GLASS.accent} />
+                                                                        <ScaledText style={styles.framesPillText}>
+                                                                            {displayItem.framesDetected === 1
+                                                                                ? t('wardrobeVideo.seenInOneFrame', { defaultValue: 'Seen in 1 frame' })
+                                                                                : t('wardrobeVideo.seenInFrames', {
+                                                                                    defaultValue: 'Seen in {{count}} frames',
+                                                                                    count: displayItem.framesDetected,
+                                                                                })}
+                                                                        </ScaledText>
+                                                                    </View>
+                                                                )}
+                                                                {Boolean(duplicateMatch) && (
+                                                                    <View style={styles.duplicatePill}>
+                                                                        <Ionicons name="warning-outline" size={11} color="#B25E00" />
+                                                                        <ScaledText style={styles.duplicatePillText}>
+                                                                            {t('wardrobeVideo.likelyInCloset', { defaultValue: 'Similar in closet' })}
+                                                                        </ScaledText>
+                                                                    </View>
+                                                                )}
+                                                            </View>
+                                                        )}
                                                     </View>
-                                                </BlurView>
-                                            </TouchableOpacity>
-                                        </Animated.View>
-                                    ))}
-                                </Animated.View>
-                            ))}
+                                                </TouchableOpacity>
+
+                                                {/* Quick edit button */}
+                                                <TouchableOpacity
+                                                    style={styles.quickEditBtn}
+                                                    onPress={() => setCorrectionModal({ visible: true, item: displayItem, index })}
+                                                    activeOpacity={0.7}
+                                                    accessibilityRole="button"
+                                                    accessibilityLabel={t('wardrobeVideo.quickEdit', { defaultValue: 'Quick edit category' })}
+                                                >
+                                                    <Ionicons name="pencil" size={15} color={GLASS.accent} />
+                                                </TouchableOpacity>
+                                            </BlurView>
+                                        </View>
+                                    </Animated.View>
+                                );
+                            })}
 
                             {/* Correction Modal */}
                             <CorrectionModal
@@ -703,17 +1029,25 @@ const WardrobeVideoScreen = () => {
                                 confidence={correctionModal.item?.confidence || 0.5}
                                 onCorrected={(newType: string) => {
                                     if (results && correctionModal.index >= 0) {
-                                        const updated = [...results.detectedItems];
-                                        updated[correctionModal.index] = { ...updated[correctionModal.index], itemType: newType };
+                                        const idx = correctionModal.index;
+                                        setEditedItems(prev => ({
+                                            ...prev,
+                                            [idx]: {
+                                                ...(prev[idx] || {}),
+                                                itemType: newType,
+                                                specificType: newType,
+                                            },
+                                        }));
                                     }
                                 }}
                             />
 
-                            {/* Save Button — Liquid Glass Dark */}
-                            <Animated.View entering={FadeInUp.delay(400).springify().damping(16)}>
+                            {/* Save Selected Button — Liquid Glass Dark */}
+                            <Animated.View entering={FadeInUp.delay(250).springify().damping(16)}>
                                 <TouchableOpacity
-                                    style={styles.saveButton}
-                                    onPress={() => handleReviewAndSave()}
+                                    style={[styles.saveButton, (selectedCount === 0 || isSavingBatch) && styles.saveButtonDisabled]}
+                                    onPress={saveToWardrobe}
+                                    disabled={selectedCount === 0 || isSavingBatch}
                                     activeOpacity={0.85}
                                 >
                                     <LinearGradient
@@ -722,9 +1056,17 @@ const WardrobeVideoScreen = () => {
                                         end={{ x: 1, y: 1 }}
                                         style={styles.saveGradient}
                                     >
-                                        <ScaledText style={styles.saveText}>{t('wardrobeVideo.reviewSave')}</ScaledText>
+                                        {isSavingBatch ? (
+                                            <ActivityIndicator size="small" color="#fff" style={{ marginRight: 10 }} />
+                                        ) : null}
+                                        <ScaledText style={styles.saveText}>
+                                            {t('wardrobeVideo.saveSelected', {
+                                                defaultValue: 'Save Selected ({{count}})',
+                                                count: selectedCount,
+                                            })}
+                                        </ScaledText>
                                         <View style={styles.saveArrow}>
-                                            <Ionicons name="arrow-forward" size={18} color="#fff" />
+                                            <Ionicons name="checkmark" size={18} color="#fff" />
                                         </View>
                                     </LinearGradient>
                                 </TouchableOpacity>
@@ -982,41 +1324,118 @@ const styles = StyleSheet.create({
         borderColor: GLASS.border,
     },
 
-    // Outfit groups
-    outfitGroup: { marginBottom: 20 },
-    outfitHeader: {
+    // Summary stats banner
+    statsBanner: {
         flexDirection: 'row',
         alignItems: 'center',
-        marginBottom: 12,
-        paddingHorizontal: 2,
-    },
-    outfitBadge: {
-        width: 30,
-        height: 30,
-        borderRadius: 15,
+        justifyContent: 'space-between',
+        paddingVertical: 14,
+        paddingHorizontal: 12,
+        borderRadius: 20,
         overflow: 'hidden',
-        marginRight: 10,
+        borderWidth: 0.5,
+        borderColor: GLASS.border,
+        backgroundColor: GLASS.bg,
+        marginBottom: 14,
     },
-    outfitBadgeGradient: {
+    statCell: {
         flex: 1,
         alignItems: 'center',
-        justifyContent: 'center',
-        borderRadius: 15,
     },
-    outfitBadgeText: {
-        color: '#fff',
+    statValue: {
+        fontSize: 20,
         fontWeight: '700',
-        fontSize: 14,
+        color: GLASS.textPrimary,
+        letterSpacing: -0.3,
     },
-    outfitTitle: {
-        fontSize: 16,
+    statLabel: {
+        fontSize: 11,
+        fontWeight: '500',
+        color: GLASS.textSecondary,
+        marginTop: 2,
+        textAlign: 'center',
+    },
+    statDivider: {
+        width: 1,
+        height: 26,
+        backgroundColor: GLASS.borderSubtle,
+    },
+
+    // Category filter pills
+    filterPillsScroll: {
+        marginBottom: 12,
+    },
+    filterPillsRow: {
+        gap: 8,
+        paddingRight: 8,
+    },
+    filterPill: {
+        paddingHorizontal: 14,
+        paddingVertical: 8,
+        borderRadius: 16,
+        backgroundColor: GLASS.bg,
+        borderWidth: 0.5,
+        borderColor: GLASS.border,
+    },
+    filterPillActive: {
+        backgroundColor: GLASS.accent,
+        borderColor: GLASS.accent,
+    },
+    filterPillText: {
+        fontSize: 13,
         fontWeight: '600',
         color: GLASS.textPrimary,
     },
-    outfitCount: {
+    filterPillTextActive: {
+        color: '#fff',
+    },
+
+    // Review toolbar
+    reviewToolbar: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        marginBottom: 14,
+    },
+    selectAllPill: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        paddingHorizontal: 12,
+        paddingVertical: 7,
+        borderRadius: 14,
+        backgroundColor: GLASS.bg,
+        borderWidth: 0.5,
+        borderColor: GLASS.border,
+    },
+    selectAllText: {
         fontSize: 13,
+        fontWeight: '600',
+        color: GLASS.accent,
+    },
+    previewModeToggle: {
+        flexDirection: 'row',
+        borderRadius: 14,
+        padding: 3,
+        backgroundColor: GLASS.bgDark,
+        borderWidth: 0.5,
+        borderColor: GLASS.border,
+    },
+    previewModeBtn: {
+        paddingHorizontal: 10,
+        paddingVertical: 5,
+        borderRadius: 11,
+    },
+    previewModeBtnActive: {
+        backgroundColor: '#fff',
+    },
+    previewModeText: {
+        fontSize: 12,
+        fontWeight: '600',
         color: GLASS.textSecondary,
-        marginLeft: 6,
+    },
+    previewModeTextActive: {
+        color: GLASS.textPrimary,
     },
 
     // Result card
@@ -1024,28 +1443,55 @@ const styles = StyleSheet.create({
         marginBottom: 10,
         borderRadius: 18,
         overflow: 'hidden',
+        borderWidth: 1,
+        borderColor: 'transparent',
         shadowColor: '#000',
         shadowOffset: { width: 0, height: 4 },
         shadowOpacity: 0.04,
         shadowRadius: 12,
         elevation: 2,
     },
+    resultCardSelected: {
+        borderColor: 'rgba(0, 122, 255, 0.35)',
+    },
     resultCardBlur: {
         flexDirection: 'row',
         alignItems: 'center',
-        padding: 14,
+        padding: 12,
         overflow: 'hidden',
         borderRadius: 18,
         borderWidth: 0.5,
         borderColor: GLASS.border,
         backgroundColor: GLASS.cardBg,
     },
+    checkboxHit: {
+        padding: 4,
+        marginRight: 8,
+    },
+    resultMainTap: {
+        flex: 1,
+        flexDirection: 'row',
+        alignItems: 'center',
+    },
     resultIconWrap: {
-        marginRight: 14,
+        marginRight: 12,
+    },
+    resultThumbFrame: {
+        width: 54,
+        height: 64,
+        borderRadius: 12,
+        overflow: 'hidden',
+        backgroundColor: 'rgba(255, 255, 255, 0.85)',
+        borderWidth: 0.5,
+        borderColor: GLASS.borderSubtle,
+    },
+    resultThumb: {
+        width: '100%',
+        height: '100%',
     },
     resultIconBg: {
-        width: 42,
-        height: 42,
+        width: 54,
+        height: 64,
         borderRadius: 12,
         alignItems: 'center',
         justifyContent: 'center',
@@ -1055,23 +1501,71 @@ const styles = StyleSheet.create({
         shadowRadius: 6,
     },
     resultInfo: { flex: 1 },
+    resultTitleRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        marginBottom: 2,
+    },
     resultType: {
         fontSize: 16,
         fontWeight: '600',
         color: GLASS.textPrimary,
-        marginBottom: 2,
         textTransform: 'capitalize',
         letterSpacing: -0.1,
+        flexShrink: 1,
+    },
+    colorDot: {
+        width: 11,
+        height: 11,
+        borderRadius: 5.5,
+        borderWidth: 1,
+        borderColor: 'rgba(0,0,0,0.16)',
     },
     resultDetails: {
         fontSize: 13,
         color: GLASS.textSecondary,
+        textTransform: 'capitalize',
     },
-    checkBadge: {
+    metaPillsRow: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 6,
+        marginTop: 6,
+    },
+    framesPill: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+        paddingHorizontal: 8,
+        paddingVertical: 3,
+        borderRadius: 10,
+        backgroundColor: GLASS.accentLight,
+    },
+    framesPillText: {
+        fontSize: 11,
+        fontWeight: '600',
+        color: GLASS.accent,
+    },
+    duplicatePill: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+        paddingHorizontal: 8,
+        paddingVertical: 3,
+        borderRadius: 10,
+        backgroundColor: GLASS.warningGlow,
+    },
+    duplicatePillText: {
+        fontSize: 11,
+        fontWeight: '600',
+        color: '#B25E00',
+    },
+    quickEditBtn: {
         width: 32,
         height: 32,
         borderRadius: 16,
-        backgroundColor: GLASS.successGlow,
+        backgroundColor: GLASS.accentLight,
         alignItems: 'center',
         justifyContent: 'center',
         marginLeft: 8,
@@ -1079,7 +1573,7 @@ const styles = StyleSheet.create({
 
     // Save button
     saveButton: {
-        marginTop: 24,
+        marginTop: 20,
         borderRadius: 20,
         overflow: 'hidden',
         shadowColor: '#000',
@@ -1087,6 +1581,9 @@ const styles = StyleSheet.create({
         shadowOpacity: 0.18,
         shadowRadius: 20,
         elevation: 10,
+    },
+    saveButtonDisabled: {
+        opacity: 0.45,
     },
     saveGradient: {
         flexDirection: 'row',

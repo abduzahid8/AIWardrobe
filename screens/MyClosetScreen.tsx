@@ -617,36 +617,72 @@ const MyClosetScreen = () => {
                 }
                 result = await ImagePicker.launchCameraAsync(options);
             } else {
+                if (typeof ImagePicker.getMediaLibraryPermissionsAsync === 'function') {
+                    const current = await ImagePicker.getMediaLibraryPermissionsAsync();
+                    if (!current.granted) {
+                        if (!current.canAskAgain) {
+                            Alert.alert(
+                                t('myCloset.permissionNeeded'),
+                                t('myCloset.galleryPermissionNeeded'),
+                                [
+                                    { text: t('common.cancel'), style: 'cancel' },
+                                    {
+                                        text: t('myCloset.openSettings'),
+                                        onPress: () => Platform.OS === 'ios' ? Linking.openURL('app-settings:') : Linking.openSettings(),
+                                    },
+                                ]
+                            );
+                            return;
+                        }
+                        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+                        if (status !== 'granted') {
+                            Alert.alert(t('myCloset.permissionNeeded'), t('myCloset.galleryPermissionNeeded'));
+                            return;
+                        }
+                    }
+                }
                 result = await ImagePicker.launchImageLibraryAsync(options);
             }
 
             if (!result.canceled && result.assets[0]) {
                 const asset = result.assets[0];
                 // Bound AI payload size and normalize HEIC/PNG camera assets to JPEG.
-                const longestSide = Math.max(asset.width, asset.height);
+                const width = asset.width || 0;
+                const height = asset.height || 0;
+                const longestSide = Math.max(width, height);
                 const resized = await ImageManipulator.manipulateAsync(
                     asset.uri,
                     longestSide > 1280
-                        ? [{ resize: asset.width >= asset.height ? { width: 1280 } : { height: 1280 } }]
+                        ? [{ resize: width >= height ? { width: 1280 } : { height: 1280 } }]
                         : [],
                     { compress: 0.8, format: ImageManipulator.SaveFormat.JPEG, base64: true },
                 );
-                await runMagicPipeline(resized.base64 || null);
+                await runMagicPipeline(resized.base64 || null, resized.uri || asset.uri);
             }
         } catch (error: any) {
             const msg: string = error?.message ?? '';
-            if (msg.toLowerCase().includes('simulator') || msg.toLowerCase().includes('not available')) {
+            if (useCamera && (msg.toLowerCase().includes('simulator') || msg.toLowerCase().includes('not available'))) {
                 Alert.alert(t('myCloset.simulatorDetected'), t('myCloset.cameraNotAvailable'));
             } else {
                 console.error('Image picker error:', error);
-                Alert.alert(t('common.error'), t('myCloset.failedOpenCamera'));
+                Alert.alert(t('common.error'), useCamera ? t('myCloset.failedOpenCamera') : t('myCloset.uploadError'));
             }
         }
     };
 
-    const runMagicPipeline = async (b64: string | null) => {
-        if (!b64) {
+    const runMagicPipeline = async (b64: string | null, localUri?: string) => {
+        if (!b64 && !localUri) {
             Alert.alert(t('common.error'), t('myCloset.couldNotReadImage'));
+            return;
+        }
+
+        const fallbackImageUri = localUri || (b64 ? (b64.startsWith('data:') ? b64 : `data:image/jpeg;base64,${b64}`) : '');
+        if (!b64) {
+            navigation.navigate('ClothingDetailEditor', {
+                imageUri: fallbackImageUri,
+                detectedType: 'tops',
+                detectedColor: 'black',
+            });
             return;
         }
 
@@ -670,13 +706,15 @@ const MyClosetScreen = () => {
                 processingTimeMs: result.processingTimeMs,
             }]);
 
-            if (!result.success) {
-                throw new Error(result.errorMessage || t('myCloset.uploadError'));
-            }
-
-            // Validate that we have a valid image URL
-            if (!result.imageUrl) {
-                throw new Error("No processed image returned from AI");
+            if (!result.success || !result.classification) {
+                console.warn('[MyCloset] AI classification unavailable, opening manual editor with photo:', result.errorMessage);
+                setIsUploadingOverlay(false);
+                navigation.navigate('ClothingDetailEditor', {
+                    imageUri: localUri || result.imageUrl || imageData,
+                    detectedType: 'tops',
+                    detectedColor: 'black',
+                });
+                return;
             }
 
             setUploadStatusMsg(t('myCloset.identifyingType'));
@@ -689,7 +727,7 @@ const MyClosetScreen = () => {
 
             // Navigate to editor for user review before saving
             navigation.navigate('ClothingDetailEditor', {
-                imageUri: result.imageUrl,
+                imageUri: localUri || result.imageUrl || imageData,
                 detectedType: mapCategoryToType(cat, sec),
                 detectedColor: mapColorToId(result.classification?.attributes?.color || ''),
                 detectedStyle: result.classification?.attributes?.style,
@@ -699,12 +737,13 @@ const MyClosetScreen = () => {
             });
 
         } catch (error: any) {
-            console.error('[MyCloset] AI Studio error:', error);
-            Alert.alert(
-                t('common.error'),
-                error.message || t('myCloset.uploadError'),
-                [{ text: t('common.ok'), style: 'default' }]
-            );
+            console.warn('[MyCloset] AI Studio fallback to editor:', error);
+            setIsUploadingOverlay(false);
+            navigation.navigate('ClothingDetailEditor', {
+                imageUri: fallbackImageUri,
+                detectedType: 'tops',
+                detectedColor: 'black',
+            });
         } finally {
             setIsUploadingOverlay(false);
         }
@@ -727,31 +766,53 @@ const MyClosetScreen = () => {
 
             if (!result.canceled && result.assets[0]) {
                 const asset = result.assets[0];
+                const width = asset.width || 0;
+                const height = asset.height || 0;
+                const longestSide = Math.max(width, height);
+                const resized = await ImageManipulator.manipulateAsync(
+                    asset.uri,
+                    longestSide > 1280
+                        ? [{ resize: width >= height ? { width: 1280 } : { height: 1280 } }]
+                        : [],
+                    { compress: 0.85, format: ImageManipulator.SaveFormat.JPEG, base64: true },
+                ).catch(() => ({ uri: asset.uri, base64: asset.base64 ?? undefined }));
+                const resolvedB64 = resized.base64 || asset.base64 || '';
+                const resolvedUri = resized.uri || asset.uri || (
+                    resolvedB64
+                        ? (resolvedB64.startsWith('data:') ? resolvedB64 : `data:image/jpeg;base64,${resolvedB64}`)
+                        : ''
+                );
+
                 setIsUploadingOverlay(true);
                 setUploadStatusMsg(t('myCloset.analyzingClothing'));
                 try {
-                    const aiResult = await ExternalAIService.classifyOnly(asset.base64 || '');
-                    const cat = (aiResult.classification?.category || '').toLowerCase();
-                    const sec = (aiResult.classification?.section || '').toLowerCase();
-                    
-                    const imageData = asset.base64
-                        ? (asset.base64.startsWith('data:') ? asset.base64 : `data:image/jpeg;base64,${asset.base64}`)
-                        : aiResult.imageUrl;
-
-                    navigation.navigate('ClothingDetailEditor', {
-                        imageUri: imageData,
-                        detectedType: mapCategoryToType(cat, sec),
-                        detectedColor: mapColorToId(aiResult.classification?.attributes?.color || ''),
-                        detectedStyle: aiResult.classification?.attributes?.style,
-                        detectedMaterial: aiResult.classification?.attributes?.material ?? undefined,
-                        aiConfidence: aiResult.classification?.confidence,
-                    });
+                    const aiResult = resolvedB64
+                        ? await ExternalAIService.classifyOnly(resolvedB64)
+                        : null;
+                    if (aiResult?.success && aiResult.classification) {
+                        const cat = (aiResult.classification.category || '').toLowerCase();
+                        const sec = (aiResult.classification.section || '').toLowerCase();
+                        navigation.navigate('ClothingDetailEditor', {
+                            imageUri: resolvedUri || aiResult.imageUrl,
+                            detectedType: mapCategoryToType(cat, sec),
+                            detectedColor: mapColorToId(aiResult.classification.attributes?.color || ''),
+                            detectedStyle: aiResult.classification.attributes?.style,
+                            detectedMaterial: aiResult.classification.attributes?.material ?? undefined,
+                            aiConfidence: aiResult.classification.confidence,
+                        });
+                    } else {
+                        navigation.navigate('ClothingDetailEditor', {
+                            imageUri: resolvedUri,
+                            detectedType: 'tops',
+                            detectedColor: 'black',
+                        });
+                    }
                 } catch {
-                    const fallbackData = asset.base64
-                        ? (asset.base64.startsWith('data:') ? asset.base64 : `data:image/jpeg;base64,${asset.base64}`)
-                        : asset.uri;
-
-                    navigation.navigate('ClothingDetailEditor', { imageUri: fallbackData });
+                    navigation.navigate('ClothingDetailEditor', {
+                        imageUri: resolvedUri,
+                        detectedType: 'tops',
+                        detectedColor: 'black',
+                    });
                 } finally {
                     setIsUploadingOverlay(false);
                 }

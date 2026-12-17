@@ -114,10 +114,10 @@ export function dedupeStyleEvidence(
 /** Split rows into baseline / recent / override / contextual layers (§3C). */
 export function layerStyleEvidence(
   rows: readonly StyleEvidence[],
-  options: { recentDays?: number; contextId?: string } = {},
+  options: { recentDays?: number; contextId?: string; now?: string | number } = {},
 ): Record<'baseline' | 'recent' | 'override' | 'contextual', StyleEvidence[]> {
   const recentMs = (options.recentDays ?? 45) * DAY_MS;
-  const now = Date.now();
+  const now = options.now !== undefined ? new Date(options.now).getTime() : Date.now();
   const out = { baseline: [] as StyleEvidence[], recent: [] as StyleEvidence[], override: [] as StyleEvidence[], contextual: [] as StyleEvidence[] };
   for (const row of rows) {
     if (row.sourceType === 'declared_preference' || row.sourceType === 'manual_feedback') {

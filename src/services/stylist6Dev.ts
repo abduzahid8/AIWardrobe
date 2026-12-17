@@ -26,15 +26,12 @@ import type { ParsedBudget } from '../utils/outfitBudget';
 export const STYLIST6_DEV_ENABLED =
   __DEV__ && process.env.EXPO_PUBLIC_STYLIST6_DEV_BRIDGE === 'true';
 
-/** Opt-in TestFlight engine, never an implicit App Store rollout.
- * Release builds use the server-owned JWT/HMAC gateway and do NOT expose
- * developer controls or the loopback bridge. Both opt-ins must be explicit;
- * production EAS profile has neither one.
+/** Stylist 6 Cloud is the default engine across simulator dev, TestFlight, and
+ * production builds unless explicitly disabled via `EXPO_PUBLIC_STYLIST6_BETA=false`.
+ * Loopback dev bridge routing remains gated behind `STYLIST6_DEV_ENABLED`.
  */
-export const STYLIST6_CLOUD_ENABLED = STYLIST6_DEV_ENABLED || (
-  !__DEV__ && process.env.EXPO_PUBLIC_STYLIST6_BETA === 'true' &&
-  process.env.EXPO_PUBLIC_APP_STAGE === 'testflight'
-);
+export const STYLIST6_CLOUD_ENABLED =
+  STYLIST6_DEV_ENABLED || process.env.EXPO_PUBLIC_STYLIST6_BETA !== 'false';
 
 /** Dev-simulator-only canary switch. Never routes TestFlight or production
  * releases to the experimental Render service. Existing Vercel staging is
@@ -68,13 +65,17 @@ export type DevEngine = 'stylist5' | 'stylist6' | 'stylist6cloud';
 
 /**
  * Default engine selection across build tiers:
- * - Simulator dev builds with `EXPO_PUBLIC_STYLIST6_DEV_BRIDGE=true` default
- *   to `'stylist6'` (local V3 Visual-First dev bridge on 127.0.0.1).
- * - Opt-in TestFlight beta builds default to `'stylist6cloud'`.
- * - Public App Store production builds always stay on `'stylist5'`.
+ * - Simulator dev, TestFlight, and App Store builds default to `'stylist6cloud'`.
+ * - In simulator dev builds with `EXPO_PUBLIC_STYLIST6_DEV_BRIDGE=true` and
+ *   `EXPO_PUBLIC_STYLIST6_LOCAL_DEFAULT=true`, defaults to `'stylist6'`
+ *   (local V3 Visual-First dev bridge on 127.0.0.1).
+ * - Falls back to `'stylist5'` only when `EXPO_PUBLIC_STYLIST6_BETA=false`
+ *   explicitly disables Stylist 6 Cloud.
  */
 export function defaultStylist6DevEngine(): DevEngine {
-  if (STYLIST6_DEV_ENABLED) return 'stylist6';
+  if (STYLIST6_DEV_ENABLED && process.env.EXPO_PUBLIC_STYLIST6_LOCAL_DEFAULT === 'true') {
+    return 'stylist6';
+  }
   return STYLIST6_CLOUD_ENABLED ? 'stylist6cloud' : 'stylist5';
 }
 

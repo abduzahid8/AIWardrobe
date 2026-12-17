@@ -16,6 +16,7 @@ const previousFlag = process.env.EXPO_PUBLIC_STYLIST6_DEV_BRIDGE;
 const previousBeta = process.env.EXPO_PUBLIC_STYLIST6_BETA;
 const previousStage = process.env.EXPO_PUBLIC_APP_STAGE;
 const previousRenderCanary = process.env.EXPO_PUBLIC_STYLIST6_RENDER_CANARY;
+const previousLocalDefault = process.env.EXPO_PUBLIC_STYLIST6_LOCAL_DEFAULT;
 afterEach(() => {
   (globalThis as any).__DEV__ = previousDev;
   if (previousFlag === undefined) delete process.env.EXPO_PUBLIC_STYLIST6_DEV_BRIDGE;
@@ -26,6 +27,8 @@ afterEach(() => {
   else process.env.EXPO_PUBLIC_APP_STAGE = previousStage;
   if (previousRenderCanary === undefined) delete process.env.EXPO_PUBLIC_STYLIST6_RENDER_CANARY;
   else process.env.EXPO_PUBLIC_STYLIST6_RENDER_CANARY = previousRenderCanary;
+  if (previousLocalDefault === undefined) delete process.env.EXPO_PUBLIC_STYLIST6_LOCAL_DEFAULT;
+  else process.env.EXPO_PUBLIC_STYLIST6_LOCAL_DEFAULT = previousLocalDefault;
   jest.restoreAllMocks();
 });
 
@@ -70,34 +73,28 @@ describe('stylist6 cloud completion safety', () => {
   });
 });
 
-describe('Stylist 6 opt-in TestFlight rollout gate', () => {
-  test('public production is NOT enrolled without both explicit flags', () => {
+describe('Stylist 6 cloud default and release boundary', () => {
+  test('Stylist 6 Cloud is active by default across dev and production while loopback dev bridge stays closed in release', () => {
     (globalThis as any).__DEV__ = false;
     delete process.env.EXPO_PUBLIC_STYLIST6_BETA;
     delete process.env.EXPO_PUBLIC_APP_STAGE;
-    expect(loadDevModule().STYLIST6_CLOUD_ENABLED).toBe(false);
+    const prod = loadDevModule();
+    expect(prod.STYLIST6_CLOUD_ENABLED).toBe(true);
+    expect(prod.STYLIST6_DEV_ENABLED).toBe(false);
+
     process.env.EXPO_PUBLIC_STYLIST6_DEV_BRIDGE = 'true';
-    expect(loadDevModule().STYLIST6_CLOUD_ENABLED).toBe(false);
+    const prodWithBridgeFlag = loadDevModule();
+    expect(prodWithBridgeFlag.STYLIST6_CLOUD_ENABLED).toBe(true);
+    expect(prodWithBridgeFlag.STYLIST6_DEV_ENABLED).toBe(false);
   });
 
-  test('a flag in production without TestFlight stage does not enable Stylist 6', () => {
-    (globalThis as any).__DEV__ = false;
-    process.env.EXPO_PUBLIC_STYLIST6_BETA = 'true';
-    process.env.EXPO_PUBLIC_APP_STAGE = 'production';
-    expect(loadDevModule().STYLIST6_CLOUD_ENABLED).toBe(false);
-    process.env.EXPO_PUBLIC_APP_STAGE = 'testflight';
-    process.env.EXPO_PUBLIC_STYLIST6_BETA = 'false';
-    expect(loadDevModule().STYLIST6_CLOUD_ENABLED).toBe(false);
-  });
-
-  test('explicit TestFlight stage uses real JWT-protected cloud while loopback remains disabled', () => {
+  test('explicit EXPO_PUBLIC_STYLIST6_BETA=false disables Stylist 6 Cloud in release builds', () => {
     (globalThis as any).__DEV__ = false;
     delete process.env.EXPO_PUBLIC_STYLIST6_DEV_BRIDGE;
+    process.env.EXPO_PUBLIC_STYLIST6_BETA = 'false';
+    expect(loadDevModule().STYLIST6_CLOUD_ENABLED).toBe(false);
     process.env.EXPO_PUBLIC_STYLIST6_BETA = 'true';
-    process.env.EXPO_PUBLIC_APP_STAGE = 'testflight';
-    const app = loadDevModule();
-    expect(app.STYLIST6_CLOUD_ENABLED).toBe(true);
-    expect(app.STYLIST6_DEV_ENABLED).toBe(false);
+    expect(loadDevModule().STYLIST6_CLOUD_ENABLED).toBe(true);
   });
 });
 
@@ -440,6 +437,7 @@ describe('stylist6 cloud staging client', () => {
     expect(await module.recoverStylist6CloudResult('../other-customer')).toBeNull();
     expect(mockFrom).not.toHaveBeenCalled();
     (globalThis as any).__DEV__=false;
+    process.env.EXPO_PUBLIC_STYLIST6_BETA='false';
     const disabled=loadDevModule();
     expect(await disabled.recoverStylist6CloudResult('qa-native-paid-request-0001'))
       .toBeNull();
@@ -484,9 +482,10 @@ describe('stylist6 cloud staging client', () => {
     expect(mockInvoke.mock.calls[0][0]).toBe('aiw-stylist6-node-staging');
   });
 
-  test('cloud invoke refuses without the dev gate, never touching the network', async () => {
+  test('cloud invoke refuses when explicitly disabled in release builds, never touching the network', async () => {
     (globalThis as any).__DEV__ = false;
     process.env.EXPO_PUBLIC_STYLIST6_DEV_BRIDGE = 'true';
+    process.env.EXPO_PUBLIC_STYLIST6_BETA = 'false';
     const mod = loadDevModule();
     const spy = jest.spyOn(globalThis, 'fetch' as any);
     await expect(mod.invokeStylist6Cloud({
@@ -1117,7 +1116,7 @@ describe('Stylist 6 surgical slot swap & opt-in appearance analysis helpers', ()
 
   test('requestStylist6SlotSwap enforces release gate, surfaces timeouts, and buildStylist6BridgeBody sanitizes personalization', async () => {
     (globalThis as any).__DEV__ = false;
-    delete process.env.EXPO_PUBLIC_STYLIST6_BETA;
+    process.env.EXPO_PUBLIC_STYLIST6_BETA = 'false';
     delete process.env.EXPO_PUBLIC_APP_STAGE;
     const disabledMod = loadDevModule();
     await expect(disabledMod.requestStylist6SlotSwap({
@@ -1203,10 +1202,17 @@ describe('Stylist 6 V3 simulator bridge defaults, local swap/appearance routing 
     ],
   });
 
-  test('defaultStylist6DevEngine selects local bridge in simulator dev, cloud in TestFlight, Stylist 5 in production', () => {
+  test('defaultStylist6DevEngine selects stylist6cloud by default across dev and production, and allows explicit local bridge default', () => {
     (globalThis as any).__DEV__ = true;
-    process.env.EXPO_PUBLIC_STYLIST6_DEV_BRIDGE = 'true';
+    delete process.env.EXPO_PUBLIC_STYLIST6_DEV_BRIDGE;
+    delete process.env.EXPO_PUBLIC_STYLIST6_LOCAL_DEFAULT;
     let mod = loadDevModule();
+    expect(mod.defaultStylist6DevEngine()).toBe('stylist6cloud');
+    expect(mod.STYLIST6_DEFAULT_VISUAL_ENABLED).toBe(true);
+
+    process.env.EXPO_PUBLIC_STYLIST6_DEV_BRIDGE = 'true';
+    process.env.EXPO_PUBLIC_STYLIST6_LOCAL_DEFAULT = 'true';
+    mod = loadDevModule();
     expect(mod.defaultStylist6DevEngine()).toBe('stylist6');
     expect(mod.STYLIST6_DEFAULT_VISUAL_ENABLED).toBe(true);
     expect(mod.STYLIST6_DEV_SWAP_URL).toBe('http://127.0.0.1:3127/swap-slot');
@@ -1214,14 +1220,13 @@ describe('Stylist 6 V3 simulator bridge defaults, local swap/appearance routing 
 
     (globalThis as any).__DEV__ = false;
     delete process.env.EXPO_PUBLIC_STYLIST6_DEV_BRIDGE;
-    process.env.EXPO_PUBLIC_STYLIST6_BETA = 'true';
-    process.env.EXPO_PUBLIC_APP_STAGE = 'testflight';
+    delete process.env.EXPO_PUBLIC_STYLIST6_LOCAL_DEFAULT;
+    delete process.env.EXPO_PUBLIC_STYLIST6_BETA;
     mod = loadDevModule();
     expect(mod.defaultStylist6DevEngine()).toBe('stylist6cloud');
     expect(mod.STYLIST6_DEFAULT_VISUAL_ENABLED).toBe(true);
 
-    delete process.env.EXPO_PUBLIC_STYLIST6_BETA;
-    delete process.env.EXPO_PUBLIC_APP_STAGE;
+    process.env.EXPO_PUBLIC_STYLIST6_BETA = 'false';
     mod = loadDevModule();
     expect(mod.defaultStylist6DevEngine()).toBe('stylist5');
     expect(mod.STYLIST6_DEFAULT_VISUAL_ENABLED).toBe(false);

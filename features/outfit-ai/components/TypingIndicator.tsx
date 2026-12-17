@@ -2,72 +2,106 @@
  * TypingIndicator — Animated dots shown while AI is thinking.
  */
 
-import React from 'react';
+import React, { useEffect } from 'react';
 import { View, StyleSheet } from 'react-native';
 import Animated, {
-    useAnimatedStyle,
-    useSharedValue,
-    withRepeat,
-    withTiming,
-    withDelay,
-    withSequence,
+  Easing,
+  cancelAnimation,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withDelay,
+  withRepeat,
+  withSequence,
+  withTiming,
 } from 'react-native-reanimated';
-import { useEffect } from 'react';
 
-interface TypingIndicatorProps {
-    color?: string;
+export interface TypingIndicatorProps {
+  color?: string;
 }
 
-export const TypingIndicator: React.FC<TypingIndicatorProps> = ({ color = '#6B7280' }) => {
-    const dot1 = useSharedValue(0);
-    const dot2 = useSharedValue(0);
-    const dot3 = useSharedValue(0);
+const DOT_DELAYS = [0, 140, 280] as const;
 
-    useEffect(() => {
-        dot1.value = withRepeat(
-            withSequence(withTiming(-6, { duration: 300 }), withTiming(0, { duration: 300 })),
-            -1, true
-        );
-        dot2.value = withDelay(150,
-            withRepeat(
-                withSequence(withTiming(-6, { duration: 300 }), withTiming(0, { duration: 300 })),
-                -1, true
-            )
-        );
-        dot3.value = withDelay(300,
-            withRepeat(
-                withSequence(withTiming(-6, { duration: 300 }), withTiming(0, { duration: 300 })),
-                -1, true
-            )
-        );
-    }, []);
+interface TypingDotProps {
+  color: string;
+  delay: number;
+  reducedMotion: boolean;
+}
 
-    const style1 = useAnimatedStyle(() => ({ transform: [{ translateY: dot1.value }] }));
-    const style2 = useAnimatedStyle(() => ({ transform: [{ translateY: dot2.value }] }));
-    const style3 = useAnimatedStyle(() => ({ transform: [{ translateY: dot3.value }] }));
+const TypingDot: React.FC<TypingDotProps> = ({ color, delay, reducedMotion }) => {
+  const progress = useSharedValue(0);
 
-    return (
-        <View style={styles.container}>
-            <Animated.View style={[styles.dot, { backgroundColor: color }, style1]} />
-            <Animated.View style={[styles.dot, { backgroundColor: color }, style2]} />
-            <Animated.View style={[styles.dot, { backgroundColor: color }, style3]} />
-        </View>
+  useEffect(() => {
+    const halfDuration = reducedMotion ? 560 : 380;
+    progress.value = 0;
+    progress.value = withDelay(
+      delay,
+      withRepeat(
+        withSequence(
+          withTiming(1, { duration: halfDuration, easing: Easing.inOut(Easing.sin) }),
+          withTiming(0, { duration: halfDuration, easing: Easing.inOut(Easing.sin) }),
+        ),
+        -1,
+        false,
+      ),
     );
+
+    return () => {
+      cancelAnimation(progress);
+    };
+  }, [delay, progress, reducedMotion]);
+
+  const dotStyle = useAnimatedStyle(() => {
+    const p = progress.value;
+    const opacity = 0.45 + 0.55 * p;
+    if (reducedMotion) {
+      return {
+        opacity,
+        transform: [{ translateY: 0 }, { scale: 1 }],
+      };
+    }
+    return {
+      opacity,
+      transform: [
+        { translateY: -5 * p },
+        { scale: 0.9 + 0.18 * p },
+      ],
+    };
+  }, [reducedMotion]);
+
+  return <Animated.View style={[styles.dot, { backgroundColor: color }, dotStyle]} />;
+};
+
+export const TypingIndicator: React.FC<TypingIndicatorProps> = ({ color = '#6B7280' }) => {
+  const reducedMotion = Boolean(useReducedMotion());
+
+  return (
+    <View style={styles.container}>
+      {DOT_DELAYS.map((delay) => (
+        <TypingDot
+          key={delay}
+          color={color}
+          delay={delay}
+          reducedMotion={reducedMotion}
+        />
+      ))}
+    </View>
+  );
 };
 
 const styles = StyleSheet.create({
-    container: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 4,
-        paddingVertical: 8,
-        paddingHorizontal: 12,
-    },
-    dot: {
-        width: 6,
-        height: 6,
-        borderRadius: 3,
-    },
+  container: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+  },
+  dot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
 });
 
 export default TypingIndicator;

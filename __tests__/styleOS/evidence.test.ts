@@ -78,7 +78,7 @@ test('layers separate baseline / recent / override / contextual', () => {
       context: { contextId: 'gym' },
     }),
   ];
-  const layers = layerStyleEvidence(rows, { contextId: 'gym' });
+  const layers = layerStyleEvidence(rows, { contextId: 'gym', now: NOW });
   expect(layers.override).toHaveLength(1);
   expect(layers.baseline).toHaveLength(1);
   expect(layers.recent).toHaveLength(1);

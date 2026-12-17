@@ -240,7 +240,10 @@ export async function generateOutfitsFromDB(
         catch {
             return { success: false, outfits: [], error: 'invalid_generation_request', code:'invalid_generation_request',stage:'admission',errorTranslationKey: 'outfitMaker.invalidRequest' };
         }
-        const invokeOnce = (ignoreHistory = false) => supabase.functions.invoke('generate-outfits', {
+        const targetFunction = process.env.EXPO_PUBLIC_STYLIST6_BETA === 'true'
+            ? 'aiw-stylist6-node-staging'
+            : 'generate-outfits';
+        const invokeOnce = (ignoreHistory = false) => supabase.functions.invoke(targetFunction, {
             signal: controller.signal,
             headers: { Authorization: `Bearer ${session.access_token}` },
             body: ignoreHistory ? { ...body, excludeItemIds: [], excludeProductKeys: [] } : body,

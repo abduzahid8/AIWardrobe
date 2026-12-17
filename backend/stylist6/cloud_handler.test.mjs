@@ -981,7 +981,7 @@ test('catalog discovery RPC accepts only validated hex seed and stays within 100
 test('cloud discovery attaches bounded live import observations to matching SKU metadata', async (t) => {
   const { createCloudIo } = await import('./cloud_handler.mjs');
   const { adaptCatalog } = await import('./catalog_adapter.mjs');
-  const observed = '2026-10-26T00:00:00Z';
+  const observed = new Date(Date.now() - 15 * 86400_000).toISOString();
   const calls = { discovery: 0, observations: 0 };
   const rpcRows = SHOP.map(({ is_active, ...rest }) => rest);
   t.mock.method(globalThis, 'fetch', async (url, options) => {

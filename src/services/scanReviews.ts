@@ -4,6 +4,7 @@ import { authEvents } from '../../store/authEvents';
 import type { AnalysisResult } from '../features/wardrobe/useVideoAnalysis';
 
 const ROOT = 'aiwardrobe-scan-reviews';
+export const MAX_SCAN_REVIEW_ITEMS = 100;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const id = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r=Math.floor(Math.random()*16); return (c==='x'?r:(r&3)|8).toString(16); });
 let work: Promise<unknown> = Promise.resolve();
@@ -27,7 +28,7 @@ async function readRecord(folder:string, reviewId:string, owner:string):Promise<
   const text=await FileSystem.readAsStringAsync(`${folder}${reviewId}.json`);
   let value:any;
   try { value=JSON.parse(text); } catch { throw new InvalidScanReview('Invalid scan review JSON'); }
-  if(!value||value.version!==1||value.id!==reviewId||value.owner!==owner||!Number.isSafeInteger(value.createdAt)||value.createdAt<=0||(value.sourceQueueId!==undefined&&(typeof value.sourceQueueId!=='string'||!/^[a-z0-9_-]{1,100}$/i.test(value.sourceQueueId)))||!Array.isArray(value.result?.detectedItems)||!value.result.detectedItems.length||value.result.detectedItems.length>20)throw new InvalidScanReview('Invalid scan review');
+  if(!value||value.version!==1||value.id!==reviewId||value.owner!==owner||!Number.isSafeInteger(value.createdAt)||value.createdAt<=0||(value.sourceQueueId!==undefined&&(typeof value.sourceQueueId!=='string'||!/^[a-z0-9_-]{1,100}$/i.test(value.sourceQueueId)))||!Array.isArray(value.result?.detectedItems)||!value.result.detectedItems.length||value.result.detectedItems.length>MAX_SCAN_REVIEW_ITEMS)throw new InvalidScanReview('Invalid scan review');
   const itemIds=new Set<string>();
   for(const item of value.result.detectedItems){
     if(!item||!UUID.test(item.reviewItemId)||typeof item.frameImage!=='string'||!item.frameImage.startsWith('data:image/')||typeof item.itemType!=='string')throw new InvalidScanReview('Invalid scan review item');

@@ -71,8 +71,14 @@ type DecodedImage = {
 }
 
 function decodeImageDataUrl(image: string): DecodedImage {
-  const mime = normalizeMimeType(image)
   const bytes = base64ToBytes(image)
+  const isPngMagic =
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  const mime = isPngMagic ? 'image/png' : normalizeMimeType(image)
 
   if (mime === 'image/png') {
     const png = PNG.sync.read(Buffer.from(bytes))
@@ -124,6 +130,184 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+const CANONICAL_CATEGORIES = [
+  't-shirt',
+  'shirt',
+  'blouse',
+  'sweater',
+  'hoodie',
+  'jacket',
+  'coat',
+  'cardigan',
+  'dress',
+  'skirt',
+  'pants',
+  'trousers',
+  'jeans',
+  'shorts',
+  'shoes',
+  'sneakers',
+  'boots',
+  'sandals',
+  'bag',
+  'hat',
+  'scarf',
+  'belt',
+  'clothing',
+] as const
+
+const CANONICAL_STYLES = [
+  'casual',
+  'formal',
+  'sport',
+  'semi_classic',
+  'elegant',
+  'minimalist',
+  'other',
+] as const
+
+const CANONICAL_COLORS = [
+  'black',
+  'white',
+  'grey',
+  'beige',
+  'cream',
+  'brown',
+  'red',
+  'pink',
+  'orange',
+  'yellow',
+  'green',
+  'teal',
+  'blue',
+  'navy',
+  'purple',
+  'multicolor',
+] as const
+
+const CANONICAL_COLOR_HEX: Record<string, string> = {
+  black: '#1A1A1A',
+  white: '#FFFFFF',
+  grey: '#808080',
+  beige: '#D4C4A8',
+  cream: '#F5F5DC',
+  brown: '#8B4513',
+  red: '#C62828',
+  pink: '#E91E63',
+  orange: '#EF6C00',
+  yellow: '#FBC02D',
+  green: '#2E7D32',
+  teal: '#008080',
+  blue: '#1E88E5',
+  navy: '#1B2A4A',
+  purple: '#7B1FA2',
+  multicolor: '#808080',
+}
+
+const CANONICAL_SECTIONS = [
+  'tops',
+  'bottoms',
+  'dresses',
+  'outerwear',
+  'shoes',
+  'accessories',
+] as const
+
+const CANONICAL_PATTERNS = [
+  'solid',
+  'striped',
+  'checkered',
+  'plaid',
+  'printed',
+  'textured',
+] as const
+
+const MULTI_GARMENT_CATEGORY_ALIASES: Record<string, string> = {
+  tee: 't-shirt',
+  tshirt: 't-shirt',
+  't shirt': 't-shirt',
+  't-shirt': 't-shirt',
+  'polo shirt': 'shirt',
+  polo: 'shirt',
+  'dress shirt': 'shirt',
+  'button-down': 'shirt',
+  'button down': 'shirt',
+  oxford: 'shirt',
+  top: 'top',
+  tank: 'top',
+  'tank top': 'top',
+  camisole: 'top',
+  knit: 'sweater',
+  knitwear: 'sweater',
+  pullover: 'sweater',
+  jumper: 'sweater',
+  turtleneck: 'sweater',
+  sweatshirt: 'hoodie',
+  blazer: 'blazer',
+  'suit jacket': 'blazer',
+  'sport coat': 'blazer',
+  vest: 'vest',
+  gilet: 'vest',
+  parka: 'coat',
+  trench: 'coat',
+  overcoat: 'coat',
+  bomber: 'jacket',
+  windbreaker: 'jacket',
+  overshirt: 'jacket',
+  chinos: 'pants',
+  chino: 'pants',
+  slacks: 'pants',
+  trouser: 'trousers',
+  jean: 'jeans',
+  short: 'shorts',
+  jumpsuit: 'dress',
+  romper: 'dress',
+  gown: 'dress',
+  shoe: 'shoes',
+  sneaker: 'sneakers',
+  trainer: 'sneakers',
+  trainers: 'sneakers',
+  boot: 'boots',
+  sandal: 'sandals',
+  loafer: 'shoes',
+  loafers: 'shoes',
+  heel: 'shoes',
+  heels: 'shoes',
+  flats: 'shoes',
+  handbag: 'bag',
+  backpack: 'bag',
+  tote: 'bag',
+  purse: 'bag',
+  cap: 'hat',
+  beanie: 'hat',
+  sunglasses: 'accessories',
+  glasses: 'accessories',
+  watch: 'accessories',
+  tie: 'accessories',
+  necktie: 'accessories',
+  jewelry: 'accessories',
+  accessory: 'accessories',
+}
+
+const NON_GARMENT_OBJECT_RE =
+  /\b(hanger|hangers|closet\s*rod|shelf|shelves|mannequin|price\s*tag|ui\s*badge)\b|^wall$|^door$|^rod$|^background$/i
+
+type MultiGarmentBBox = [number, number, number, number]
+
+type DetectedMultiGarmentItem = {
+  category: string
+  section: string
+  specificType: string
+  color: string
+  colorHex: string
+  pattern: string
+  material: string | null
+  style: string
+  description: string
+  confidence: number
+  bbox: MultiGarmentBBox
+}
+
 function buildClothingClassificationPrompt(): string {
   return `Analyze only the primary clothing item in this image.
 Ignore price tags, sale badges, screenshot UI, text overlays, icons, mannequins, hangers, hands, and background props.
@@ -136,6 +320,17 @@ Return ONLY a valid JSON object with these exact fields:
 Use category shoes for loafers, boat shoes, drivers, oxfords, derbies, heels or flats; never label these sneakers. Use shoeType only for footwear, otherwise null. Do not claim an unseen sole construction.
 Footwear rule: a soft unstructured slip-on with tie laces and a pebbled sole is a driving_moccasin, NOT a loafer. Structured slip-ons with a saddle/strap (penny), metal bit, or tassels are loafers — name the subtype. Drivers sit a full formality tier below loafers and never pair with tailoring.
 For the color field: choose the single best match from the allowed list. Use 'navy' for dark blue, 'teal' for blue-green, 'pink' for light red/coral/rose, 'multicolor' for patterns/prints.
+Return valid JSON only.`
+}
+
+function buildMultiGarmentDetectionPrompt(): string {
+  return `Detect ALL distinct clearly visible clothing items, footwear, and fashion accessories in this closet or wardrobe frame (up to 8 items per frame).
+Ignore hangers, closet rods, shelves, doors, walls, floor, skin/mannequins, UI badges, price tags, and edge slivers that are less than 25% visible.
+Do not merge separate side-by-side hanging garments into one bounding box; emit one item object per distinct visible garment with a tight bounding box "bbox_xyxy": [x1, y1, x2, y2] (left, top, right, bottom) in 0..1000 integer coordinates (or 0.0..1.0 normalized).
+If the frame shows only an empty closet, wall, door, rod, or bare hangers with no clearly visible garments, return {"items":[]}.
+Report material as null when fabric cannot be identified from the image; do not invent a fabric name.
+Return ONLY valid JSON matching this exact schema:
+{"items":[{"category":"t-shirt|shirt|blouse|sweater|hoodie|jacket|coat|cardigan|blazer|vest|dress|skirt|pants|trousers|jeans|shorts|shoes|sneakers|boots|sandals|bag|hat|scarf|belt|clothing","section":"tops|bottoms|dresses|outerwear|shoes|accessories","specificType":"concise specific item name","style":"casual|formal|sport|semi_classic|elegant|minimalist|other","color":"black|white|grey|beige|cream|brown|red|pink|orange|yellow|green|teal|blue|navy|purple|multicolor","colorHex":"#RRGGBB","pattern":"solid|striped|checkered|plaid|printed|textured","material":"fabric or null","description":"1-2 sentence description of this item only","confidence":0.0,"bbox_xyxy":[100,120,350,650]}]}
 Return valid JSON only.`
 }
 
@@ -167,7 +362,8 @@ function parseNvidiaResponseText(responseText: string): any {
 
 function parseClassificationContent(content: string): any {
   try {
-    const match = content.match(/\{[\s\S]*\}/)
+    const cleaned = content.replace(/<think>[\s\S]*?<\/think>/gi, '')
+    const match = cleaned.match(/\{[\s\S]*\}/)
     return match ? JSON.parse(match[0]) : null
   } catch { return null }
 }
@@ -185,8 +381,11 @@ function mapCategoryToSection(rawCategory: string, rawSection?: string): string 
     sweater: 'tops',
     hoodie: 'tops',
     cardigan: 'tops',
+    top: 'tops',
     jacket: 'outerwear',
     coat: 'outerwear',
+    blazer: 'outerwear',
+    vest: 'outerwear',
     dress: 'dresses',
     skirt: 'bottoms',
     pants: 'bottoms',
@@ -201,36 +400,287 @@ function mapCategoryToSection(rawCategory: string, rawSection?: string): string 
     hat: 'accessories',
     scarf: 'accessories',
     belt: 'accessories',
+    accessories: 'accessories',
   }
 
   return labelToSection[String(rawCategory || '').toLowerCase()] || 'other'
+}
+
+function normalizeMultiGarmentCategory(rawCategory: string, rawSpecificType: string): string {
+  const candidates = [rawCategory, rawSpecificType.toLowerCase()].filter(Boolean)
+  for (const candidate of candidates) {
+    if ((CANONICAL_CATEGORIES as readonly string[]).includes(candidate) && candidate !== 'clothing') {
+      return candidate
+    }
+    if (MULTI_GARMENT_CATEGORY_ALIASES[candidate]) {
+      return MULTI_GARMENT_CATEGORY_ALIASES[candidate]
+    }
+  }
+
+  const combined = `${rawCategory} ${rawSpecificType}`.toLowerCase()
+  if (/\bblazer\b|\bsuit jacket\b|\bsport coat\b/.test(combined)) return 'blazer'
+  if (/\bcardigan\b/.test(combined)) return 'cardigan'
+  if (/\bjacket\b|\bbomber\b|\bwindbreaker\b|\bovershirt\b/.test(combined)) return 'jacket'
+  if (/\bcoat\b|\bparka\b|\btrench\b|\bovercoat\b/.test(combined)) return 'coat'
+  if (/\bvest\b|\bgilet\b/.test(combined)) return 'vest'
+  if (/\bhoodie\b|\bsweatshirt\b/.test(combined)) return 'hoodie'
+  if (/\bsweater\b|\bpullover\b|\bknit\b|\bturtleneck\b|\bjumper\b/.test(combined)) return 'sweater'
+  if (/\bt-shirt\b|\btshirt\b|\btee\b/.test(combined)) return 't-shirt'
+  if (/\bblouse\b/.test(combined)) return 'blouse'
+  if (/\bshirt\b|\bpolo\b|\boxford\b/.test(combined)) return 'shirt'
+  if (/\bdress\b|\bgown\b|\bjumpsuit\b|\bromper\b/.test(combined)) return 'dress'
+  if (/\bskirt\b/.test(combined)) return 'skirt'
+  if (/\bjeans\b|\bdenim\b/.test(combined)) return 'jeans'
+  if (/\bshorts\b/.test(combined)) return 'shorts'
+  if (/\btrousers\b/.test(combined)) return 'trousers'
+  if (/\bpants\b|\bchinos\b|\bslacks\b/.test(combined)) return 'pants'
+  if (/\bsneakers\b|\btrainers\b/.test(combined)) return 'sneakers'
+  if (/\bboots\b/.test(combined)) return 'boots'
+  if (/\bsandals\b/.test(combined)) return 'sandals'
+  if (/\bshoes\b|\bloafer\b|\boxford\b|\bderby\b|\bheel\b|\bflat\b|\bmoccasin\b/.test(combined)) return 'shoes'
+  if (/\bbag\b|\btote\b|\bpurse\b|\bbackpack\b/.test(combined)) return 'bag'
+  if (/\bhat\b|\bcap\b|\bbeanie\b/.test(combined)) return 'hat'
+  if (/\bscarf\b/.test(combined)) return 'scarf'
+  if (/\bbelt\b/.test(combined)) return 'belt'
+  if (/\btop\b/.test(combined)) return 'top'
+
+  return 'clothing'
+}
+
+function resolveMultiGarmentSection(
+  category: string,
+  rawSection: unknown,
+  specificType: string,
+  description: string,
+): string {
+  const fromCategory = mapCategoryToSection(category)
+  if ((CANONICAL_SECTIONS as readonly string[]).includes(fromCategory)) {
+    return fromCategory
+  }
+
+  const sectionText = typeof rawSection === 'string' ? rawSection.trim().toLowerCase() : ''
+  const sectionAliases: Record<string, string> = {
+    top: 'tops',
+    tops: 'tops',
+    bottom: 'bottoms',
+    bottoms: 'bottoms',
+    dress: 'dresses',
+    dresses: 'dresses',
+    outerwear: 'outerwear',
+    shoe: 'shoes',
+    shoes: 'shoes',
+    accessory: 'accessories',
+    accessories: 'accessories',
+  }
+  if (sectionAliases[sectionText]) {
+    return sectionAliases[sectionText]
+  }
+
+  const text = `${specificType} ${description}`.toLowerCase()
+  if (/\b(jacket|coat|blazer|vest|parka|trench|overcoat)\b/.test(text)) return 'outerwear'
+  if (/\b(pant|trouser|jean|chino|skirt|short)\b/.test(text)) return 'bottoms'
+  if (/\b(dress|gown|jumpsuit)\b/.test(text)) return 'dresses'
+  if (/\b(shoe|sneaker|boot|sandal|loafer|heel)\b/.test(text)) return 'shoes'
+  if (/\b(bag|hat|scarf|belt|watch|sunglass)\b/.test(text)) return 'accessories'
+  return 'tops'
+}
+
+function normalizeCanonicalColor(rawColor: unknown): string {
+  const text = typeof rawColor === 'string' ? rawColor.trim().toLowerCase() : ''
+  if (!text) return 'grey'
+  if ((CANONICAL_COLORS as readonly string[]).includes(text)) return text
+  if (/\b(black|charcoal|ebony|jet|onyx)\b/.test(text)) return 'black'
+  if (/\b(white|ivory|off-white|off white|snow|chalk)\b/.test(text)) return 'white'
+  if (/\b(grey|gray|silver|slate|ash|heather|stone)\b/.test(text)) return 'grey'
+  if (/\b(cream|ecru|champagne|vanilla|oatmeal)\b/.test(text)) return 'cream'
+  if (/\b(beige|tan|khaki|sand|camel|taupe|nude|wheat)\b/.test(text)) return 'beige'
+  if (/\b(brown|chocolate|mocha|espresso|cognac|chestnut|rust|bronze|mahogany)\b/.test(text)) return 'brown'
+  if (/\b(pink|coral|blush|rose|fuchsia|salmon|magenta)\b/.test(text)) return 'pink'
+  if (/\b(red|burgundy|wine|maroon|crimson|scarlet|garnet|oxblood)\b/.test(text)) return 'red'
+  if (/\b(orange|amber|terracotta|apricot|peach|tangerine)\b/.test(text)) return 'orange'
+  if (/\b(yellow|gold|mustard|lemon|ochre)\b/.test(text)) return 'yellow'
+  if (/\b(teal|turquoise|aqua|cyan|seafoam|petrol)\b/.test(text)) return 'teal'
+  if (/\b(green|olive|forest|sage|mint|emerald|lime|moss|hunter)\b/.test(text)) return 'green'
+  if (/\b(navy|midnight|dark blue|indigo)\b/.test(text)) return 'navy'
+  if (/\b(blue|denim|cobalt|royal|sky|azure|chambray)\b/.test(text)) return 'blue'
+  if (/\b(purple|violet|lavender|lilac|plum|mauve|aubergine)\b/.test(text)) return 'purple'
+  if (/\b(multi|multicolor|multicolour|rainbow|floral|patterned)\b/.test(text)) return 'multicolor'
+  return 'grey'
+}
+
+function normalizeColorHex(rawHex: unknown, canonicalColor: string): string {
+  if (typeof rawHex === 'string') {
+    const trimmed = rawHex.trim()
+    if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) return trimmed.toUpperCase()
+    if (/^[0-9a-fA-F]{6}$/.test(trimmed)) return `#${trimmed.toUpperCase()}`
+    if (/^#[0-9a-fA-F]{3}$/.test(trimmed)) {
+      const [r, g, b] = trimmed.slice(1).toUpperCase().split('')
+      return `#${r}${r}${g}${g}${b}${b}`
+    }
+  }
+  return CANONICAL_COLOR_HEX[canonicalColor] ?? '#808080'
+}
+
+function normalizePattern(rawPattern: unknown): string {
+  const text = typeof rawPattern === 'string' ? rawPattern.trim().toLowerCase() : ''
+  if (!text) return 'solid'
+  if ((CANONICAL_PATTERNS as readonly string[]).includes(text)) return text
+  if (/stripe|pinstripe/.test(text)) return 'striped'
+  if (/check|gingham|houndstooth/.test(text)) return 'checkered'
+  if (/plaid|tartan/.test(text)) return 'plaid'
+  if (/print|floral|graphic|polka|camo|pattern/.test(text)) return 'printed'
+  if (/textur|ribbed|knit|cable|corduroy|boucle|tweed|waffle|quilt|herringbone/.test(text)) return 'textured'
+  if (/solid|plain|none/.test(text)) return 'solid'
+  return 'solid'
+}
+
+function normalizeStyle(rawStyle: unknown): string {
+  const text = typeof rawStyle === 'string' ? rawStyle.trim().toLowerCase() : ''
+  if ((CANONICAL_STYLES as readonly string[]).includes(text)) return text
+  if (/smart|business|classic/.test(text)) return 'semi_classic'
+  if (/sport|athletic|athleisure|gym/.test(text)) return 'sport'
+  if (/formal|tailor|evening|black tie/.test(text)) return 'formal'
+  if (/minimal/.test(text)) return 'minimalist'
+  if (/elegant|chic|luxury/.test(text)) return 'elegant'
+  if (/casual|everyday|street/.test(text)) return 'casual'
+  return 'other'
+}
+
+function normalizeBBox(raw: unknown): MultiGarmentBBox | null {
+  if (!Array.isArray(raw) || raw.length < 4) return null
+  const [rx, ry, rw, rh] = raw.slice(0, 4).map(Number)
+  if (![rx, ry, rw, rh].every(Number.isFinite) || rw <= 0 || rh <= 0) return null
+  const x1 = clamp(rx, 0, 1)
+  const y1 = clamp(ry, 0, 1)
+  const x2 = clamp(rx + rw, 0, 1)
+  const y2 = clamp(ry + rh, 0, 1)
+  const w = Math.max(0, x2 - x1)
+  const h = Math.max(0, y2 - y1)
+  if (w <= 0 || h <= 0) return null
+  const round4 = (n: number) => Math.round(n * 10000) / 10000
+  return [round4(x1), round4(y1), round4(w), round4(h)]
+}
+
+function normalizeMaterial(raw: unknown): string | null {
+  const trimmed = typeof raw === 'string' ? raw.trim() : ''
+  return trimmed && !['null', 'none', 'unknown', 'unspecified', 'fabric'].includes(trimmed.toLowerCase())
+    ? trimmed
+    : null
+}
+
+function normalizeBBoxFromItem(item: Record<string, unknown>): MultiGarmentBBox | null {
+  const round4 = (n: number) => Math.round(n * 10000) / 10000
+  const xyxyRaw = item.bbox_xyxy ?? item.box_2d
+  if (Array.isArray(xyxyRaw) && xyxyRaw.length >= 4) {
+    let [x1, y1, x2, y2] = xyxyRaw.slice(0, 4).map(Number)
+    if (![x1, y1, x2, y2].every(Number.isFinite)) return null
+    const maxV = Math.max(Math.abs(x1), Math.abs(y1), Math.abs(x2), Math.abs(y2))
+    if (maxV > 1.25 && maxV <= 1005) {
+      x1 /= 1000; y1 /= 1000; x2 /= 1000; y2 /= 1000
+    } else if (maxV > 1005) {
+      return null
+    }
+    x1 = clamp(x1, 0, 1); y1 = clamp(y1, 0, 1)
+    x2 = clamp(x2, 0, 1); y2 = clamp(y2, 0, 1)
+    const w = Math.max(0, x2 - x1)
+    const h = Math.max(0, y2 - y1)
+    if (w <= 0 || h <= 0) return null
+    return [round4(x1), round4(y1), round4(w), round4(h)]
+  }
+
+  const raw = item.bbox
+  if (!Array.isArray(raw) || raw.length < 4) return null
+  const vals = raw.slice(0, 4).map(Number)
+  if (!vals.every(Number.isFinite)) return null
+  const [v0, v1, v2, v3] = vals
+  const maxV = Math.max(Math.abs(v0), Math.abs(v1), Math.abs(v2), Math.abs(v3))
+  if (maxV > 1.25 && maxV <= 1005) {
+    // Handle 0..1000 coordinates emitted in bbox by VLM models.
+    const isXyxy = v2 > v0 && v3 > v1 && (v0 + v2 > 1000 || v1 + v3 > 1000)
+    const x1 = clamp(v0 / 1000, 0, 1)
+    const y1 = clamp(v1 / 1000, 0, 1)
+    const x2 = clamp((isXyxy ? v2 : v0 + v2) / 1000, 0, 1)
+    const y2 = clamp((isXyxy ? v3 : v1 + v3) / 1000, 0, 1)
+    const w = Math.max(0, x2 - x1)
+    const h = Math.max(0, y2 - y1)
+    if (w <= 0 || h <= 0) return null
+    return [round4(x1), round4(y1), round4(w), round4(h)]
+  }
+  return normalizeBBox(raw)
+}
+
+function normalizeMultiGarmentItem(raw: unknown): DetectedMultiGarmentItem | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const item = raw as Record<string, unknown>
+  const bbox = normalizeBBoxFromItem(item)
+  if (!bbox) return null
+
+  const rawCategory = typeof item.category === 'string' ? item.category.trim().toLowerCase() : ''
+  const rawSpecificType = typeof item.specificType === 'string' ? item.specificType.trim() : ''
+  if (!rawCategory && !rawSpecificType) return null
+  if (NON_GARMENT_OBJECT_RE.test(rawCategory)) return null
+
+  const category = normalizeMultiGarmentCategory(rawCategory, rawSpecificType)
+  if (category === 'clothing' && NON_GARMENT_OBJECT_RE.test(rawSpecificType.toLowerCase())) return null
+
+  const rawDescription = typeof item.description === 'string' ? item.description.trim() : ''
+  const specificType = rawSpecificType || (rawCategory && rawCategory !== category ? rawCategory : category)
+  const section = resolveMultiGarmentSection(category, item.section, specificType, rawDescription)
+  const color = normalizeCanonicalColor(item.color)
+  const colorHex = normalizeColorHex(item.colorHex, color)
+  const pattern = normalizePattern(item.pattern)
+  const style = normalizeStyle(item.style)
+
+  const material = normalizeMaterial(item.material)
+
+  const description = rawDescription || `${color} ${specificType}`
+  const confidence =
+    typeof item.confidence === 'number' && Number.isFinite(item.confidence)
+      ? clamp(item.confidence, 0, 1)
+      : 0
+
+  return {
+    category,
+    section,
+    specificType,
+    color,
+    colorHex,
+    pattern,
+    material,
+    style,
+    description,
+    confidence,
+    bbox,
+  }
 }
 
 class ClassificationUnavailableError extends Error {
   constructor() { super('ai_classification_unavailable'); this.name = 'ClassificationUnavailableError' }
 }
 
-async function classifyClothingWithNvidia(nvidiaToken: string, imageDataUrl: string): Promise<{
-  classification: { category: string; section: string; confidence: number; attributes: { style: string; color: string; material: string | null; shoeType?: string } }
-  description: string
-}> {
+async function callNvidiaVisionJson(
+  nvidiaToken: string,
+  messages: Array<{ role: string; content: unknown }>,
+  maxTokens: number,
+): Promise<Record<string, unknown>> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 45000)
   try {
     const response = await fetch(NVIDIA_API_URL, {
-      method: 'POST', signal: controller.signal,
-      headers: { Authorization: `Bearer ${nvidiaToken}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        Authorization: `Bearer ${nvidiaToken}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
       body: JSON.stringify({
         // The previous Llama 3.2 endpoint returns provider HTTP 404.
         model: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
         chat_template_kwargs: { enable_thinking: false },
-        messages: [
-          { role: 'user', content: 'Classify a black casual leather belt. Return only the garment JSON object, without prose or Markdown.' },
-          { role: 'assistant', content: '{"category":"belt","section":"accessories","style":"casual","color":"black","material":"leather","description":"A black leather belt."}' },
-          { role: 'user', content: [
-          { type: 'image_url', image_url: { url: imageDataUrl } },
-          { type: 'text', text: buildClothingClassificationPrompt() },
-        ] }], max_tokens: 300, temperature: 0,
+        messages,
+        max_tokens: maxTokens,
+        temperature: 0,
       }),
     })
     if (!response.ok) {
@@ -241,44 +691,108 @@ async function classifyClothingWithNvidia(nvidiaToken: string, imageDataUrl: str
     const content = envelope?.choices?.[0]?.message?.content
     if (typeof content !== 'string') throw new ClassificationUnavailableError()
     const parsed = parseClassificationContent(content)
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new ClassificationUnavailableError()
-    const normalized = (value: unknown) => typeof value === 'string' ? value.trim().toLowerCase() : ''
-    const category = normalized(parsed.category)
-    const style = normalized(parsed.style)
-    const color = normalized(parsed.color)
-    const categories = ['t-shirt', 'shirt', 'blouse', 'sweater', 'hoodie', 'jacket', 'coat', 'cardigan', 'dress', 'skirt', 'pants', 'trousers', 'jeans', 'shorts', 'shoes', 'sneakers', 'boots', 'sandals', 'bag', 'hat', 'scarf', 'belt', 'clothing']
-    const styles = ['casual', 'formal', 'sport', 'semi_classic', 'elegant', 'minimalist', 'other']
-    const colors = ['black', 'white', 'grey', 'beige', 'cream', 'brown', 'red', 'pink', 'orange', 'yellow', 'green', 'teal', 'blue', 'navy', 'purple', 'multicolor']
-    if (!categories.includes(category) || !styles.includes(style) || !colors.includes(color) ||
-        typeof parsed.description !== 'string' || !parsed.description.trim() ||
-        (parsed.material != null && typeof parsed.material !== 'string') ||
-        (parsed.confidence != null && (typeof parsed.confidence !== 'number' || !Number.isFinite(parsed.confidence) || parsed.confidence < 0 || parsed.confidence > 1))) {
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       throw new ClassificationUnavailableError()
     }
-    const footwear = ['shoes', 'sneakers', 'boots', 'sandals'].includes(category)
-    const reportedShoeType = parsed.shoeType == null ? null : normalized(parsed.shoeType)
-    const shoeType = reportedShoeType && !['null','none','unknown','unspecified'].includes(reportedShoeType) ? reportedShoeType : null
-    const shoeTypes = ['penny_loafer','bit_loafer','tassel_loafer','driving_moccasin','boat_shoe','oxford','derby','sneaker','sandal','boot','other']
-    if (shoeType != null && (!footwear || !shoeTypes.includes(shoeType) ||
-        (category === 'sneakers' && !['sneaker','other'].includes(shoeType)) ||
-        (category === 'boots' && !['boot','other'].includes(shoeType)) ||
-        (category === 'sandals' && !['sandal','other'].includes(shoeType)))) throw new ClassificationUnavailableError()
-    const material = parsed.material?.trim() || null
-    const knownMaterial = material && !['null', 'none', 'unknown', 'unspecified', 'fabric'].includes(material.toLowerCase()) ? material : null
-    return {
-      classification: {
-        category, section: mapCategoryToSection(category),
-        // Zero denotes unknown confidence when the provider does not report it.
-        confidence: parsed.confidence ?? 0,
-        attributes: { style, color, material: knownMaterial, ...(shoeType ? { shoeType } : {}) },
-      },
-      description: parsed.description.trim(),
-    }
+    return parsed as Record<string, unknown>
   } catch {
     throw new ClassificationUnavailableError()
   } finally {
     clearTimeout(timer)
   }
+}
+
+async function classifyClothingWithNvidia(nvidiaToken: string, imageDataUrl: string): Promise<{
+  classification: { category: string; section: string; confidence: number; attributes: { style: string; color: string; material: string | null; shoeType?: string } }
+  description: string
+}> {
+  const parsed: any = await callNvidiaVisionJson(
+    nvidiaToken,
+    [
+      { role: 'user', content: 'Classify a black casual leather belt. Return only the garment JSON object, without prose or Markdown.' },
+      { role: 'assistant', content: '{"category":"belt","section":"accessories","style":"casual","color":"black","material":"leather","description":"A black leather belt."}' },
+      {
+        role: 'user',
+        content: [
+          { type: 'image_url', image_url: { url: imageDataUrl } },
+          { type: 'text', text: buildClothingClassificationPrompt() },
+        ],
+      },
+    ],
+    300,
+  )
+  const normalized = (value: unknown) => typeof value === 'string' ? value.trim().toLowerCase() : ''
+  const category = normalized(parsed.category)
+  const style = normalized(parsed.style)
+  const color = normalized(parsed.color)
+  if (!(CANONICAL_CATEGORIES as readonly string[]).includes(category) ||
+      !(CANONICAL_STYLES as readonly string[]).includes(style) ||
+      !(CANONICAL_COLORS as readonly string[]).includes(color) ||
+      typeof parsed.description !== 'string' || !parsed.description.trim() ||
+      (parsed.material != null && typeof parsed.material !== 'string') ||
+      (parsed.confidence != null && (typeof parsed.confidence !== 'number' || !Number.isFinite(parsed.confidence) || parsed.confidence < 0 || parsed.confidence > 1))) {
+    throw new ClassificationUnavailableError()
+  }
+  const footwear = ['shoes', 'sneakers', 'boots', 'sandals'].includes(category)
+  const reportedShoeType = parsed.shoeType == null ? null : normalized(parsed.shoeType)
+  const shoeType = reportedShoeType && !['null', 'none', 'unknown', 'unspecified'].includes(reportedShoeType) ? reportedShoeType : null
+  const shoeTypes = ['penny_loafer', 'bit_loafer', 'tassel_loafer', 'driving_moccasin', 'boat_shoe', 'oxford', 'derby', 'sneaker', 'sandal', 'boot', 'other']
+  if (shoeType != null && (!footwear || !shoeTypes.includes(shoeType) ||
+      (category === 'sneakers' && !['sneaker', 'other'].includes(shoeType)) ||
+      (category === 'boots' && !['boot', 'other'].includes(shoeType)) ||
+      (category === 'sandals' && !['sandal', 'other'].includes(shoeType)))) throw new ClassificationUnavailableError()
+  const knownMaterial = normalizeMaterial(parsed.material)
+  return {
+    classification: {
+      category, section: mapCategoryToSection(category),
+      // Zero denotes unknown confidence when the provider does not report it.
+      confidence: parsed.confidence ?? 0,
+      attributes: { style, color, material: knownMaterial, ...(shoeType ? { shoeType } : {}) },
+    },
+    description: parsed.description.trim(),
+  }
+}
+
+async function detectMultipleGarmentsWithNvidia(
+  nvidiaToken: string,
+  imageDataUrl: string,
+): Promise<DetectedMultiGarmentItem[]> {
+  const parsed = await callNvidiaVisionJson(
+    nvidiaToken,
+    [
+      {
+        role: 'user',
+        content: 'Detect clothing items in an empty wooden closet shelf with bare hangers only. Return only valid JSON.',
+      },
+      {
+        role: 'assistant',
+        content: '{"items":[]}',
+      },
+      {
+        role: 'user',
+        content: [
+          { type: 'image_url', image_url: { url: imageDataUrl } },
+          { type: 'text', text: buildMultiGarmentDetectionPrompt() },
+        ],
+      },
+    ],
+    1400,
+  )
+
+  if (!Array.isArray(parsed.items)) {
+    throw new ClassificationUnavailableError()
+  }
+
+  const normalizedItems: DetectedMultiGarmentItem[] = []
+  for (const rawItem of parsed.items) {
+    const normalized = normalizeMultiGarmentItem(rawItem)
+    if (normalized) {
+      normalizedItems.push(normalized)
+    }
+    if (normalizedItems.length >= 8) break
+  }
+
+  return normalizedItems
 }
 
 function estimateBorderBackground(
@@ -906,6 +1420,73 @@ function expandDetectionBox(
   return { ...box, x, y, width, height }
 }
 
+function extractRgbaRegion(
+  decoded: DecodedImage,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+): Uint8ClampedArray {
+  const cropped = new Uint8ClampedArray(width * height * 4)
+  const rowBytes = width * 4
+  for (let row = 0; row < height; row++) {
+    const srcStart = ((y + row) * decoded.width + x) * 4
+    cropped.set(decoded.data.subarray(srcStart, srcStart + rowBytes), row * rowBytes)
+  }
+  return cropped
+}
+
+function cropDecodedImageToJpegDataUrl(
+  decoded: DecodedImage,
+  bbox: MultiGarmentBBox,
+  quality = 88,
+): string {
+  const [nx, ny, nw, nh] = bbox
+  const rawX = nx * decoded.width
+  const rawY = ny * decoded.height
+  const rawW = nw * decoded.width
+  const rawH = nh * decoded.height
+  const padX = rawW * 0.06
+  const padY = rawH * 0.06
+
+  let x1 = clamp(Math.floor(rawX - padX), 0, Math.max(0, decoded.width - 1))
+  let y1 = clamp(Math.floor(rawY - padY), 0, Math.max(0, decoded.height - 1))
+  let x2 = clamp(Math.ceil(rawX + rawW + padX), x1 + 1, decoded.width)
+  let y2 = clamp(Math.ceil(rawY + rawH + padY), y1 + 1, decoded.height)
+
+  const minW = Math.min(decoded.width, 32)
+  if (x2 - x1 < minW) {
+    const cx = (x1 + x2) / 2
+    x1 = clamp(Math.floor(cx - minW / 2), 0, decoded.width - minW)
+    x2 = x1 + minW
+  }
+  const minH = Math.min(decoded.height, 32)
+  if (y2 - y1 < minH) {
+    const cy = (y1 + y2) / 2
+    y1 = clamp(Math.floor(cy - minH / 2), 0, decoded.height - minH)
+    y2 = y1 + minH
+  }
+
+  const cropWidth = x2 - x1
+  const cropHeight = y2 - y1
+  const cropped = extractRgbaRegion(decoded, x1, y1, cropWidth, cropHeight)
+  if (decoded.mime === 'image/png') {
+    for (let i = 0; i < cropped.length; i += 4) {
+      const alpha = cropped[i + 3]
+      if (alpha < 255) {
+        const inv = 255 - alpha
+        cropped[i] = Math.round((cropped[i] * alpha + 255 * inv) / 255)
+        cropped[i + 1] = Math.round((cropped[i + 1] * alpha + 255 * inv) / 255)
+        cropped[i + 2] = Math.round((cropped[i + 2] * alpha + 255 * inv) / 255)
+        cropped[i + 3] = 255
+      }
+    }
+  }
+  const encoded = jpeg.encode({ data: cropped, width: cropWidth, height: cropHeight }, quality)
+  const jpegBytes = encoded.data instanceof Uint8Array ? encoded.data : new Uint8Array(encoded.data)
+  return `data:image/jpeg;base64,${bytesToBase64(jpegBytes)}`
+}
+
 async function cropImageToDetectionBox(image: string, box?: DetectionBox | null): Promise<string | null> {
   try {
     if (!box) {
@@ -914,20 +1495,7 @@ async function cropImageToDetectionBox(image: string, box?: DetectionBox | null)
 
     const decoded = decodeImageDataUrl(image)
     const cropBox = expandDetectionBox(box, decoded.width, decoded.height, 'classification')
-    const cropped = new Uint8ClampedArray(cropBox.width * cropBox.height * 4)
-
-    for (let y = 0; y < cropBox.height; y++) {
-      for (let x = 0; x < cropBox.width; x++) {
-        const srcX = cropBox.x + x
-        const srcY = cropBox.y + y
-        const srcOffset = (srcY * decoded.width + srcX) * 4
-        const dstOffset = (y * cropBox.width + x) * 4
-        cropped[dstOffset] = decoded.data[srcOffset]
-        cropped[dstOffset + 1] = decoded.data[srcOffset + 1]
-        cropped[dstOffset + 2] = decoded.data[srcOffset + 2]
-        cropped[dstOffset + 3] = decoded.data[srcOffset + 3]
-      }
-    }
+    const cropped = extractRgbaRegion(decoded, cropBox.x, cropBox.y, cropBox.width, cropBox.height)
 
     return encodePngDataUrl(cropBox.width, cropBox.height, cropped)
   } catch (error) {
@@ -1004,6 +1572,54 @@ async function createLocalStudioCutout(
   }
 }
 
+function isValidBase64Payload(payload: string): boolean {
+  const compact = payload.replace(/[\r\n]/g, '')
+  if (compact.length === 0 || compact.length % 4 === 1) return false
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(compact)) return false
+  if (compact.includes('=') && compact.length % 4 !== 0) return false
+  return true
+}
+
+function isValidFrameString(frame: unknown): frame is string {
+  if (typeof frame !== 'string' || frame.length === 0 || frame.length > 8_000_000) {
+    return false
+  }
+  if (frame.toLowerCase().startsWith('data:')) {
+    const match = frame.match(/^data:image\/[a-z0-9.+-]+(?:;[^;,]+)*;base64,([\s\S]+)$/i)
+    if (!match) return false
+    return isValidBase64Payload(match[1])
+  }
+  return isValidBase64Payload(frame)
+}
+
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) return []
+  const results = new Array<R>(items.length)
+  let nextIndex = 0
+  let failed = false
+  const workerCount = Math.min(Math.max(1, concurrency), items.length)
+
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (!failed && nextIndex < items.length) {
+        const currentIndex = nextIndex++
+        try {
+          results[currentIndex] = await worker(items[currentIndex], currentIndex)
+        } catch (error) {
+          failed = true
+          throw error
+        }
+      }
+    }),
+  )
+
+  return results
+}
+
 serve(async (req) => {
   // Handle CORS preflight
   if (req.method === 'OPTIONS') {
@@ -1020,33 +1636,58 @@ serve(async (req) => {
     const { operation } = body || {}
     const frames = body?.frames
     const isVideoBatch = operation === 'classify_frames'
-    if (isVideoBatch && (!Array.isArray(frames) || frames.length < 1 || frames.length > 3 ||
-        frames.some((frame: unknown) => typeof frame !== 'string' || !frame.trim()))) {
-      return new Response(JSON.stringify({ error: 'Provide one to three video frames' }), { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
-    }
-    const image = isVideoBatch ? frames[0] : body?.image
+    const isMultiGarmentBatch = operation === 'digitize_wardrobe_frames'
+    let image = ''
 
-    if (typeof image !== 'string' || !image.trim()) {
-      return new Response(
-        JSON.stringify({ error: 'Image is required' }),
-        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      )
+    if (isMultiGarmentBatch) {
+      const timestampsMs = body?.timestampsMs
+      const hasValidFrames =
+        Array.isArray(frames) &&
+        frames.length >= 1 &&
+        frames.length <= 8 &&
+        frames.every((frame: unknown) => isValidFrameString(frame))
+      const hasValidTimestamps =
+        timestampsMs === undefined ||
+        (Array.isArray(timestampsMs) &&
+          timestampsMs.length === frames?.length &&
+          timestampsMs.every((t: unknown) => typeof t === 'number' && Number.isFinite(t) && t >= 0))
+
+      if (body?.image !== undefined || !hasValidFrames || !hasValidTimestamps) {
+        return new Response(
+          JSON.stringify({ error: 'Invalid wardrobe digitization frame batch' }),
+          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        )
+      }
+    } else {
+      if (isVideoBatch && (!Array.isArray(frames) || frames.length < 1 || frames.length > 3 ||
+          frames.some((frame: unknown) => typeof frame !== 'string' || !frame.trim()))) {
+        return new Response(JSON.stringify({ error: 'Provide one to three video frames' }), { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
+      }
+      const rawImage = isVideoBatch ? frames[0] : body?.image
+
+      if (typeof rawImage !== 'string' || !rawImage.trim()) {
+        return new Response(
+          JSON.stringify({ error: 'Image is required' }),
+          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        )
+      }
+      image = rawImage
+
+      // FIX 6: Validate image size (max 10MB base64 = ~7.5MB raw)
+      // Strip data URI prefix before calculating size
+      const base64Data = stripDataUri(image)
+      const imageSizeBytes = isVideoBatch
+        ? frames.reduce((total: number, frame: string) => total + stripDataUri(frame).length * 3 / 4, 0)
+        : (base64Data.length * 3) / 4
+      if (imageSizeBytes > 10 * 1024 * 1024) {
+        return new Response(
+          JSON.stringify({ error: 'Image too large. Max 10MB.' }),
+          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        )
+      }
     }
 
-    // FIX 6: Validate image size (max 10MB base64 = ~7.5MB raw)
-    // Strip data URI prefix before calculating size
-    const base64Data = stripDataUri(image)
-    const imageSizeBytes = isVideoBatch
-      ? frames.reduce((total: number, frame: string) => total + stripDataUri(frame).length * 3 / 4, 0)
-      : (base64Data.length * 3) / 4
-    if (imageSizeBytes > 10 * 1024 * 1024) {
-      return new Response(
-        JSON.stringify({ error: 'Image too large. Max 10MB.' }),
-        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      )
-    }
-
-    if (!['classify', 'classify_frames', 'describe', 'all', 'studio_photo', 'remove_bg'].includes(operation)) {
+    if (!['classify', 'classify_frames', 'digitize_wardrobe_frames', 'describe', 'all', 'studio_photo', 'remove_bg'].includes(operation)) {
       return new Response(JSON.stringify({ error: 'Invalid operation' }), { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
     }
 
@@ -1098,6 +1739,45 @@ serve(async (req) => {
         const classified = await classifyClothingWithNvidia(NVIDIA_TOKEN, imageUrl)
         frameResults.push({ frameIndex, ...classified })
       }
+      return new Response(JSON.stringify({ success: true, frames: frameResults }), {
+        status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      })
+    }
+
+    if (isMultiGarmentBatch) {
+      const timestampsMs: number[] | undefined = body?.timestampsMs
+      const frameResults = await mapWithConcurrency(frames as string[], 3, async (frame, frameIndex) => {
+        const imageUrl = frame.startsWith('data:') ? frame : `data:image/jpeg;base64,${frame}`
+        const detectedItems = await detectMultipleGarmentsWithNvidia(NVIDIA_TOKEN, imageUrl)
+        let decoded: DecodedImage | null = null
+        if (detectedItems.length > 0) {
+          try {
+            decoded = decodeImageDataUrl(imageUrl)
+          } catch (decodeError) {
+            console.warn('Frame image decode failed, falling back to full frame:', decodeError)
+          }
+        }
+        const items = detectedItems.map((item) => {
+          let cropDataUrl = imageUrl
+          if (decoded && decoded.width > 0 && decoded.height > 0) {
+            try {
+              cropDataUrl = cropDecodedImageToJpegDataUrl(decoded, item.bbox)
+            } catch (cropError) {
+              console.warn('Item crop encoding failed, falling back to full frame:', cropError)
+            }
+          }
+          return {
+            ...item,
+            cropDataUrl,
+          }
+        })
+        return {
+          frameIndex,
+          ...(timestampsMs !== undefined ? { timestampMs: timestampsMs[frameIndex] } : {}),
+          items,
+        }
+      })
+
       return new Response(JSON.stringify({ success: true, frames: frameResults }), {
         status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       })

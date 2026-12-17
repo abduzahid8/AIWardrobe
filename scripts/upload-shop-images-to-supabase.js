@@ -24,20 +24,19 @@
  * Env (via .env or shell):
  *   SUPABASE_URL (or EXPO_PUBLIC_SUPABASE_URL)
  *   SUPABASE_SERVICE_KEY  (service_role — required for storage upload + table write)
+ *   SHOP_STORAGE_TARGET_BYTES (default 800000000, leaving room for normal uploads)
  *
+ * An apply checks projected project-wide Storage use before uploading. Include
+ * other projects in the budget when they share the organization's quota.
+ * The dry run can estimate local upload bytes without a service key.
  * Safe to re-run: existing storage objects are skipped (unless --force) and
  * table writes use upsert on id.
  */
 
 'use strict';
 
-try {
-  require('dotenv').config();
-} catch (_) {
-  /* dotenv optional */
-}
-
 const fs = require('fs');
+const { stat } = require('fs/promises');
 const path = require('path');
 const { createClient } = require('@supabase/supabase-js');
 
@@ -45,28 +44,7 @@ const ROOT = path.join(__dirname, '..');
 const MANIFEST = path.join(ROOT, 'assets', 'shop', 'manifest.json');
 const BUCKET = 'shop-catalog';
 const SOURCE = 'vendored-white-bg';
-
-const SUPABASE_URL =
-  process.env.SUPABASE_URL || process.env.EXPO_PUBLIC_SUPABASE_URL;
-
-const argv = process.argv.slice(2);
-const DRY_RUN = argv.includes('--dry-run');
-const FORCE = argv.includes('--force');
-const limitIdx = argv.indexOf('--limit');
-const LIMIT = limitIdx !== -1 ? parseInt(argv[limitIdx + 1], 10) : Infinity;
-const brandIdx = argv.indexOf('--brand');
-const BRAND_FILTER = brandIdx !== -1 ? argv[brandIdx + 1].toLowerCase() : null;
-
-// service_role bypasses RLS for storage + table writes. Anon key is enough
-// for --dry-run (public reads only).
-const SUPABASE_KEY =
-  process.env.SUPABASE_SERVICE_KEY ||
-  (DRY_RUN ? process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY : null);
-
-if (!SUPABASE_URL || !SUPABASE_KEY) {
-  console.error('Missing SUPABASE_URL / SUPABASE_SERVICE_KEY. Set them in .env first.');
-  process.exit(1);
-}
+const DEFAULT_STORAGE_TARGET_BYTES = 800_000_000;
 
 function garmentToCategory(garmentType) {
   switch ((garmentType || '').toLowerCase()) {
@@ -93,32 +71,87 @@ function brandDir(brand) {
   return 'massimo';
 }
 
-async function listExistingStoragePaths(supabase) {
-  // Collect already-uploaded objects under vendored/ so re-runs skip them.
+async function readStorageInventory(storage) {
+  const { data: buckets, error: bucketError } = await storage.listBuckets();
+  if (bucketError) throw new Error(`Cannot list storage buckets: ${bucketError.message}`);
+  if (!buckets.some((bucket) => bucket.id === BUCKET)) {
+    throw new Error(`Storage bucket '${BUCKET}' is missing.`);
+  }
+
+  let bytes = 0;
   const existing = new Set();
-  for (const dir of ['vendored/zara', 'vendored/massimo']) {
-    let offset = 0;
-    const pageSize = 1000;
+  for (const bucket of buckets) {
+    let cursor;
     for (;;) {
-      const { data, error } = await supabase.storage
-        .from(BUCKET)
-        .list(dir, { limit: pageSize, offset });
-      if (error) {
-        console.error(`storage.list failed for ${dir}:`, error.message);
-        break;
+      const { data, error } = await storage.from(bucket.id).listV2({
+        limit: 1000,
+        cursor,
+        with_delimiter: false,
+        noncurrentVersions: 'include',
+      });
+      if (error) throw new Error(`Cannot inventory ${bucket.id}: ${error.message}`);
+      for (const file of data.objects) {
+        const size = file.metadata?.size;
+        if (!Number.isSafeInteger(size) || size < 0) {
+          throw new Error(`Unknown size for object in ${bucket.id}: ${file.name}`);
+        }
+        bytes += size;
+        if (bucket.id === BUCKET && !file.archived_at) {
+          existing.add(file.key ?? file.name);
+        }
       }
-      if (!data || data.length === 0) break;
-      for (const obj of data) {
-        if (obj && obj.name) existing.add(`${dir}/${obj.name}`);
+      if (!data.hasNext) break;
+      if (!data.nextCursor || data.nextCursor === cursor) {
+        throw new Error(`Invalid pagination cursor for ${bucket.id}.`);
       }
-      if (data.length < pageSize) break;
-      offset += pageSize;
+      cursor = data.nextCursor;
     }
   }
-  return existing;
+  return { bytes, existing };
+}
+
+function checkStorageBudget({ bytes, existing }, files, { force, targetBytes }) {
+  // Budget the full write even for replacements. Versioned or in-progress
+  // replacements can leave both copies consuming space.
+  let uploadBytes = 0;
+  for (const file of files) {
+    if (!file || (!force && existing.has(file.storagePath))) continue;
+    uploadBytes += file.size;
+  }
+  const projectedBytes = bytes + uploadBytes;
+  return {
+    uploadBytes,
+    projectedBytes,
+    exceedsTarget: uploadBytes > 0 && projectedBytes > targetBytes,
+  };
 }
 
 async function main() {
+  require('dotenv').config({ quiet: true });
+  const argv = process.argv.slice(2);
+  const dryRun = argv.includes('--dry-run');
+  const force = argv.includes('--force');
+  const limitIndex = argv.indexOf('--limit');
+  const limit = limitIndex === -1 ? Infinity : Number(argv[limitIndex + 1]);
+  const brandIndex = argv.indexOf('--brand');
+  const brand = brandIndex === -1 ? null : argv[brandIndex + 1]?.toLowerCase();
+  if (limitIndex !== -1 && (!Number.isSafeInteger(limit) || limit < 1)) {
+    throw new Error('--limit requires a positive integer.');
+  }
+  if (brandIndex !== -1 && !['zara', 'massimo'].includes(brand)) {
+    throw new Error('--brand requires zara or massimo.');
+  }
+
+  const supabaseUrl = process.env.SUPABASE_URL || process.env.EXPO_PUBLIC_SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!supabaseUrl || (!dryRun && !serviceKey)) {
+    throw new Error('Missing SUPABASE_URL or storage service key.');
+  }
+  const targetBytes = Number(process.env.SHOP_STORAGE_TARGET_BYTES ?? DEFAULT_STORAGE_TARGET_BYTES);
+  if (!Number.isSafeInteger(targetBytes) || targetBytes < 1) {
+    throw new Error('SHOP_STORAGE_TARGET_BYTES requires a positive byte count.');
+  }
+
   if (!fs.existsSync(MANIFEST)) {
     console.error(`Manifest not found: ${MANIFEST}`);
     process.exit(1);
@@ -127,60 +160,81 @@ async function main() {
   console.log(`Manifest entries: ${manifest.length}`);
 
   let entries = manifest.filter((e) => e && e.id && (e.file || e.image));
-  if (BRAND_FILTER) {
-    entries = entries.filter((e) => brandDir(e.brand) === BRAND_FILTER);
-    console.log(`Brand filter '${BRAND_FILTER}': ${entries.length} entries`);
+  if (brand) {
+    entries = entries.filter((e) => brandDir(e.brand) === brand);
+    console.log(`Brand filter '${brand}': ${entries.length} entries`);
   }
-  if (Number.isFinite(LIMIT)) entries = entries.slice(0, LIMIT);
+  if (Number.isFinite(limit)) entries = entries.slice(0, limit);
 
-  const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
-
-  // Verify bucket is reachable before touching 1.4GB of files.
-  const { error: bucketError } = await supabase.storage.from(BUCKET).list('', { limit: 1 });
-  if (bucketError) {
-    console.error(`Cannot access bucket '${BUCKET}':`, bucketError.message);
-    process.exit(1);
-  }
-
-  const existing = DRY_RUN ? new Set() : await listExistingStoragePaths(supabase);
-  console.log(`Already in storage: ${existing.size} objects`);
-
-  const CONCURRENCY = parseInt(process.env.UPLOAD_CONCURRENCY || '10', 10) || 10;
-  const rows = new Array(entries.length).fill(null);
-  let uploaded = 0;
-  let skipped = 0;
   let missing = 0;
-  let done = 0;
-
-  async function processOne(entry, i) {
+  const files = [];
+  for (const entry of entries) {
     const dir = brandDir(entry.brand);
     const file = entry.file || path.basename(entry.image || '');
     const localPath = path.join(ROOT, 'assets', 'shop', dir, file);
-    const storagePath = `vendored/${dir}/${file}`;
-
-    if (!fs.existsSync(localPath)) {
+    const info = await stat(localPath).catch((error) => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+    if (!info?.isFile()) {
       missing += 1;
       if (missing <= 10) console.warn(`  skip (missing file): ${localPath}`);
-      return;
+      files.push(null);
+      continue;
     }
+    files.push({ localPath, storagePath: `vendored/${dir}/${file}`, size: info.size });
+  }
 
-    let publicUrl = null;
-    if (!FORCE && existing.has(storagePath)) {
+  const supabase = createClient(
+    supabaseUrl,
+    serviceKey || process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || 'dry-run',
+  );
+  const inventory = serviceKey
+    ? await readStorageInventory(supabase.storage)
+    : { bytes: 0, existing: new Set() };
+  const { uploadBytes, projectedBytes, exceedsTarget } = checkStorageBudget(
+    inventory, files, { force, targetBytes },
+  );
+  if (serviceKey) {
+    console.log(`Project storage: ${inventory.bytes} bytes. Projected: ${projectedBytes} bytes. Target: ${targetBytes} bytes.`);
+  }
+  console.log(`Planned upload: ${uploadBytes} bytes${serviceKey ? '' : ' (before checking existing objects)'}.`);
+  if (exceedsTarget) {
+    const message = 'This batch exceeds the storage target. Use a smaller --limit or free storage before uploading.';
+    if (!dryRun) throw new Error(message);
+    console.warn(message);
+  }
+
+  const CONCURRENCY = parseInt(process.env.UPLOAD_CONCURRENCY || '10', 10) || 10;
+  const rows = new Array(entries.length).fill(null);
+  const bucket = supabase.storage.from(BUCKET);
+  let uploaded = 0;
+  let skipped = 0;
+  let failed = 0;
+  let done = 0;
+
+  async function processOne(entry, i) {
+    const file = files[i];
+    if (!file) return;
+    const { localPath, storagePath, size } = file;
+
+    if (!force && inventory.existing.has(storagePath)) {
       skipped += 1;
-      publicUrl = supabase.storage.from(BUCKET).getPublicUrl(storagePath).data.publicUrl;
-    } else if (DRY_RUN) {
-      publicUrl = supabase.storage.from(BUCKET).getPublicUrl(storagePath).data.publicUrl;
-    } else {
+    } else if (!dryRun) {
       const buffer = fs.readFileSync(localPath);
-      const { error } = await supabase.storage
-        .from(BUCKET)
-        .upload(storagePath, buffer, { contentType: 'image/jpeg', upsert: true });
+      if (buffer.length !== size) {
+        failed += 1;
+        console.error(`  skip (size changed after preflight): ${localPath}`);
+        return;
+      }
+      const { error } = await bucket.upload(
+        storagePath, buffer, { contentType: 'image/jpeg', upsert: force },
+      );
       if (error) {
+        failed += 1;
         console.error(`  upload failed ${storagePath}: ${error.message}`);
         return;
       }
       uploaded += 1;
-      publicUrl = supabase.storage.from(BUCKET).getPublicUrl(storagePath).data.publicUrl;
     }
 
     rows[i] = {
@@ -192,7 +246,7 @@ async function main() {
       category: garmentToCategory(entry.garmentType),
       garment_type: entry.garmentType || 'upper_body',
       description: entry.description || '',
-      image_url: publicUrl,
+      image_url: bucket.getPublicUrl(storagePath).data.publicUrl,
       source_url: entry.sourceUrl || '',
       source: SOURCE,
       is_active: true,
@@ -223,7 +277,7 @@ async function main() {
   console.log(`\nFiles — uploaded: ${uploaded}, already present: ${skipped}, missing: ${missing}`);
   console.log(`Rows to upsert: ${validRows.length}`);
 
-  if (DRY_RUN) {
+  if (dryRun) {
     console.log('[dry-run] No writes performed. First row preview:');
     console.log(JSON.stringify(validRows[0], null, 2));
     return;
@@ -243,9 +297,10 @@ async function main() {
   }
 
   console.log(`\nDone — ${uploaded} files uploaded, ${total} shop_catalog rows upserted (source='${SOURCE}').`);
+  if (failed > 0) throw new Error(`${failed} files could not be uploaded.`);
 }
 
 main().catch((err) => {
   console.error(err);
-  process.exit(1);
+  process.exitCode = 1;
 });

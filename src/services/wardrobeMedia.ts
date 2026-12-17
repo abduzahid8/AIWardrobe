@@ -69,17 +69,39 @@ export async function readWardrobeImageInput(uri: string, mimeType?: string | nu
   } else {
     if (!/^(file|content|blob):/i.test(uri)) throw new WardrobeMediaError('invalid_source');
     const suffix = uri.split(/[?#]/)[0].split('.').pop()?.toLowerCase();
+    const fallbackType = (mimeType || Object.entries(extensions).find(([, extension]) => extension === suffix)?.[0] || 'image/jpeg')
+      .toLowerCase().replace('image/jpg', 'image/jpeg');
     const input = await withRequestDeadline(async signal => {
-      const response = await fetch(uri, { signal });
-      check();
-      // Error/redirect bodies must not become images just because their bytes
-      // match a supported signature. Retain status 0 for local read adapters.
-      if (response.status >= 300) throw new WardrobeMediaError('invalid_source');
-      const responseType = response.headers?.get('content-type')?.split(';')[0]?.toLowerCase();
-      const type = (mimeType || Object.entries(extensions).find(([, extension]) => extension === suffix)?.[0]
-        || (responseType && extensions[responseType] ? responseType : '') || 'image/jpeg').toLowerCase().replace('image/jpg', 'image/jpeg');
-      if (!extensions[type]) throw new WardrobeMediaError('unsupported_format');
-      return { type, bytes: await response.arrayBuffer() };
+      try {
+        const response = await fetch(uri, { signal });
+        check();
+        // Error/redirect bodies must not become images just because their bytes
+        // match a supported signature. Retain status 0 for local read adapters.
+        if (response.status >= 300) throw new WardrobeMediaError('invalid_source');
+        const responseType = response.headers?.get('content-type')?.split(';')[0]?.toLowerCase();
+        const type = (mimeType || Object.entries(extensions).find(([, extension]) => extension === suffix)?.[0]
+          || (responseType && extensions[responseType] ? responseType : '') || 'image/jpeg').toLowerCase().replace('image/jpg', 'image/jpeg');
+        if (!extensions[type]) throw new WardrobeMediaError('unsupported_format');
+        return { type, bytes: await response.arrayBuffer() };
+      } catch (error) {
+        if (signal.aborted || error instanceof WardrobeMediaError || !/^file:/i.test(uri)) throw error;
+        let readAsStringAsync: typeof import('expo-file-system/legacy').readAsStringAsync | undefined;
+        let encoding = 'base64';
+        try {
+          // Lazy require keeps pure-node unit tests isolated from Expo native modules.
+          // eslint-disable-next-line @typescript-eslint/no-var-requires
+          const FileSystem = require('expo-file-system/legacy') as typeof import('expo-file-system/legacy');
+          readAsStringAsync = FileSystem?.readAsStringAsync;
+          encoding = FileSystem?.EncodingType?.Base64 ?? 'base64';
+        } catch {
+          throw error;
+        }
+        if (typeof readAsStringAsync !== 'function') throw error;
+        const base64 = await readAsStringAsync(uri, { encoding: encoding as any });
+        check();
+        if (!extensions[fallbackType]) throw new WardrobeMediaError('unsupported_format');
+        return { type: fallbackType, bytes: decode(base64) };
+      }
     });
     type = input.type;
     bytes = input.bytes;
