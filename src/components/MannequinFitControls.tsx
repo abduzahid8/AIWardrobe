@@ -73,7 +73,12 @@ function Slider({
           <View
             pointerEvents="none"
             key={`${fieldKey}-${index}-${label}`}
-            style={[s.dot, index <= value && s.fill, index === value && s.thumb]}
+            style={[
+              s.dot,
+              { left: ((100 * index) / max + '%') as `${number}%` },
+              index <= value && s.fill,
+              index === value && s.thumb,
+            ]}
           />
         ))}
       </View>
@@ -181,7 +186,7 @@ const s = StyleSheet.create({
   value: { fontSize: 13, fontWeight: '500', color: '#47667B' },
   fill: { backgroundColor: '#122F45' },
   slider: { gap: 6 },
-  track: { height: 28, justifyContent: 'center', position: 'relative' },
+  track: { height: 28, justifyContent: 'center', position: 'relative', marginHorizontal: 10 },
   line: { position: 'absolute', left: 0, right: 0, height: 4, borderRadius: 2, backgroundColor: '#DCE4EA' },
   dot: {
     position: 'absolute',
