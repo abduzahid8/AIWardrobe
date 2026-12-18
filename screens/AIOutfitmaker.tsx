@@ -598,11 +598,11 @@ const SlotCell = React.memo(function SlotCell({
         </View>
         <View style={slotStyles.specDock}>
           <View style={slotStyles.specTextCol}>
-            <ScaledText style={slotStyles.brandTitle} numberOfLines={1}>
+            <ScaledText style={slotStyles.brandTitle} numberOfLines={1} minScale={0.78}>
               {cleanBrand || displayName}
             </ScaledText>
             {displayPrice ? (
-              <ScaledText style={slotStyles.price} numberOfLines={1} minScale={0.78}>
+              <ScaledText style={slotStyles.price} numberOfLines={1} minScale={0.65}>
                 {displayPrice}
               </ScaledText>
             ) : showClosetPill ? (
@@ -621,7 +621,7 @@ const SlotCell = React.memo(function SlotCell({
               accessibilityRole="link"
               accessibilityLabel={`${buyLabel} ${displayName}`}
             >
-              <Ionicons name="bag-handle-outline" size={14} color="#FFFFFF" />
+              <Ionicons name="bag-handle-outline" size={13} color="#FFFFFF" />
             </TouchableOpacity>
           ) : null}
         </View>
@@ -843,13 +843,13 @@ const slotStyles = StyleSheet.create({
   specDock: {
     marginTop: 6,
     backgroundColor: '#F4F7FA',
-    borderRadius: 16,
-    paddingHorizontal: 10,
-    paddingVertical: 9,
+    borderRadius: 15,
+    paddingHorizontal: 8,
+    paddingVertical: 8,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 6,
+    gap: 5,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: 'rgba(16,42,64,0.06)',
   },
@@ -859,18 +859,18 @@ const slotStyles = StyleSheet.create({
     justifyContent: 'center',
   },
   brandTitle: {
-    fontSize: 10,
+    fontSize: 9.5,
     fontWeight: '700',
     textTransform: 'uppercase',
-    letterSpacing: 0.65,
+    letterSpacing: 0.45,
     color: '#64748B',
   },
   price: {
     ...LiquidGlass2026Theme.typography.scale.bodySmall,
-    fontSize: 13.5,
+    fontSize: 12.5,
     fontWeight: '800',
     color: '#102A40',
-    letterSpacing: -0.25,
+    letterSpacing: -0.3,
   },
   closetPill: {
     alignSelf: 'flex-start',
@@ -888,9 +888,9 @@ const slotStyles = StyleSheet.create({
     color: '#122F45',
   },
   storeIconBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     backgroundColor: '#122F45',
     alignItems: 'center',
     justifyContent: 'center',
