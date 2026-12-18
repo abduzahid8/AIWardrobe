@@ -319,7 +319,7 @@ def test_prompt_builder_sanitizes_names_and_supports_arbitrary_items():
     ])
     assert "Charcoal Wool Trousers" in f1
     assert "Olive Knit Polo" in f1
-    assert "zero exposed midriff" in f1
+    assert "cleanly to or over the trouser waistband" in f1
 
     p1, p2 = build_f2_prompts([
         ("bottoms", None, "flat-lay", None, "Brown Pinstripe Trousers"),
@@ -329,3 +329,104 @@ def test_prompt_builder_sanitizes_names_and_supports_arbitrary_items():
     ])
     assert "Navy Jacket" in p1 and "White Tee" in p1 and "Brown Pinstripe Trousers" in p1
     assert "Brown Loafers" in p2
+    assert "hood" not in p1.lower()
+    assert "no white horizontal stripe" not in p1.lower()
+
+
+def test_body_warp_preserves_headroom_and_describes_frames():
+    import numpy as np
+    from body_warp import describe_bucket_frame, warp_mannequin_for_bucket
+
+    assert describe_bucket_frame("m_h1_sh1_wt1_b1") == ""
+    assert "short" in describe_bucket_frame("m_h0_sh0_wt0_b0")
+    assert "tall" in describe_bucket_frame("m_h2_sh2_wt2_b3")
+    assert "broad-shouldered" in describe_bucket_frame("m_h2_sh2_wt2_b3")
+
+    # Synthetic mannequin silhouette on #F3F4F6 background: head [68..180], body [180..947]
+    canvas = np.full((1024, 768, 3), (245, 245, 245), dtype=np.uint8)
+    canvas[68:180, 340:428] = (140, 140, 140)
+    canvas[180:947, 300:468] = (130, 130, 130)
+    img = Image.fromarray(canvas, mode="RGB")
+
+    for view in ("front", "left34", "side", "back"):
+        warped = warp_mannequin_for_bucket(img, "m_h2_sh2_wt2_b3", view=view)
+        assert warped.size == (768, 1024)
+        arr = np.asarray(warped)
+        # Outer studio edge harmonized to #F3F4F6
+        assert tuple(int(c) for c in arr[5, 5]) == (243, 244, 246)
+        # Head top >= 38px headroom on h2
+        fg_y = np.where(np.abs(arr.astype(int) - 243).max(axis=2) > 25)[0]
+        assert int(fg_y.min()) >= 38
+
+
+def test_tight_crop_garment_and_cluttered_guard():
+    import numpy as np
+    from body_warp import tight_crop_garment
+
+    # Studio garment with wide white margins -> cropped tightly and resized to target_max_dim
+    studio = np.full((1000, 1000, 3), 255, dtype=np.uint8)
+    studio[300:700, 400:600] = (30, 40, 80)
+    cropped = tight_crop_garment(Image.fromarray(studio), target_max_dim=640)
+    assert max(cropped.size) == 640
+    assert cropped.width < cropped.height
+
+    # Cluttered non-uniform user photo -> guard skips cropping, preserves aspect ratio
+    rng = np.random.default_rng(7)
+    cluttered = rng.integers(0, 255, size=(600, 800, 3), dtype=np.uint8)
+    guarded = tight_crop_garment(Image.fromarray(cluttered), target_max_dim=640)
+    assert guarded.size == (640, 480)
+
+
+def test_harmonize_bg_f3f4f6_preserves_floor_shadow():
+    import numpy as np
+    from body_warp import harmonize_bg_f3f4f6
+
+    arr = np.full((256, 256, 3), 250, dtype=np.uint8)
+    # Dark floor shadow near bottom center (lum < 220)
+    arr[220:235, 100:156] = 170
+    out = np.asarray(harmonize_bg_f3f4f6(Image.fromarray(arr)))
+    assert tuple(int(c) for c in out[4, 4]) == (243, 244, 246)
+    assert out[225, 128, 0] < 185
+
+
+def test_multiview_validation_and_m3_routing():
+    data = payload()
+    data["angle"] = "three_quarter"
+    with pytest.raises(ContractError) as exc_info:
+        validate_payload(data)
+    assert exc_info.value.status_code == 400
+    assert "frontDressedImageBase64" in str(exc_info.value)
+
+    data["frontDressedImageBase64"] = image_b64((200, 200, 200))
+    data["fitIntent"] = "oversized"
+    data["tuckPolicy"] = "untucked"
+    data["personPrewarped"] = True
+    data["garments"] = [
+        {"category": "shoes", "name": "White Sneakers", "garmentPhotoType": "flat-lay", "imageBase64": image_b64((230, 230, 230))},
+        {"category": "layer", "name": "Navy Blazer", "garmentPhotoType": "flat-lay", "imageBase64": image_b64((20, 30, 50))},
+        {"category": "tops", "name": "White Tee", "garmentPhotoType": "flat-lay", "imageBase64": image_b64((245, 245, 245))},
+        {"category": "bottoms", "name": "Brown Trousers", "garmentPhotoType": "flat-lay", "imageBase64": image_b64((110, 80, 60))},
+    ]
+    validated = validate_payload(data)
+    assert validated["angle"] == "left34"
+    assert validated["fitIntent"] == "oversized"
+    assert validated["tuckPolicy"] == "untucked"
+    assert validated["personPrewarped"] is True
+    assert validated["frontDressedImage"] is not None
+
+    calls = []
+
+    class FakeFlux2Pipeline:
+        def __call__(self, **kwargs):
+            calls.append(kwargs)
+            return type("Output", (), {"images": [Image.new("RGB", (768, 1024), (245, 245, 245))]})()
+
+    out_img, timings = render_outfit(FakeFlux2Pipeline(), validated)
+    assert out_img.size == (768, 1024)
+    # M3 single-pass with 5 images: [angle_person, front_dressed, layer, bottoms, shoes]
+    assert len(calls) == 1
+    assert len(calls[0]["image"]) == 5
+    assert "BOTH 3D" in calls[0]["prompt"]
+    assert "hood" not in calls[0]["prompt"].lower()
+    assert [t["category"] for t in timings] == ["bottoms", "tops", "layer", "shoes"]
+

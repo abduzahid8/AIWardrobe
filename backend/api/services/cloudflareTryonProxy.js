@@ -37,6 +37,9 @@ function makeWorkerPayload(payload, { idempotencyKey } = {}) {
     mannequinBucketId: bucketId,
     photoProcessingConsent: payload.photoProcessingConsent === true,
     numTimesteps: payload.numTimesteps ?? 4,
+    ...(typeof payload.angle === 'string' ? { angle: payload.angle } : {}),
+    ...(typeof payload.fitIntent === 'string' ? { fitIntent: payload.fitIntent } : {}),
+    ...(typeof payload.tuckPolicy === 'string' ? { tuckPolicy: payload.tuckPolicy } : {}),
     garments,
   };
 }

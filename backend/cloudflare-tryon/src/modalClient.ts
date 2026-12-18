@@ -1,6 +1,8 @@
 import { bytesToBase64, hmacMessage, signHmac } from './crypto';
 import type { WorkerSecrets } from './auth';
 
+import type { FitIntent, TryOnAngle, TuckPolicy } from './tryon';
+
 export interface ModalGarment {
   id: string;
   name?: string;
@@ -13,8 +15,13 @@ export interface ModalRenderInput {
   requestId: string;
   mannequinBucketId: string;
   mode?: 'studio';
+  angle?: TryOnAngle;
+  fitIntent?: FitIntent;
+  tuckPolicy?: TuckPolicy;
+  personPrewarped?: boolean;
   personBytes: Uint8Array;
   personMaskBytes?: Uint8Array;
+  frontDressedBytes?: Uint8Array;
   dwpose?: unknown;
   garments: ModalGarment[];
   numTimesteps: number;
@@ -88,10 +95,15 @@ export async function callModal(
     requestId: input.requestId,
     mannequinBucketId: input.mannequinBucketId,
     mode: input.mode ?? 'studio',
+    ...(input.angle ? { angle: input.angle } : {}),
+    ...(input.fitIntent ? { fitIntent: input.fitIntent } : {}),
+    ...(input.tuckPolicy ? { tuckPolicy: input.tuckPolicy } : {}),
+    ...(input.personPrewarped !== undefined ? { personPrewarped: input.personPrewarped } : {}),
     photoProcessingConsent: true,
     numTimesteps: input.numTimesteps,
     personImageBase64: bytesToBase64(input.personBytes),
     ...(input.personMaskBytes ? { personMaskBase64: bytesToBase64(input.personMaskBytes) } : {}),
+    ...(input.frontDressedBytes ? { frontDressedImageBase64: bytesToBase64(input.frontDressedBytes) } : {}),
     ...(input.dwpose !== undefined ? { precomputedDwpose: input.dwpose } : {}),
     garments: input.garments.map((garment) => ({
       category: garment.category,

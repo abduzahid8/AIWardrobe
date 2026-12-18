@@ -240,7 +240,8 @@ if modal is not None:
         .run_commands(
             "python /opt/aiwardrobe/check_licenses.py --policy /opt/aiwardrobe/license_policy.json"
         )
-        .add_local_python_source("contract", "security", "flux2_runtime", "prompt_builder")
+        .add_local_python_source("contract", "security", "flux2_runtime", "prompt_builder", "body_warp")
+        .add_local_file(source / "bucket_parameters.json", "/root/bucket_parameters.json")
         .add_local_file(source / "requirements-runtime.txt", "/root/requirements-runtime.txt")
     )
 

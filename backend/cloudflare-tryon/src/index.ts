@@ -86,8 +86,13 @@ async function resolveMannequinKey(
   env: Env,
   bucketId: string,
   file: string
-): Promise<{ key: string; version: 'studio-male-v2' | 'v1' }> {
+): Promise<{ key: string; version: 'studio-male-v3' | 'studio-male-v2' | 'v1' }> {
   if (bucketId.startsWith('m_')) {
+    if (file.endsWith('_rgb.png')) {
+      const v3Key = `mannequins/v3/${bucketId}/${file}`;
+      const v3Head = await env.MANNEQUIN_BANK.head(v3Key);
+      if (v3Head) return { key: v3Key, version: 'studio-male-v3' };
+    }
     const v2Key = `mannequins/v2/studio_male/${file}`;
     const v2Head = await env.MANNEQUIN_BANK.head(v2Key);
     if (v2Head) return { key: v2Key, version: 'studio-male-v2' };
@@ -187,7 +192,7 @@ async function getTryOnResult(request: Request, env: Env, userId: string): Promi
   const candidateKeys =
     visibility === 'catalog'
       ? match[2].startsWith('m_')
-        ? [resultPath('catalog', 'studio_male', match[3]), resultPath('catalog', match[2], match[3])]
+        ? [resultPath('catalog', match[2], match[3]), resultPath('catalog', 'studio_male', match[3])]
         : [resultPath('catalog', match[2], match[3])]
       : [`tryon-cache/private/v1/${userId}/${match[2]}/${match[3]}.webp`];
   const noCache = request.headers.get('cache-control') === 'no-cache';
@@ -230,25 +235,33 @@ async function renderTryOn(
   existing: ExistingRequest | null
 ): Promise<Response> {
   const input = await parseTryOnInput(value);
-  const [garments, frontAsset, dwposeAsset, maskAsset] = await Promise.all([
+  const angleRgbFile = `${input.angle}_rgb.png`;
+  const [garments, personAsset, dwposeAsset, maskAsset] = await Promise.all([
     resolveGarments(input.garments, env, userId, request.headers.get('authorization') || ''),
-    resolveMannequinKey(env, input.mannequinBucketId, 'front_rgb.png'),
+    resolveMannequinKey(env, input.mannequinBucketId, angleRgbFile),
     resolveMannequinKey(env, input.mannequinBucketId, 'dwpose.json'),
     resolveMannequinKey(env, input.mannequinBucketId, 'front_mask.png'),
   ]);
   const usingStudioV2 =
-    frontAsset.version === 'studio-male-v2' &&
+    (personAsset.version === 'studio-male-v3' || personAsset.version === 'studio-male-v2') &&
     dwposeAsset.version === 'studio-male-v2';
+  const personPrewarped = personAsset.version === 'studio-male-v3';
   const hasStudioMask = usingStudioV2 && maskAsset.version === 'studio-male-v2';
-  const mannequinSalt = usingStudioV2 ? 'studio-male-v5-flux2-klein' : undefined;
+  const mannequinSalt = usingStudioV2 ? 'studio-male-v6-flux2-klein' : undefined;
   const resultBucket = input.mannequinBucketId;
   const visibility = garments.every((garment) => garment.source === 'catalog') ? 'catalog' : 'private';
-  const cacheBucket = usingStudioV2 && visibility === 'catalog' ? 'studio_male' : resultBucket;
+  const cacheBucket = resultBucket;
   const hash = await cacheKeyFor(
     cacheBucket,
     input.numTimesteps,
     garments,
-    mannequinSalt
+    mannequinSalt,
+    undefined,
+    {
+      angle: input.angle,
+      fitIntent: input.fitIntent,
+      tuckPolicy: input.tuckPolicy,
+    }
   );
   const objectKey = cacheObjectKey(visibility, cacheBucket, hash, userId);
   const started = Date.now();
@@ -294,6 +307,27 @@ async function renderTryOn(
         passes: [],
       },
     });
+  }
+
+  let frontDressedBytes: Uint8Array | undefined;
+  if (input.angle !== 'front') {
+    const frontHash = await cacheKeyFor(
+      cacheBucket,
+      input.numTimesteps,
+      garments,
+      mannequinSalt,
+      undefined,
+      {
+        angle: 'front',
+        fitIntent: input.fitIntent,
+        tuckPolicy: input.tuckPolicy,
+      }
+    );
+    const frontObj = await env.MANNEQUIN_BANK.get(cacheObjectKey(visibility, cacheBucket, frontHash, userId));
+    if (!frontObj) {
+      throw new InputError('Render front view first before switching angles', 409, 'FRONT_RENDER_REQUIRED');
+    }
+    frontDressedBytes = new Uint8Array(await frontObj.arrayBuffer());
   }
 
   const config = budgetConfiguration(env);
@@ -344,7 +378,7 @@ async function renderTryOn(
           imageBytes: await g.loadBytes(),
         }))
       ),
-      readR2Object(env.MANNEQUIN_BANK, frontAsset.key, MAX_MANNEQUIN_IMAGE_BYTES),
+      readR2Object(env.MANNEQUIN_BANK, personAsset.key, MAX_MANNEQUIN_IMAGE_BYTES),
       readR2Object(env.MANNEQUIN_BANK, dwposeAsset.key, MAX_DWPOSE_BYTES),
       hasStudioMask
         ? readR2Object(env.MANNEQUIN_BANK, maskAsset.key, MAX_MANNEQUIN_IMAGE_BYTES).catch(() => undefined)
@@ -368,8 +402,13 @@ async function renderTryOn(
         requestId: input.requestId,
         mannequinBucketId: resultBucket,
         mode: input.mode,
+        angle: input.angle,
+        fitIntent: input.fitIntent,
+        tuckPolicy: input.tuckPolicy,
+        personPrewarped,
         personBytes,
         personMaskBytes,
+        ...(frontDressedBytes ? { frontDressedBytes } : {}),
         dwpose,
         garments: garmentImages,
         numTimesteps: input.numTimesteps,

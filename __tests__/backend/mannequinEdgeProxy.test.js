@@ -151,3 +151,40 @@ test('Edge returns 410 Gone on derive, personal mode, and female buckets', async
   }
   expect(upstream).not.toHaveBeenCalled();
 });
+
+test('Edge direct worker mode forwards optional angle, fitIntent, and tuckPolicy', async () => {
+  let handle;
+  const enforceRateLimit = jest.fn(async () => null);
+  const upstream = jest.fn(async () =>
+    Response.json({ success: true, resultUrl: 'https://worker.test/v1/tryon/results/catalog/m_h2_sh2_wt2_b3/abc.webp' }, { status: 200 })
+  );
+  const imports = (name) =>
+    name.endsWith('/server.ts') ? { serve: (fn) => { handle = fn; } } : { enforceRateLimit };
+  const envMap = {
+    CLOUDFLARE_TRYON_URL: 'https://worker.test/',
+    API_PROXY_SHARED_SECRET: 'test-shared-secret',
+  };
+  const deno = { env: { get: (key) => envMap[key] } };
+  new Function('require', 'exports', 'Deno', 'fetch', compiled)(imports, {}, deno, upstream);
+
+  const req = new Request('https://project.example.test/functions/v1/mannequin-tryon', {
+    method: 'POST',
+    headers: { authorization: 'Bearer fixture', 'idempotency-key': 'req-v2' },
+    body: JSON.stringify({
+      action: 'render',
+      mannequinBucketId: 'm_h2_sh2_wt2_b3',
+      photoProcessingConsent: true,
+      angle: 'left34',
+      fitIntent: 'oversized',
+      tuckPolicy: 'untucked',
+      garments: [{ id: 'pants', slot: 'bottom', source: 'catalog', imageUri: 'asset://pants' }],
+    }),
+  });
+  const res = await handle(req);
+  expect(res.status).toBe(200);
+  expect(JSON.parse(upstream.mock.calls[0][1].body)).toMatchObject({
+    angle: 'left34',
+    fitIntent: 'oversized',
+    tuckPolicy: 'untucked',
+  });
+});

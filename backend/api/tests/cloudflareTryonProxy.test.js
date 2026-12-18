@@ -112,3 +112,19 @@ test('canonicalizes base URLs, resolves views and preserves 429 reason codes', a
   expect((await proxy({ mannequinBucketId:bucket, privateNote:'unused' }, {...context, action:'resolve'})).frontUrl).toBe('f');
   await expect(proxy({},context)).rejects.toMatchObject({statusCode:429,code:'DAILY_QUOTA_EXCEEDED'});
 });
+
+test('makeWorkerPayload forwards optional angle, fitIntent, and tuckPolicy', () => {
+  const payload = makeWorkerPayload({
+    mannequinBucketId: 'm_h2_sh2_wt2_b3',
+    photoProcessingConsent: true,
+    angle: 'side',
+    fitIntent: 'slim',
+    tuckPolicy: 'tucked',
+    garments: [{ id: 'pants', slot: 'bottom', imageUri: 'https://images.example.com/pants.png' }],
+  });
+  expect(payload).toMatchObject({
+    angle: 'side',
+    fitIntent: 'slim',
+    tuckPolicy: 'tucked',
+  });
+});
