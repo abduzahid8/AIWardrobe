@@ -34,8 +34,10 @@ import { wardrobeMediaReference } from '../src/services/wardrobeMedia';
 import type {
   BodySpec3D,
   GarmentTryOnInput,
-  MultiGarmentTryOnResult,
+  TryOnAngle,
+  TryOnFitIntent,
   TryOnGarmentSlot,
+  TryOnTuckPolicy,
 } from '../src/types/mannequin';
 import useAuthStore from '../store/auth';
 import useBodyProfileStore, { selectActiveProfile } from '../store/bodyProfileStore';
@@ -307,15 +309,21 @@ export default function MannequinTryOnScreen() {
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [error, setError] = useState('');
   const [saveNotice, setSaveNotice] = useState('');
-  const [render, setRender] = useState<{ key: string; data: MultiGarmentTryOnResult }>();
+  const [fitIntent, setFitIntent] = useState<TryOnFitIntent>('auto');
+  const [tuckPolicy, setTuckPolicy] = useState<TryOnTuckPolicy>('auto');
+  const [activeAngle, setActiveAngle] = useState<TryOnAngle>('front');
+  const [loadingAngle, setLoadingAngle] = useState<TryOnAngle | null>(null);
+  const [render, setRender] = useState<{ key: string; resultsByAngle: Partial<Record<TryOnAngle, string>> }>();
   const [savedUrl, setSavedUrl] = useState('');
   const [isSavingLook, setIsSavingLook] = useState(false);
   const [isSharingLook, setIsSharingLook] = useState(false);
   const [consentOpen, setConsentOpen] = useState(false);
 
   const inProgress = useRef(false);
+  const angleInProgress = useRef(false);
   const autoDrapedRef = useRef(false);
   const latestEdit = useRef(0);
+  const latestKeyRef = useRef('');
   const consentResolver = useRef<((accepted: boolean) => void) | null>(null);
   const cachedShareFile = useRef<{ url: string; localUri: string } | null>(null);
 
@@ -324,6 +332,8 @@ export default function MannequinTryOnScreen() {
     setUnverifiedBySlot(routeParsed.unverifiedBySlot);
     setPieces(withDefaultComplements(routeParsed.verified, hasUnverified));
     setRender(undefined);
+    setActiveAngle('front');
+    setLoadingAngle(null);
     setError('');
     autoDrapedRef.current = false;
   }, [routeParsed, userId]);
@@ -373,6 +383,8 @@ export default function MannequinTryOnScreen() {
       if (!userId || useAuthStore.getState().user?.id !== userId) return;
       setError('');
       setRender(undefined);
+      setActiveAngle('front');
+      setLoadingAngle(null);
       const id = saveMannequin(userId, next);
       const revision = ++latestEdit.current;
       setSaveNotice(t('mannequinTryOn.fit.saving'));
@@ -425,9 +437,13 @@ export default function MannequinTryOnScreen() {
   const key = JSON.stringify([
     userId,
     spec.mannequinBucketId,
+    fitIntent,
+    tuckPolicy,
     pieces.map((g) => [g.id, g.slot, g.source, g.imageUri]),
   ]);
-  const result = render?.key === key ? render.data : null;
+  latestKeyRef.current = key;
+  const resultsByAngle = render?.key === key ? render.resultsByAngle : undefined;
+  const currentResultUrl = resultsByAngle?.[activeAngle] ?? resultsByAngle?.front ?? '';
 
   const drape = useCallback(
     async (overridePieces?: Choice[]) => {
@@ -443,8 +459,12 @@ export default function MannequinTryOnScreen() {
           mannequinSpec: spec,
           photoProcessingConsent: true,
           garments: targetPieces,
+          angle: 'front',
+          fitIntent,
+          tuckPolicy,
         });
-        setRender({ key, data });
+        setRender({ key, resultsByAngle: { front: data.resultUrl } });
+        setActiveAngle('front');
         setSavedUrl('');
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
       } catch (e) {
@@ -454,7 +474,44 @@ export default function MannequinTryOnScreen() {
         setIsBusy(false);
       }
     },
-    [pieces, requireFeature, ensureTryOnConsent, userId, spec, key, t]
+    [pieces, requireFeature, ensureTryOnConsent, userId, spec, fitIntent, tuckPolicy, key, t]
+  );
+
+  const handleSelectAngle = useCallback(
+    async (nextAngle: TryOnAngle) => {
+      if (!resultsByAngle?.front || resultsByAngle[nextAngle]) {
+        setActiveAngle(nextAngle);
+        return;
+      }
+      if (inProgress.current || angleInProgress.current || !pieces.length) return;
+      angleInProgress.current = true;
+      const requestKey = key;
+      setLoadingAngle(nextAngle);
+      setError('');
+      try {
+        const data = await renderMultiGarmentOutfit({
+          mannequinSpec: spec,
+          photoProcessingConsent: true,
+          garments: pieces,
+          angle: nextAngle,
+          fitIntent,
+          tuckPolicy,
+        });
+        if (useAuthStore.getState().user?.id !== userId || latestKeyRef.current !== requestKey) return;
+        setRender((prev) =>
+          prev?.key === requestKey
+            ? { key: requestKey, resultsByAngle: { ...prev.resultsByAngle, [nextAngle]: data.resultUrl } }
+            : prev
+        );
+        setActiveAngle(nextAngle);
+      } catch (e) {
+        setError(tryOnMessage(e, t));
+      } finally {
+        angleInProgress.current = false;
+        setLoadingAngle(null);
+      }
+    },
+    [resultsByAngle, pieces, key, spec, fitIntent, tuckPolicy, userId, t]
   );
 
   // Auto-drape on mount when opened with a multi-item look containing >= 1 runnable item and prior consent
@@ -492,7 +549,7 @@ export default function MannequinTryOnScreen() {
   );
 
   const handleSaveLook = useCallback(async () => {
-    const url = result?.resultUrl;
+    const url = currentResultUrl;
     if (!url || isSavingLook) return;
     setIsSavingLook(true);
     try {
@@ -510,10 +567,10 @@ export default function MannequinTryOnScreen() {
     } finally {
       setIsSavingLook(false);
     }
-  }, [result?.resultUrl, isSavingLook, downloadResultToCache, t]);
+  }, [currentResultUrl, isSavingLook, downloadResultToCache, t]);
 
   const handleShareLook = useCallback(async () => {
-    const url = result?.resultUrl;
+    const url = currentResultUrl;
     if (!url || isSharingLook) return;
     setIsSharingLook(true);
     try {
@@ -524,11 +581,13 @@ export default function MannequinTryOnScreen() {
     } finally {
       setIsSharingLook(false);
     }
-  }, [result?.resultUrl, isSharingLook, downloadResultToCache, t]);
+  }, [currentResultUrl, isSharingLook, downloadResultToCache, t]);
 
   const changePieces = useCallback((next: Choice[]) => {
     setPieces(next);
     setRender(undefined);
+    setActiveAngle('front');
+    setLoadingAngle(null);
     setError('');
   }, []);
 
@@ -592,6 +651,9 @@ export default function MannequinTryOnScreen() {
           onPress={() => setFitModalVisible(true)}
         >
           <Ionicons name="options-outline" size={20} color="#102A40" />
+          {(fitIntent !== 'auto' || tuckPolicy !== 'auto') && (
+            <View testID="fitActiveDot" style={s.fitActiveDot} />
+          )}
         </Pressable>
       </View>
 
@@ -600,14 +662,18 @@ export default function MannequinTryOnScreen() {
         <MannequinCanvas
           testID="mannequin-tryon-canvas"
           mannequinSpec={spec}
-          compositeUri={result?.resultUrl}
+          compositeUri={resultsByAngle?.front}
+          resultsByAngle={resultsByAngle}
+          activeAngle={activeAngle}
+          loadingAngle={loadingAngle}
+          onSelectAngle={(next) => void handleSelectAngle(next)}
           width={stageWidth}
           height={stageHeight}
           prefetchFit={fitModalVisible}
           isBusy={isBusy}
           elapsedSeconds={elapsedSeconds}
           isSaving={isSavingLook}
-          isSaved={!!result?.resultUrl && savedUrl === result.resultUrl}
+          isSaved={!!currentResultUrl && savedUrl === currentResultUrl}
           isSharing={isSharingLook}
           onSaveLook={() => void handleSaveLook()}
           onShareLook={() => void handleShareLook()}
@@ -830,7 +896,7 @@ export default function MannequinTryOnScreen() {
       >
         <View style={s.sheetBackdrop}>
           <Pressable style={StyleSheet.absoluteFill} onPress={() => setFitModalVisible(false)} />
-          <View style={s.fitSheetCard} testID="fitModal">
+          <View style={[s.fitSheetCard, { maxHeight: Math.round(height * 0.72) }]} testID="fitModal">
             <View style={s.sheetHeader}>
               <Text style={s.sheetTitle}>{t('mannequinTryOn.tabs.fit')}</Text>
               <Pressable
@@ -841,17 +907,38 @@ export default function MannequinTryOnScreen() {
                 <Ionicons name="close" size={20} color="#102A40" />
               </Pressable>
             </View>
-            <MannequinFitControls spec={spec} onChange={apply} />
-            {!!saveNotice && (
-              <Pressable
-                onPress={() => {
-                  setFitModalVisible(false);
-                  nav.navigate('BodyProfile');
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={s.fitSheetScroll}>
+              <MannequinFitControls
+                spec={spec}
+                onChange={apply}
+                fitIntent={fitIntent}
+                onChangeFitIntent={(next) => {
+                  setFitIntent(next);
+                  setRender(undefined);
+                  setActiveAngle('front');
+                  setLoadingAngle(null);
+                  setError('');
                 }}
-              >
-                <Text style={s.saveNoticeLink}>{saveNotice}</Text>
-              </Pressable>
-            )}
+                tuckPolicy={tuckPolicy}
+                onChangeTuckPolicy={(next) => {
+                  setTuckPolicy(next);
+                  setRender(undefined);
+                  setActiveAngle('front');
+                  setLoadingAngle(null);
+                  setError('');
+                }}
+              />
+              {!!saveNotice && (
+                <Pressable
+                  onPress={() => {
+                    setFitModalVisible(false);
+                    nav.navigate('BodyProfile');
+                  }}
+                >
+                  <Text style={s.saveNoticeLink}>{saveNotice}</Text>
+                </Pressable>
+              )}
+            </ScrollView>
           </View>
         </View>
       </Modal>
@@ -907,6 +994,16 @@ const s = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#F2F5F7',
+    position: 'relative',
+  },
+  fitActiveDot: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: '#122F45',
   },
   main: {
     flex: 1,
@@ -1058,8 +1155,12 @@ const s = StyleSheet.create({
     borderTopRightRadius: 24,
     paddingHorizontal: 20,
     paddingTop: 16,
-    paddingBottom: 32,
+    paddingBottom: 24,
     gap: 16,
+  },
+  fitSheetScroll: {
+    gap: 16,
+    paddingBottom: 8,
   },
   sheetHeader: {
     flexDirection: 'row',

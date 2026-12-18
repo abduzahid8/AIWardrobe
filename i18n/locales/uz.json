@@ -2782,11 +2782,13 @@
       "frontUrl": "Old",
       "left34Url": "3/4 Ch",
       "right34Url": "3/4 O‘",
+      "threeQuarter": "3/4",
       "sideUrl": "Yon",
       "backUrl": "Orqa"
     },
     "compareBefore": "Oldin",
     "compareAfter": "Keyin",
+    "compareToggle": "Oldin va keyinni solishtirish",
     "saveLook": "Saqlash",
     "savedLook": "Saqlandi",
     "shareLook": "Ulashish",
@@ -2901,7 +2903,21 @@
         "Atletik",
         "To‘la"
       ],
-      "lowerBodyConfidence": "Pastki qism aniqligi: {{level}}"
+      "lowerBodyConfidence": "Pastki qism aniqligi: {{level}}",
+      "fitCut": "Bichim",
+      "fitCutOptions": {
+        "auto": "Avto",
+        "slim": "Tor",
+        "regular": "Odatiy",
+        "relaxed": "Erkin",
+        "oversized": "Oversayz"
+      },
+      "topTuck": "Ustki kiyim",
+      "tuckOptions": {
+        "auto": "Avto",
+        "tucked": "Ichkariga",
+        "untucked": "Tashqariga"
+      }
     },
     "fitDisclaimer": "Bu vizual ko‘rinish kiyim o‘lchamini aniq aytmaydi va moslikni kafolatlamaydi.",
     "drapeItem": "Kiyib ko‘rish",
@@ -2919,6 +2935,7 @@
       "timeout": "So‘rov vaqti tugadi. Qayta urinib ko‘ring.",
       "requiresPremium": "Kiyib ko‘rish uchun Premium yoki faol sinov muddati kerak.",
       "signInRequired": "Kiyinish xonasi uchun qayta kiring.",
+      "frontRenderRequired": "Boshqa burchakka o‘tishdan oldin avval old ko‘rinishni yarating.",
       "unavailable": "Kiyib ko‘rish hozircha mavjud emas."
     },
     "swapBadge": "Almashtirish",

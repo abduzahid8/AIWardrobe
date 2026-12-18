@@ -409,4 +409,57 @@ describe('MannequinTryOnScreen', () => {
       })
     );
   });
+
+  it('forwards fitCut and topTuck selections, shows fitActiveDot, and renders angles on demand with caching', async () => {
+    await AsyncStorage.setItem('tryon_consent_v1_user-mannequin-1', 'true');
+    const bucketId = manualSpec().mannequinBucketId;
+    const frontUrl = 'https://worker.test/v1/tryon/results/private/' + bucketId + '/' + 'e'.repeat(64) + '.webp';
+    const left34Url = 'https://worker.test/v1/tryon/results/private/' + bucketId + '/' + 'f'.repeat(64) + '.webp';
+    mockedRender
+      .mockResolvedValueOnce({
+        success: true,
+        resultUrl: frontUrl,
+        resultImage: frontUrl,
+        cacheHit: false,
+        telemetry: { requestId: 'req-front', totalMs: 500, passes: [] },
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        resultUrl: left34Url,
+        resultImage: left34Url,
+        cacheHit: false,
+        telemetry: { requestId: 'req-34', totalMs: 450, passes: [] },
+      });
+
+    const ui = render(<MannequinTryOnScreen />);
+    await ui.findByTestId('mannequinBare');
+    expect(ui.queryByTestId('fitActiveDot')).toBeNull();
+
+    fireEvent.press(ui.getByTestId('mannequinFitBtn'));
+    fireEvent.press(ui.getByTestId('fitCut-slim'));
+    fireEvent.press(ui.getByTestId('tuckPolicy-tucked'));
+    fireEvent.press(ui.getByTestId('closeFitModalBtn'));
+    expect(ui.getByTestId('fitActiveDot')).toBeTruthy();
+
+    fireEvent.press(ui.getByTestId('mannequinRenderCompositeBtn'));
+    await waitFor(() => expect(mockedRender).toHaveBeenCalledTimes(1));
+    expect(mockedRender.mock.calls[0][0]).toMatchObject({
+      angle: 'front',
+      fitIntent: 'slim',
+      tuckPolicy: 'tucked',
+    });
+
+    fireEvent.press(ui.getByTestId('angle-left34Url'));
+    await waitFor(() => expect(mockedRender).toHaveBeenCalledTimes(2));
+    expect(mockedRender.mock.calls[1][0]).toMatchObject({
+      angle: 'left34',
+      fitIntent: 'slim',
+      tuckPolicy: 'tucked',
+    });
+
+    // Cached switch back to front and left34 should not re-fetch
+    fireEvent.press(ui.getByTestId('angle-frontUrl'));
+    fireEvent.press(ui.getByTestId('angle-left34Url'));
+    expect(mockedRender).toHaveBeenCalledTimes(2);
+  });
 });

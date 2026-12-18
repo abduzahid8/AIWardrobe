@@ -2772,11 +2772,13 @@
       "frontUrl": "Front",
       "left34Url": "3/4 L",
       "right34Url": "3/4 R",
+      "threeQuarter": "3/4",
       "sideUrl": "Side",
       "backUrl": "Back"
     },
     "compareBefore": "Before",
     "compareAfter": "After",
+    "compareToggle": "Compare before and after",
     "saveLook": "Save",
     "savedLook": "Saved",
     "shareLook": "Share",
@@ -2891,7 +2893,21 @@
         "Athletic",
         "Full"
       ],
-      "lowerBodyConfidence": "Lower-body confidence: {{level}}"
+      "lowerBodyConfidence": "Lower-body confidence: {{level}}",
+      "fitCut": "Fit cut",
+      "fitCutOptions": {
+        "auto": "Auto",
+        "slim": "Tailored",
+        "regular": "Regular",
+        "relaxed": "Relaxed",
+        "oversized": "Oversized"
+      },
+      "topTuck": "Top tuck",
+      "tuckOptions": {
+        "auto": "Auto",
+        "tucked": "Tucked",
+        "untucked": "Untucked"
+      }
     },
     "fitDisclaimer": "This visual preview cannot predict garment size or guarantee fit.",
     "drapeItem": "Drape item",
@@ -2909,6 +2925,7 @@
       "timeout": "The request timed out. Please try again.",
       "requiresPremium": "Try-on requires Premium or an active trial.",
       "signInRequired": "Sign in again to use the fitting room.",
+      "frontRenderRequired": "Render the front view first before switching angles.",
       "unavailable": "Try-on is unavailable right now."
     },
     "swapBadge": "Swap",

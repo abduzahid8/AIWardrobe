@@ -182,6 +182,29 @@ describe('mannequinService', () => {
     );
   });
 
+  it('forwards optional angle, fitIntent, and tuckPolicy and maps FRONT_RENDER_REQUIRED', async () => {
+    mockedAxios.post = jest.fn().mockResolvedValue({ data: { success: true, resultUrl } });
+    await renderMultiGarmentOutfit({
+      ...request,
+      angle: 'left34',
+      fitIntent: 'slim',
+      tuckPolicy: 'tucked',
+    });
+    const [, payload] = mockedAxios.post.mock.calls[0];
+    expect(payload).toMatchObject({
+      angle: 'left34',
+      fitIntent: 'slim',
+      tuckPolicy: 'tucked',
+    });
+    expect(tryOnMessage(new MannequinServiceError('Front required', 409, 'FRONT_RENDER_REQUIRED'))).toContain(
+      'front view'
+    );
+    const fakeT = (key: string) => `translated:${key}`;
+    expect(
+      tryOnMessage(new MannequinServiceError('Front required', 409, 'FRONT_RENDER_REQUIRED'), fakeT)
+    ).toBe('translated:mannequinTryOn.errors.frontRenderRequired');
+  });
+
   describe('clothingItemsToGarmentInputs & bodyProfileStore integration', () => {
     it('maps wardrobe items to mannequin try-on slots and persists mannequinSpec in bodyProfileStore', () => {
       const store = useBodyProfileStore.getState();

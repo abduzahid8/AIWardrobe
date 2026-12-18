@@ -36,6 +36,10 @@ export type GarmentPhotoType = 'flat-lay' | 'model' | 'auto';
 
 export type GarmentFitIntent = 'compression' | 'slim' | 'regular' | 'relaxed' | 'oversized';
 
+export type TryOnAngle = 'front' | 'left34' | 'side' | 'back';
+export type TryOnFitIntent = 'auto' | 'slim' | 'regular' | 'relaxed' | 'oversized';
+export type TryOnTuckPolicy = 'auto' | 'tucked' | 'untucked';
+
 export interface GarmentTryOnInput {
   id: string;
   name?: string;
@@ -47,7 +51,7 @@ export interface GarmentTryOnInput {
   category?: string;
   subCategory?: string;
   fitIntent?: GarmentFitIntent;
-  tuckPolicy?: 'auto' | 'tucked' | 'untucked';
+  tuckPolicy?: TryOnTuckPolicy;
   sizeLabel?: string;
 }
 
@@ -56,6 +60,9 @@ export interface MultiGarmentTryOnRequest {
   photoProcessingConsent: true;
   garments: GarmentTryOnInput[];
   numTimesteps?: number;
+  angle?: TryOnAngle;
+  fitIntent?: TryOnFitIntent;
+  tuckPolicy?: TryOnTuckPolicy;
 }
 
 export interface MultiGarmentTryOnResult {
