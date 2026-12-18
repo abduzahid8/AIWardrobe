@@ -5,14 +5,16 @@ from typing import Any
 
 from PIL import Image
 
-from prompt_builder import build_f1_prompt, build_f2_prompts
+from body_warp import harmonize_bg_f3f4f6, warp_mannequin_for_bucket
+from prompt_builder import build_f1_prompt, build_f2_prompts, build_multiview_prompt
 
 DEFAULT_WIDTH = 768
 DEFAULT_HEIGHT = 1024
 DEFAULT_GUIDANCE_SCALE = 1.0
+BG_RGB = (243, 244, 246)
 
 
-def _to_rgb(image: Image.Image, bg_color=(245, 246, 248)) -> Image.Image:
+def _to_rgb(image: Image.Image, bg_color=BG_RGB) -> Image.Image:
     if image.mode == "RGB":
         return image
     if image.mode in ("RGBA", "LA") or "transparency" in image.info:
@@ -71,12 +73,67 @@ def _run_pipe(pipeline, images: list[Image.Image], prompt: str, steps: int, seed
     return _to_rgb(images_out[0])
 
 
+def _select_multiview_refs(by_cat: dict[str, tuple]) -> list[str]:
+    """Select up to 3 reference garment categories for M3: outer/top/one-piece, bottoms, shoes."""
+    selected: list[str] = []
+    if "layer" in by_cat:
+        selected.append("layer")
+    elif "tops" in by_cat:
+        selected.append("tops")
+    elif "one-pieces" in by_cat:
+        selected.append("one-pieces")
+    if "bottoms" in by_cat:
+        selected.append("bottoms")
+    if "shoes" in by_cat:
+        selected.append("shoes")
+    if len(selected) < 3:
+        for cat in ("tops", "one-pieces", "layer", "bottoms", "shoes"):
+            if cat in by_cat and cat not in selected:
+                selected.append(cat)
+                if len(selected) == 3:
+                    break
+    return selected[:3]
+
+
 def render_flux2_outfit(pipeline, validated: dict[str, Any]) -> tuple[Image.Image, list[dict[str, Any]]]:
     base_person = _to_rgb(validated["personImage"])
+    bucket_id = validated.get("mannequinBucketId", "m_h1_sh1_wt1_b1")
+    angle = validated.get("angle", "front")
+    fit_intent = validated.get("fitIntent", "auto")
+    tuck_policy = validated.get("tuckPolicy", "auto")
+    person_prewarped = bool(validated.get("personPrewarped", False))
+
+    if not person_prewarped:
+        base_person = warp_mannequin_for_bucket(base_person, bucket_id, view=angle, bg_color=BG_RGB)
+
     steps = validated["numTimesteps"]
     seed = validated["seed"]
     garments = validated["garments"]
     by_cat = {item[0]: item for item in garments}
+
+    if angle != "front":
+        front_dressed = validated.get("frontDressedImage")
+        if front_dressed is None:
+            raise RuntimeError("frontDressedImage is required for non-front multi-angle render")
+        front_dressed_rgb = _to_rgb(front_dressed)
+        selected_cats = _select_multiview_refs(by_cat)
+        m3_prompt = build_multiview_prompt(
+            angle=angle,
+            garments=garments,
+            bucket_id=bucket_id,
+            selected_ref_categories=selected_cats,
+        )
+        m3_images = [base_person, front_dressed_rgb] + [_to_rgb(by_cat[cat][1]) for cat in selected_cats]
+        m3_start = time.perf_counter()
+        raw_img = _run_pipe(pipeline, m3_images, m3_prompt, steps, seed)
+        m3_ms = round((time.perf_counter() - m3_start) * 1000)
+        final_img = harmonize_bg_f3f4f6(raw_img, target_bg=BG_RGB)
+        per_item = max(0, round(m3_ms / max(1, len(garments))))
+        timings = [
+            {"category": item[0], "elapsedMs": per_item, "pass": 1}
+            for item in garments
+        ]
+        return final_img, timings
 
     use_two_pass = (
         len(garments) == 4
@@ -84,7 +141,12 @@ def render_flux2_outfit(pipeline, validated: dict[str, Any]) -> tuple[Image.Imag
     )
 
     if use_two_pass:
-        pass1_prompt, pass2_prompt = build_f2_prompts(garments)
+        pass1_prompt, pass2_prompt = build_f2_prompts(
+            garments,
+            bucket_id=bucket_id,
+            fit_intent=fit_intent,
+            tuck_policy=tuck_policy,
+        )
         pass1_images = [
             base_person,
             _to_rgb(by_cat["layer"][1]),
@@ -97,8 +159,9 @@ def render_flux2_outfit(pipeline, validated: dict[str, Any]) -> tuple[Image.Imag
 
         pass2_images = [pass1_img, _to_rgb(by_cat["shoes"][1])]
         p2_start = time.perf_counter()
-        final_img = _run_pipe(pipeline, pass2_images, pass2_prompt, steps, (seed + 1) % 2**32)
+        raw_final = _run_pipe(pipeline, pass2_images, pass2_prompt, steps, (seed + 1) % 2**32)
         p2_ms = round((time.perf_counter() - p2_start) * 1000)
+        final_img = harmonize_bg_f3f4f6(raw_final, target_bg=BG_RGB)
 
         p1_per_item = max(0, round(p1_ms / 3))
         timings = [
@@ -111,11 +174,17 @@ def render_flux2_outfit(pipeline, validated: dict[str, Any]) -> tuple[Image.Imag
         ]
         return final_img, timings
 
-    f1_prompt = build_f1_prompt(garments)
+    f1_prompt = build_f1_prompt(
+        garments,
+        bucket_id=bucket_id,
+        fit_intent=fit_intent,
+        tuck_policy=tuck_policy,
+    )
     f1_images = [base_person] + [_to_rgb(item[1]) for item in garments]
     f1_start = time.perf_counter()
-    final_img = _run_pipe(pipeline, f1_images, f1_prompt, steps, seed)
+    raw_final = _run_pipe(pipeline, f1_images, f1_prompt, steps, seed)
     f1_ms = round((time.perf_counter() - f1_start) * 1000)
+    final_img = harmonize_bg_f3f4f6(raw_final, target_bg=BG_RGB)
 
     per_item = max(0, round(f1_ms / max(1, len(garments))))
     timings = [

@@ -73,8 +73,8 @@ export function budgetConfiguration(env: Env): {
       'BUDGET_CONFIG_INVALID'
     );
   }
-  if (!Number.isInteger(dailyCap) || dailyCap < 1 || dailyCap > 5) {
-    throw new QuotaError('Per-user daily render cap must be between 1 and 5', 503, 'BUDGET_CONFIG_INVALID');
+  if (!Number.isInteger(dailyCap) || dailyCap < 1 || dailyCap > 12) {
+    throw new QuotaError('Per-user daily render cap must be between 1 and 12', 503, 'BUDGET_CONFIG_INVALID');
   }
   return {
     monthlyCapCents: Math.floor(monthlyCapUsd * 100),

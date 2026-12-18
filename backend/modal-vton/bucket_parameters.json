@@ -1,0 +1,6097 @@
+{
+  "schemaVersion": "mannequin-bucket-parameters/v2",
+  "sourceSchemaVersion": "mannequin-bank/v1",
+  "sourceGeneratedAt": "2026-12-16T16:12:17.701Z",
+  "bucketCount": 216,
+  "calibration": {
+    "version": "bank-observable-ratios/v1",
+    "byGender": {
+      "male": {
+        "torsoToLeg": {
+          "mean": 1.1441960222726997,
+          "std": 0.01923602580424564
+        },
+        "outerShoulderToHip": {
+          "mean": 1.0159217676134351,
+          "std": 0.11399528288046687
+        },
+        "outerWaistToHip": {
+          "mean": 0.7865913916959868,
+          "std": 0.08134631470557763
+        },
+        "torsoMassIndex": {
+          "mean": 0.6362850754758589,
+          "std": 0.046245302265295295
+        }
+      },
+      "female": {
+        "torsoToLeg": {
+          "mean": 1.142142342722156,
+          "std": 0.020261124459401734
+        },
+        "outerShoulderToHip": {
+          "mean": 1.015691229236329,
+          "std": 0.1134548383375791
+        },
+        "outerWaistToHip": {
+          "mean": 0.786493759177159,
+          "std": 0.08098635395701771
+        },
+        "torsoMassIndex": {
+          "mean": 0.6369607869181065,
+          "std": 0.04655538849076787
+        }
+      }
+    }
+  },
+  "buckets": [
+    {
+      "id": "m_h0_sh0_wt0_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5254710029799468,
+        "height": 1.5652000000000001,
+        "depth": 0.25677837018847105
+      },
+      "features": {
+        "torsoToLeg": 1.1301247771836016,
+        "outerShoulderToHip": 1.25,
+        "outerWaistToHip": 0.7232142857142857,
+        "torsoMassIndex": 0.5526317919592713
+      }
+    },
+    {
+      "id": "m_h0_sh0_wt0_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.525357472271561,
+        "height": 1.5652,
+        "depth": 0.2567228919030846
+      },
+      "features": {
+        "torsoToLeg": 1.1630434782608696,
+        "outerShoulderToHip": 1.0769230769230769,
+        "outerWaistToHip": 0.676923076923077,
+        "torsoMassIndex": 0.5606202166938883
+      }
+    },
+    {
+      "id": "m_h0_sh0_wt0_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5252530969293692,
+        "height": 1.5652000000000001,
+        "depth": 0.25667188750873376
+      },
+      "features": {
+        "torsoToLeg": 1.1730418943533703,
+        "outerShoulderToHip": 0.9859154929577465,
+        "outerWaistToHip": 0.676056338028169,
+        "torsoMassIndex": 0.5820125320874874
+      }
+    },
+    {
+      "id": "m_h0_sh0_wt0_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5249489026942356,
+        "height": 1.5652000000000001,
+        "depth": 0.2738854040936032
+      },
+      "features": {
+        "torsoToLeg": 1.1724137931034484,
+        "outerShoulderToHip": 0.8974358974358975,
+        "outerWaistToHip": 0.6538461538461539,
+        "torsoMassIndex": 0.6090154603942173
+      }
+    },
+    {
+      "id": "m_h0_sh0_wt1_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5254710029799468,
+        "height": 1.5652000000000001,
+        "depth": 0.25677837018847105
+      },
+      "features": {
+        "torsoToLeg": 1.130124777183601,
+        "outerShoulderToHip": 1.1864406779661016,
+        "outerWaistToHip": 0.8305084745762712,
+        "torsoMassIndex": 0.6050145440530541
+      }
+    },
+    {
+      "id": "m_h0_sh0_wt1_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.525357472271561,
+        "height": 1.5652,
+        "depth": 0.2567228919030846
+      },
+      "features": {
+        "torsoToLeg": 1.1609403254972877,
+        "outerShoulderToHip": 1.037037037037037,
+        "outerWaistToHip": 0.7851851851851852,
+        "torsoMassIndex": 0.6224121467691236
+      }
+    },
+    {
+      "id": "m_h0_sh0_wt1_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5252530969293692,
+        "height": 1.5652000000000001,
+        "depth": 0.25667188750873376
+      },
+      "features": {
+        "torsoToLeg": 1.1709090909090907,
+        "outerShoulderToHip": 0.9523809523809523,
+        "outerWaistToHip": 0.7891156462585034,
+        "torsoMassIndex": 0.6429642931965257
+      }
+    },
+    {
+      "id": "m_h0_sh0_wt1_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5249489026942356,
+        "height": 1.5652000000000001,
+        "depth": 0.2738854040936032
+      },
+      "features": {
+        "torsoToLeg": 1.1624548736462095,
+        "outerShoulderToHip": 0.8974358974358975,
+        "outerWaistToHip": 0.782051282051282,
+        "torsoMassIndex": 0.6660589788773543
+      }
+    },
+    {
+      "id": "m_h0_sh0_wt2_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5254710029799468,
+        "height": 1.5652000000000001,
+        "depth": 0.25677837018847105
+      },
+      "features": {
+        "torsoToLeg": 1.1185840707964603,
+        "outerShoulderToHip": 1.09375,
+        "outerWaistToHip": 0.921875,
+        "torsoMassIndex": 0.6584660764308624
+      }
+    },
+    {
+      "id": "m_h0_sh0_wt2_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.525357472271561,
+        "height": 1.5652,
+        "depth": 0.2567228919030846
+      },
+      "features": {
+        "torsoToLeg": 1.1346499102333931,
+        "outerShoulderToHip": 0.9859154929577465,
+        "outerWaistToHip": 0.8873239436619719,
+        "torsoMassIndex": 0.6670035665346579
+      }
+    },
+    {
+      "id": "m_h0_sh0_wt2_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5252530969293692,
+        "height": 1.5652000000000001,
+        "depth": 0.25667188750873376
+      },
+      "features": {
+        "torsoToLeg": 1.144404332129964,
+        "outerShoulderToHip": 0.9210526315789473,
+        "outerWaistToHip": 0.8289473684210527,
+        "torsoMassIndex": 0.6795704235280883
+      }
+    },
+    {
+      "id": "m_h0_sh0_wt2_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5249489026942356,
+        "height": 1.5652000000000001,
+        "depth": 0.2738854040936032
+      },
+      "features": {
+        "torsoToLeg": 1.136200716845878,
+        "outerShoulderToHip": 0.8974358974358975,
+        "outerWaistToHip": 0.8076923076923077,
+        "torsoMassIndex": 0.6883996843671726
+      }
+    },
+    {
+      "id": "m_h0_sh1_wt0_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5254710029799468,
+        "height": 1.5652000000000001,
+        "depth": 0.25677837018847105
+      },
+      "features": {
+        "torsoToLeg": 1.1377459749552776,
+        "outerShoulderToHip": 1.25,
+        "outerWaistToHip": 0.7321428571428571,
+        "torsoMassIndex": 0.5487615586149321
+      }
+    },
+    {
+      "id": "m_h0_sh1_wt0_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.525357472271561,
+        "height": 1.5652,
+        "depth": 0.2567228919030846
+      },
+      "features": {
+        "torsoToLeg": 1.1578947368421053,
+        "outerShoulderToHip": 1.0769230769230769,
+        "outerWaistToHip": 0.676923076923077,
+        "torsoMassIndex": 0.5646692201939346
+      }
+    },
+    {
+      "id": "m_h0_sh1_wt0_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5252530969293692,
+        "height": 1.5652000000000001,
+        "depth": 0.25667188750873376
+      },
+      "features": {
+        "torsoToLeg": 1.1715328467153283,
+        "outerShoulderToHip": 0.9790209790209791,
+        "outerWaistToHip": 0.6713286713286714,
+        "torsoMassIndex": 0.5861066680264283
+      }
+    },
+    {
+      "id": "m_h0_sh1_wt0_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5249489026942356,
+        "height": 1.5652000000000001,
+        "depth": 0.2738854040936032
+      },
+      "features": {
+        "torsoToLeg": 1.1672727272727272,
+        "outerShoulderToHip": 0.8974358974358975,
+        "outerWaistToHip": 0.6666666666666666,
+        "torsoMassIndex": 0.6198574173819393
+      }
+    },
+    {
+      "id": "m_h0_sh1_wt1_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5254710029799468,
+        "height": 1.5652000000000001,
+        "depth": 0.25677837018847105
+      },
+      "features": {
+        "torsoToLeg": 1.132142857142858,
+        "outerShoulderToHip": 1.1864406779661016,
+        "outerWaistToHip": 0.847457627118644,
+        "torsoMassIndex": 0.6079676470597434
+      }
+    },
+    {
+      "id": "m_h0_sh1_wt1_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.525357472271561,
+        "height": 1.5652,
+        "depth": 0.2567228919030846
+      },
+      "features": {
+        "torsoToLeg": 1.1588447653429603,
+        "outerShoulderToHip": 1.037037037037037,
+        "outerWaistToHip": 0.8,
+        "torsoMassIndex": 0.6239672363091243
+      }
+    },
+    {
+      "id": "m_h0_sh1_wt1_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5252530969293692,
+        "height": 1.5652000000000001,
+        "depth": 0.25667188750873376
+      },
+      "features": {
+        "torsoToLeg": 1.1657559198542806,
+        "outerShoulderToHip": 0.9523809523809523,
+        "outerWaistToHip": 0.7959183673469388,
+        "torsoMassIndex": 0.6523923762551143
+      }
+    },
+    {
+      "id": "m_h0_sh1_wt1_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5249489026942356,
+        "height": 1.5652000000000001,
+        "depth": 0.2738854040936032
+      },
+      "features": {
+        "torsoToLeg": 1.1557971014492754,
+        "outerShoulderToHip": 0.8974358974358975,
+        "outerWaistToHip": 0.7884615384615384,
+        "torsoMassIndex": 0.6757116622909922
+      }
+    },
+    {
+      "id": "m_h0_sh1_wt2_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5254710029799468,
+        "height": 1.5652000000000001,
+        "depth": 0.25677837018847105
+      },
+      "features": {
+        "torsoToLeg": 1.1170212765957446,
+        "outerShoulderToHip": 1.1023622047244095,
+        "outerWaistToHip": 0.937007874015748,
+        "torsoMassIndex": 0.6602892477094443
+      }
+    },
+    {
+      "id": "m_h0_sh1_wt2_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.525357472271561,
+        "height": 1.5652,
+        "depth": 0.2567228919030846
+      },
+      "features": {
+        "torsoToLeg": 1.1270125223613596,
+        "outerShoulderToHip": 0.9859154929577465,
+        "outerWaistToHip": 0.8873239436619719,
+        "torsoMassIndex": 0.6750841457159432
+      }
+    },
+    {
+      "id": "m_h0_sh1_wt2_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5252530969293692,
+        "height": 1.5652000000000001,
+        "depth": 0.25667188750873376
+      },
+      "features": {
+        "torsoToLeg": 1.144927536231884,
+        "outerShoulderToHip": 0.9210526315789473,
+        "outerWaistToHip": 0.8289473684210527,
+        "torsoMassIndex": 0.683159328665046
+      }
+    },
+    {
+      "id": "m_h0_sh1_wt2_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5249489026942356,
+        "height": 1.5652000000000001,
+        "depth": 0.2738854040936032
+      },
+      "features": {
+        "torsoToLeg": 1.1294964028776981,
+        "outerShoulderToHip": 0.8974358974358975,
+        "outerWaistToHip": 0.8076923076923077,
+        "torsoMassIndex": 0.6957038429947522
+      }
+    },
+    {
+      "id": "m_h0_sh2_wt0_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5254710029799468,
+        "height": 1.5652000000000001,
+        "depth": 0.25677837018847105
+      },
+      "features": {
+        "torsoToLeg": 1.1202872531418313,
+        "outerShoulderToHip": 1.25,
+        "outerWaistToHip": 0.7321428571428571,
+        "torsoMassIndex": 0.5540429513870242
+      }
+    },
+    {
+      "id": "m_h0_sh2_wt0_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.525357472271561,
+        "height": 1.5652,
+        "depth": 0.2567228919030846
+      },
+      "features": {
+        "torsoToLeg": 1.1475409836065573,
+        "outerShoulderToHip": 1.0769230769230769,
+        "outerWaistToHip": 0.6923076923076923,
+        "torsoMassIndex": 0.5703766826879804
+      }
+    },
+    {
+      "id": "m_h0_sh2_wt0_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5252530969293692,
+        "height": 1.5652000000000001,
+        "depth": 0.25667188750873376
+      },
+      "features": {
+        "torsoToLeg": 1.163302752293578,
+        "outerShoulderToHip": 0.9722222222222222,
+        "outerWaistToHip": 0.6666666666666666,
+        "torsoMassIndex": 0.5973400246864988
+      }
+    },
+    {
+      "id": "m_h0_sh2_wt0_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5249489026942356,
+        "height": 1.5652000000000001,
+        "depth": 0.2738854040936032
+      },
+      "features": {
+        "torsoToLeg": 1.1553930530164536,
+        "outerShoulderToHip": 0.8974358974358975,
+        "outerWaistToHip": 0.6666666666666666,
+        "torsoMassIndex": 0.6321424552126587
+      }
+    },
+    {
+      "id": "m_h0_sh2_wt1_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5254710029799468,
+        "height": 1.5652000000000001,
+        "depth": 0.25677837018847105
+      },
+      "features": {
+        "torsoToLeg": 1.107142857142858,
+        "outerShoulderToHip": 1.1864406779661016,
+        "outerWaistToHip": 0.847457627118644,
+        "torsoMassIndex": 0.6201563625842765
+      }
+    },
+    {
+      "id": "m_h0_sh2_wt1_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.525357472271561,
+        "height": 1.5652,
+        "depth": 0.2567228919030846
+      },
+      "features": {
+        "torsoToLeg": 1.1433756805807616,
+        "outerShoulderToHip": 1.0294117647058822,
+        "outerWaistToHip": 0.7941176470588235,
+        "torsoMassIndex": 0.638403286841639
+      }
+    },
+    {
+      "id": "m_h0_sh2_wt1_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5252530969293692,
+        "height": 1.5652000000000001,
+        "depth": 0.25667188750873376
+      },
+      "features": {
+        "torsoToLeg": 1.1617647058823526,
+        "outerShoulderToHip": 0.9459459459459459,
+        "outerWaistToHip": 0.7972972972972973,
+        "torsoMassIndex": 0.6611262013459294
+      }
+    },
+    {
+      "id": "m_h0_sh2_wt1_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5249489026942356,
+        "height": 1.5652000000000001,
+        "depth": 0.2738854040936032
+      },
+      "features": {
+        "torsoToLeg": 1.1381818181818184,
+        "outerShoulderToHip": 0.8974358974358975,
+        "outerWaistToHip": 0.7884615384615384,
+        "torsoMassIndex": 0.6940331987660069
+      }
+    },
+    {
+      "id": "m_h0_sh2_wt2_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5254710029799468,
+        "height": 1.5652000000000001,
+        "depth": 0.25677837018847105
+      },
+      "features": {
+        "torsoToLeg": 1.1087344028520498,
+        "outerShoulderToHip": 1.1111111111111112,
+        "outerWaistToHip": 0.9523809523809523,
+        "torsoMassIndex": 0.6714186804169664
+      }
+    },
+    {
+      "id": "m_h0_sh2_wt2_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.525357472271561,
+        "height": 1.5652,
+        "depth": 0.2567228919030846
+      },
+      "features": {
+        "torsoToLeg": 1.118705035971223,
+        "outerShoulderToHip": 0.9859154929577465,
+        "outerWaistToHip": 0.8873239436619719,
+        "torsoMassIndex": 0.6852711101760054
+      }
+    },
+    {
+      "id": "m_h0_sh2_wt2_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5252530969293692,
+        "height": 1.5652000000000001,
+        "depth": 0.25667188750873376
+      },
+      "features": {
+        "torsoToLeg": 1.132969034608379,
+        "outerShoulderToHip": 0.9150326797385621,
+        "outerWaistToHip": 0.8235294117647058,
+        "torsoMassIndex": 0.6963549727300984
+      }
+    },
+    {
+      "id": "m_h0_sh2_wt2_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5249489026942356,
+        "height": 1.5652000000000001,
+        "depth": 0.2738854040936032
+      },
+      "features": {
+        "torsoToLeg": 1.1231884057971016,
+        "outerShoulderToHip": 0.8974358974358975,
+        "outerWaistToHip": 0.8076923076923077,
+        "torsoMassIndex": 0.7055531787368022
+      }
+    },
+    {
+      "id": "m_h1_sh0_wt0_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5774406626153261,
+        "height": 1.7200000000000002,
+        "depth": 0.28217403317414397
+      },
+      "features": {
+        "torsoToLeg": 1.1366906474820146,
+        "outerShoulderToHip": 1.2622950819672132,
+        "outerWaistToHip": 0.7377049180327869,
+        "torsoMassIndex": 0.5489270722254679
+      }
+    },
+    {
+      "id": "m_h1_sh0_wt0_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.5773159035951221,
+        "height": 1.72,
+        "depth": 0.28211306802536773
+      },
+      "features": {
+        "torsoToLeg": 1.1548269581056465,
+        "outerShoulderToHip": 1.1,
+        "outerWaistToHip": 0.7,
+        "torsoMassIndex": 0.5675434857760928
+      }
+    },
+    {
+      "id": "m_h1_sh0_wt0_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5772012054168891,
+        "height": 1.7200000000000004,
+        "depth": 0.2820570192403668
+      },
+      "features": {
+        "torsoToLeg": 1.1786372007366483,
+        "outerShoulderToHip": 0.9871794871794872,
+        "outerWaistToHip": 0.6794871794871795,
+        "torsoMassIndex": 0.5813657784953211
+      }
+    },
+    {
+      "id": "m_h1_sh0_wt0_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5768669260376214,
+        "height": 1.72,
+        "depth": 0.300972971531432
+      },
+      "features": {
+        "torsoToLeg": 1.1764705882352942,
+        "outerShoulderToHip": 0.9005847953216374,
+        "outerWaistToHip": 0.6666666666666666,
+        "torsoMassIndex": 0.61269283613166
+      }
+    },
+    {
+      "id": "m_h1_sh0_wt1_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5774406626153261,
+        "height": 1.7200000000000002,
+        "depth": 0.28217403317414397
+      },
+      "features": {
+        "torsoToLeg": 1.125448028673835,
+        "outerShoulderToHip": 1.193798449612403,
+        "outerWaistToHip": 0.8372093023255814,
+        "torsoMassIndex": 0.609703398960056
+      }
+    },
+    {
+      "id": "m_h1_sh0_wt1_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.5773159035951221,
+        "height": 1.72,
+        "depth": 0.28211306802536773
+      },
+      "features": {
+        "torsoToLeg": 1.1548269581056467,
+        "outerShoulderToHip": 1.0405405405405406,
+        "outerWaistToHip": 0.7972972972972973,
+        "torsoMassIndex": 0.6240837925313477
+      }
+    },
+    {
+      "id": "m_h1_sh0_wt1_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5772012054168891,
+        "height": 1.7200000000000004,
+        "depth": 0.2820570192403668
+      },
+      "features": {
+        "torsoToLeg": 1.1611721611721613,
+        "outerShoulderToHip": 0.9625,
+        "outerWaistToHip": 0.8,
+        "torsoMassIndex": 0.6460224071181728
+      }
+    },
+    {
+      "id": "m_h1_sh0_wt1_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5768669260376214,
+        "height": 1.72,
+        "depth": 0.300972971531432
+      },
+      "features": {
+        "torsoToLeg": 1.161172161172161,
+        "outerShoulderToHip": 0.8953488372093024,
+        "outerWaistToHip": 0.7790697674418605,
+        "torsoMassIndex": 0.6692816604083086
+      }
+    },
+    {
+      "id": "m_h1_sh0_wt2_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5774406626153261,
+        "height": 1.7200000000000002,
+        "depth": 0.28217403317414397
+      },
+      "features": {
+        "torsoToLeg": 1.10873440285205,
+        "outerShoulderToHip": 1.1,
+        "outerWaistToHip": 0.9285714285714286,
+        "torsoMassIndex": 0.6641707353390766
+      }
+    },
+    {
+      "id": "m_h1_sh0_wt2_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.5773159035951221,
+        "height": 1.72,
+        "depth": 0.28211306802536773
+      },
+      "features": {
+        "torsoToLeg": 1.1361161524500907,
+        "outerShoulderToHip": 0.9871794871794872,
+        "outerWaistToHip": 0.8846153846153846,
+        "torsoMassIndex": 0.671168350933395
+      }
+    },
+    {
+      "id": "m_h1_sh0_wt2_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5772012054168891,
+        "height": 1.7200000000000004,
+        "depth": 0.2820570192403668
+      },
+      "features": {
+        "torsoToLeg": 1.1402550091074681,
+        "outerShoulderToHip": 0.9221556886227545,
+        "outerWaistToHip": 0.8263473053892215,
+        "torsoMassIndex": 0.6823335652861501
+      }
+    },
+    {
+      "id": "m_h1_sh0_wt2_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5768669260376214,
+        "height": 1.72,
+        "depth": 0.300972971531432
+      },
+      "features": {
+        "torsoToLeg": 1.1480804387568555,
+        "outerShoulderToHip": 0.8953488372093024,
+        "outerWaistToHip": 0.813953488372093,
+        "torsoMassIndex": 0.6878088545940918
+      }
+    },
+    {
+      "id": "m_h1_sh1_wt0_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5774406626153261,
+        "height": 1.7200000000000002,
+        "depth": 0.28217403317414397
+      },
+      "features": {
+        "torsoToLeg": 1.1366906474820144,
+        "outerShoulderToHip": 1.2520325203252032,
+        "outerWaistToHip": 0.7317073170731707,
+        "torsoMassIndex": 0.5495838033091482
+      }
+    },
+    {
+      "id": "m_h1_sh1_wt0_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.5773159035951221,
+        "height": 1.72,
+        "depth": 0.28211306802536773
+      },
+      "features": {
+        "torsoToLeg": 1.1459854014598538,
+        "outerShoulderToHip": 1.0845070422535212,
+        "outerWaistToHip": 0.6901408450704225,
+        "torsoMassIndex": 0.5726386793003487
+      }
+    },
+    {
+      "id": "m_h1_sh1_wt0_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5772012054168891,
+        "height": 1.7200000000000004,
+        "depth": 0.2820570192403668
+      },
+      "features": {
+        "torsoToLeg": 1.1756007393715344,
+        "outerShoulderToHip": 0.9808917197452229,
+        "outerWaistToHip": 0.6751592356687898,
+        "torsoMassIndex": 0.5885379822581459
+      }
+    },
+    {
+      "id": "m_h1_sh1_wt0_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5768669260376214,
+        "height": 1.72,
+        "depth": 0.300972971531432
+      },
+      "features": {
+        "torsoToLeg": 1.1602209944751374,
+        "outerShoulderToHip": 0.9005847953216374,
+        "outerWaistToHip": 0.6666666666666666,
+        "torsoMassIndex": 0.6263543302289445
+      }
+    },
+    {
+      "id": "m_h1_sh1_wt1_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5774406626153261,
+        "height": 1.7200000000000002,
+        "depth": 0.28217403317414397
+      },
+      "features": {
+        "torsoToLeg": 1.129496402877698,
+        "outerShoulderToHip": 1.1846153846153846,
+        "outerWaistToHip": 0.8461538461538461,
+        "torsoMassIndex": 0.6100357913213525
+      }
+    },
+    {
+      "id": "m_h1_sh1_wt1_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.5773159035951221,
+        "height": 1.72,
+        "depth": 0.28211306802536773
+      },
+      "features": {
+        "torsoToLeg": 1.145985401459854,
+        "outerShoulderToHip": 1.0405405405405406,
+        "outerWaistToHip": 0.7972972972972973,
+        "torsoMassIndex": 0.6317281144607327
+      }
+    },
+    {
+      "id": "m_h1_sh1_wt1_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5772012054168891,
+        "height": 1.7200000000000004,
+        "depth": 0.2820570192403668
+      },
+      "features": {
+        "torsoToLeg": 1.1580882352941178,
+        "outerShoulderToHip": 0.9565217391304348,
+        "outerWaistToHip": 0.7950310559006211,
+        "torsoMassIndex": 0.6528343665643973
+      }
+    },
+    {
+      "id": "m_h1_sh1_wt1_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5768669260376214,
+        "height": 1.72,
+        "depth": 0.300972971531432
+      },
+      "features": {
+        "torsoToLeg": 1.1491712707182318,
+        "outerShoulderToHip": 0.8953488372093024,
+        "outerWaistToHip": 0.7848837209302325,
+        "torsoMassIndex": 0.6835742990539603
+      }
+    },
+    {
+      "id": "m_h1_sh1_wt2_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5774406626153261,
+        "height": 1.7200000000000002,
+        "depth": 0.28217403317414397
+      },
+      "features": {
+        "torsoToLeg": 1.1162790697674418,
+        "outerShoulderToHip": 1.1,
+        "outerWaistToHip": 0.9357142857142857,
+        "torsoMassIndex": 0.661819621788291
+      }
+    },
+    {
+      "id": "m_h1_sh1_wt2_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.5773159035951221,
+        "height": 1.72,
+        "depth": 0.28211306802536773
+      },
+      "features": {
+        "torsoToLeg": 1.138181818181818,
+        "outerShoulderToHip": 0.9871794871794872,
+        "outerWaistToHip": 0.8846153846153846,
+        "torsoMassIndex": 0.6721395564076698
+      }
+    },
+    {
+      "id": "m_h1_sh1_wt2_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5772012054168891,
+        "height": 1.7200000000000004,
+        "depth": 0.2820570192403668
+      },
+      "features": {
+        "torsoToLeg": 1.1391941391941385,
+        "outerShoulderToHip": 0.9166666666666666,
+        "outerWaistToHip": 0.8214285714285714,
+        "torsoMassIndex": 0.690687815663852
+      }
+    },
+    {
+      "id": "m_h1_sh1_wt2_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5768669260376214,
+        "height": 1.72,
+        "depth": 0.300972971531432
+      },
+      "features": {
+        "torsoToLeg": 1.1355311355311353,
+        "outerShoulderToHip": 0.8953488372093024,
+        "outerWaistToHip": 0.813953488372093,
+        "torsoMassIndex": 0.6957952274967535
+      }
+    },
+    {
+      "id": "m_h1_sh2_wt0_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5774406626153261,
+        "height": 1.7200000000000002,
+        "depth": 0.28217403317414397
+      },
+      "features": {
+        "torsoToLeg": 1.1247739602169982,
+        "outerShoulderToHip": 1.2419354838709677,
+        "outerWaistToHip": 0.7258064516129032,
+        "torsoMassIndex": 0.5555409033464874
+      }
+    },
+    {
+      "id": "m_h1_sh2_wt0_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.5773159035951221,
+        "height": 1.72,
+        "depth": 0.28211306802536773
+      },
+      "features": {
+        "torsoToLeg": 1.1470588235294115,
+        "outerShoulderToHip": 1.0845070422535212,
+        "outerWaistToHip": 0.6901408450704225,
+        "torsoMassIndex": 0.5767278791762647
+      }
+    },
+    {
+      "id": "m_h1_sh2_wt0_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5772012054168891,
+        "height": 1.7200000000000004,
+        "depth": 0.2820570192403668
+      },
+      "features": {
+        "torsoToLeg": 1.1657559198542804,
+        "outerShoulderToHip": 0.9746835443037974,
+        "outerWaistToHip": 0.6645569620253164,
+        "torsoMassIndex": 0.5964444124531018
+      }
+    },
+    {
+      "id": "m_h1_sh2_wt0_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5768669260376214,
+        "height": 1.72,
+        "depth": 0.300972971531432
+      },
+      "features": {
+        "torsoToLeg": 1.1563636363636363,
+        "outerShoulderToHip": 0.8953488372093024,
+        "outerWaistToHip": 0.6627906976744186,
+        "torsoMassIndex": 0.6341627225192623
+      }
+    },
+    {
+      "id": "m_h1_sh2_wt1_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5774406626153261,
+        "height": 1.7200000000000002,
+        "depth": 0.28217403317414397
+      },
+      "features": {
+        "torsoToLeg": 1.117117117117117,
+        "outerShoulderToHip": 1.1846153846153846,
+        "outerWaistToHip": 0.8461538461538461,
+        "torsoMassIndex": 0.6144773032257096
+      }
+    },
+    {
+      "id": "m_h1_sh2_wt1_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.5773159035951221,
+        "height": 1.72,
+        "depth": 0.28211306802536773
+      },
+      "features": {
+        "torsoToLeg": 1.1238779174147226,
+        "outerShoulderToHip": 1.0405405405405406,
+        "outerWaistToHip": 0.8040540540540541,
+        "torsoMassIndex": 0.6439071742430554
+      }
+    },
+    {
+      "id": "m_h1_sh2_wt1_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5772012054168891,
+        "height": 1.7200000000000004,
+        "depth": 0.2820570192403668
+      },
+      "features": {
+        "torsoToLeg": 1.163636363636364,
+        "outerShoulderToHip": 0.9506172839506173,
+        "outerWaistToHip": 0.7962962962962963,
+        "torsoMassIndex": 0.6644402763396579
+      }
+    },
+    {
+      "id": "m_h1_sh2_wt1_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5768669260376214,
+        "height": 1.72,
+        "depth": 0.300972971531432
+      },
+      "features": {
+        "torsoToLeg": 1.1511839708561018,
+        "outerShoulderToHip": 0.8953488372093024,
+        "outerWaistToHip": 0.7906976744186046,
+        "torsoMassIndex": 0.6935486505338984
+      }
+    },
+    {
+      "id": "m_h1_sh2_wt2_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5774406626153261,
+        "height": 1.7200000000000002,
+        "depth": 0.28217403317414397
+      },
+      "features": {
+        "torsoToLeg": 1.1059245960502695,
+        "outerShoulderToHip": 1.1,
+        "outerWaistToHip": 0.9428571428571428,
+        "torsoMassIndex": 0.6730354776612495
+      }
+    },
+    {
+      "id": "m_h1_sh2_wt2_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.5773159035951221,
+        "height": 1.72,
+        "depth": 0.28211306802536773
+      },
+      "features": {
+        "torsoToLeg": 1.1127012522361364,
+        "outerShoulderToHip": 0.9871794871794872,
+        "outerWaistToHip": 0.8846153846153846,
+        "torsoMassIndex": 0.691760160497643
+      }
+    },
+    {
+      "id": "m_h1_sh2_wt2_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5772012054168891,
+        "height": 1.7200000000000004,
+        "depth": 0.2820570192403668
+      },
+      "features": {
+        "torsoToLeg": 1.144404332129964,
+        "outerShoulderToHip": 0.9166666666666666,
+        "outerWaistToHip": 0.8214285714285714,
+        "torsoMassIndex": 0.6908029374943266
+      }
+    },
+    {
+      "id": "m_h1_sh2_wt2_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5768669260376214,
+        "height": 1.72,
+        "depth": 0.300972971531432
+      },
+      "features": {
+        "torsoToLeg": 1.1407942238267148,
+        "outerShoulderToHip": 0.8953488372093024,
+        "outerWaistToHip": 0.8023255813953488,
+        "torsoMassIndex": 0.7027442087720985
+      }
+    },
+    {
+      "id": "m_h2_sh0_wt0_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.6236359156245522,
+        "height": 1.8576000000000004,
+        "depth": 0.30474795582807557
+      },
+      "features": {
+        "torsoToLeg": 1.132007233273056,
+        "outerShoulderToHip": 1.2575757575757576,
+        "outerWaistToHip": 0.7272727272727273,
+        "torsoMassIndex": 0.5509186537411989
+      }
+    },
+    {
+      "id": "m_h2_sh0_wt0_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.623501175882732,
+        "height": 1.8576000000000004,
+        "depth": 0.30468211346739715
+      },
+      "features": {
+        "torsoToLeg": 1.145985401459854,
+        "outerShoulderToHip": 1.0921052631578947,
+        "outerWaistToHip": 0.6973684210526315,
+        "torsoMassIndex": 0.5703805199475571
+      }
+    },
+    {
+      "id": "m_h2_sh0_wt0_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.6233773018502403,
+        "height": 1.8576000000000004,
+        "depth": 0.30462158077959617
+      },
+      "features": {
+        "torsoToLeg": 1.1697416974169736,
+        "outerShoulderToHip": 0.9880952380952381,
+        "outerWaistToHip": 0.6785714285714286,
+        "torsoMassIndex": 0.5874818256698502
+      }
+    },
+    {
+      "id": "m_h2_sh0_wt0_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.6230162801206313,
+        "height": 1.8576000000000004,
+        "depth": 0.3250508092539467
+      },
+      "features": {
+        "torsoToLeg": 1.1829944547134936,
+        "outerShoulderToHip": 0.9021739130434783,
+        "outerWaistToHip": 0.6630434782608695,
+        "torsoMassIndex": 0.6108342250431694
+      }
+    },
+    {
+      "id": "m_h2_sh0_wt1_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.6236359156245522,
+        "height": 1.8576000000000004,
+        "depth": 0.30474795582807557
+      },
+      "features": {
+        "torsoToLeg": 1.1207207207207208,
+        "outerShoulderToHip": 1.1942446043165467,
+        "outerWaistToHip": 0.8489208633093526,
+        "torsoMassIndex": 0.6104671119090419
+      }
+    },
+    {
+      "id": "m_h2_sh0_wt1_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.623501175882732,
+        "height": 1.8576000000000004,
+        "depth": 0.30468211346739715
+      },
+      "features": {
+        "torsoToLeg": 1.1402550091074681,
+        "outerShoulderToHip": 1.0440251572327044,
+        "outerWaistToHip": 0.7987421383647799,
+        "torsoMassIndex": 0.630543855257893
+      }
+    },
+    {
+      "id": "m_h2_sh0_wt1_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.6233773018502403,
+        "height": 1.8576000000000004,
+        "depth": 0.30462158077959617
+      },
+      "features": {
+        "torsoToLeg": 1.1712707182320445,
+        "outerShoulderToHip": 0.9540229885057471,
+        "outerWaistToHip": 0.7931034482758621,
+        "torsoMassIndex": 0.6437123013412034
+      }
+    },
+    {
+      "id": "m_h2_sh0_wt1_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.6230162801206313,
+        "height": 1.8576000000000004,
+        "depth": 0.3250508092539467
+      },
+      "features": {
+        "torsoToLeg": 1.1771217712177122,
+        "outerShoulderToHip": 0.8924731182795699,
+        "outerWaistToHip": 0.7795698924731183,
+        "torsoMassIndex": 0.6631425901786578
+      }
+    },
+    {
+      "id": "m_h2_sh0_wt2_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.6236359156245522,
+        "height": 1.8576000000000004,
+        "depth": 0.30474795582807557
+      },
+      "features": {
+        "torsoToLeg": 1.1107142857142862,
+        "outerShoulderToHip": 1.099337748344371,
+        "outerWaistToHip": 0.9271523178807947,
+        "torsoMassIndex": 0.6609860470376971
+      }
+    },
+    {
+      "id": "m_h2_sh0_wt2_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.623501175882732,
+        "height": 1.8576000000000004,
+        "depth": 0.30468211346739715
+      },
+      "features": {
+        "torsoToLeg": 1.128856624319419,
+        "outerShoulderToHip": 0.9880952380952381,
+        "outerWaistToHip": 0.8928571428571429,
+        "torsoMassIndex": 0.6696806363109177
+      }
+    },
+    {
+      "id": "m_h2_sh0_wt2_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.6233773018502403,
+        "height": 1.8576000000000004,
+        "depth": 0.30462158077959617
+      },
+      "features": {
+        "torsoToLeg": 1.1480804387568553,
+        "outerShoulderToHip": 0.9171270718232044,
+        "outerWaistToHip": 0.8287292817679558,
+        "torsoMassIndex": 0.6780617801540137
+      }
+    },
+    {
+      "id": "m_h2_sh0_wt2_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.6230162801206313,
+        "height": 1.8576000000000004,
+        "depth": 0.3250508092539467
+      },
+      "features": {
+        "torsoToLeg": 1.1633027522935782,
+        "outerShoulderToHip": 0.8924731182795699,
+        "outerWaistToHip": 0.8064516129032258,
+        "torsoMassIndex": 0.6796542712590868
+      }
+    },
+    {
+      "id": "m_h2_sh1_wt0_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.6236359156245522,
+        "height": 1.8576000000000004,
+        "depth": 0.30474795582807557
+      },
+      "features": {
+        "torsoToLeg": 1.1371841155234659,
+        "outerShoulderToHip": 1.2575757575757576,
+        "outerWaistToHip": 0.7272727272727273,
+        "torsoMassIndex": 0.5497932274516614
+      }
+    },
+    {
+      "id": "m_h2_sh1_wt0_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.623501175882732,
+        "height": 1.8576000000000004,
+        "depth": 0.30468211346739715
+      },
+      "features": {
+        "torsoToLeg": 1.1428571428571426,
+        "outerShoulderToHip": 1.0921052631578947,
+        "outerWaistToHip": 0.6973684210526315,
+        "torsoMassIndex": 0.5741628450884635
+      }
+    },
+    {
+      "id": "m_h2_sh1_wt0_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.6233773018502403,
+        "height": 1.8576000000000004,
+        "depth": 0.30462158077959617
+      },
+      "features": {
+        "torsoToLeg": 1.1666666666666667,
+        "outerShoulderToHip": 0.9880952380952381,
+        "outerWaistToHip": 0.6785714285714286,
+        "torsoMassIndex": 0.5908525288651216
+      }
+    },
+    {
+      "id": "m_h2_sh1_wt0_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.6230162801206313,
+        "height": 1.8576000000000004,
+        "depth": 0.3250508092539467
+      },
+      "features": {
+        "torsoToLeg": 1.1675874769797434,
+        "outerShoulderToHip": 0.9021739130434783,
+        "outerWaistToHip": 0.6630434782608695,
+        "torsoMassIndex": 0.6233501439709509
+      }
+    },
+    {
+      "id": "m_h2_sh1_wt1_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.6236359156245522,
+        "height": 1.8576000000000004,
+        "depth": 0.30474795582807557
+      },
+      "features": {
+        "torsoToLeg": 1.118705035971223,
+        "outerShoulderToHip": 1.1857142857142857,
+        "outerWaistToHip": 0.8428571428571429,
+        "torsoMassIndex": 0.6141411243876819
+      }
+    },
+    {
+      "id": "m_h2_sh1_wt1_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.623501175882732,
+        "height": 1.8576000000000004,
+        "depth": 0.30468211346739715
+      },
+      "features": {
+        "torsoToLeg": 1.1444241316270567,
+        "outerShoulderToHip": 1.0375,
+        "outerWaistToHip": 0.8,
+        "torsoMassIndex": 0.6304076796535985
+      }
+    },
+    {
+      "id": "m_h2_sh1_wt1_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.6233773018502403,
+        "height": 1.8576000000000004,
+        "depth": 0.30462158077959617
+      },
+      "features": {
+        "torsoToLeg": 1.1645101663585953,
+        "outerShoulderToHip": 0.9540229885057471,
+        "outerWaistToHip": 0.7988505747126436,
+        "torsoMassIndex": 0.6562845445298074
+      }
+    },
+    {
+      "id": "m_h2_sh1_wt1_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.6230162801206313,
+        "height": 1.8576000000000004,
+        "depth": 0.3250508092539467
+      },
+      "features": {
+        "torsoToLeg": 1.169741697416974,
+        "outerShoulderToHip": 0.8924731182795699,
+        "outerWaistToHip": 0.7849462365591398,
+        "torsoMassIndex": 0.6752031264781005
+      }
+    },
+    {
+      "id": "m_h2_sh1_wt2_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.6236359156245522,
+        "height": 1.8576000000000004,
+        "depth": 0.30474795582807557
+      },
+      "features": {
+        "torsoToLeg": 1.1107142857142862,
+        "outerShoulderToHip": 1.099337748344371,
+        "outerWaistToHip": 0.9403973509933775,
+        "torsoMassIndex": 0.663749791631542
+      }
+    },
+    {
+      "id": "m_h2_sh1_wt2_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.623501175882732,
+        "height": 1.8576000000000004,
+        "depth": 0.30468211346739715
+      },
+      "features": {
+        "torsoToLeg": 1.12885662431942,
+        "outerShoulderToHip": 0.9880952380952381,
+        "outerWaistToHip": 0.8928571428571429,
+        "torsoMassIndex": 0.6748370268008903
+      }
+    },
+    {
+      "id": "m_h2_sh1_wt2_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.6233773018502403,
+        "height": 1.8576000000000004,
+        "depth": 0.30462158077959617
+      },
+      "features": {
+        "torsoToLeg": 1.1470588235294117,
+        "outerShoulderToHip": 0.9171270718232044,
+        "outerWaistToHip": 0.8287292817679558,
+        "torsoMassIndex": 0.6884763230878047
+      }
+    },
+    {
+      "id": "m_h2_sh1_wt2_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.6230162801206313,
+        "height": 1.8576000000000004,
+        "depth": 0.3250508092539467
+      },
+      "features": {
+        "torsoToLeg": 1.1580882352941166,
+        "outerShoulderToHip": 0.8924731182795699,
+        "outerWaistToHip": 0.8064516129032258,
+        "torsoMassIndex": 0.691916203270036
+      }
+    },
+    {
+      "id": "m_h2_sh2_wt0_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.6236359156245522,
+        "height": 1.8576000000000004,
+        "depth": 0.30474795582807557
+      },
+      "features": {
+        "torsoToLeg": 1.1288566243194194,
+        "outerShoulderToHip": 1.2388059701492538,
+        "outerWaistToHip": 0.7313432835820896,
+        "torsoMassIndex": 0.5535606451283881
+      }
+    },
+    {
+      "id": "m_h2_sh2_wt0_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.623501175882732,
+        "height": 1.8576000000000004,
+        "depth": 0.30468211346739715
+      },
+      "features": {
+        "torsoToLeg": 1.1355311355311357,
+        "outerShoulderToHip": 1.077922077922078,
+        "outerWaistToHip": 0.6883116883116883,
+        "torsoMassIndex": 0.5764612742361042
+      }
+    },
+    {
+      "id": "m_h2_sh2_wt0_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.6233773018502403,
+        "height": 1.8576000000000004,
+        "depth": 0.30462158077959617
+      },
+      "features": {
+        "torsoToLeg": 1.1598513011152416,
+        "outerShoulderToHip": 0.9764705882352941,
+        "outerWaistToHip": 0.6705882352941176,
+        "torsoMassIndex": 0.6031921171524648
+      }
+    },
+    {
+      "id": "m_h2_sh2_wt0_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 0.76,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.6230162801206313,
+        "height": 1.8576000000000004,
+        "depth": 0.3250508092539467
+      },
+      "features": {
+        "torsoToLeg": 1.1576994434137287,
+        "outerShoulderToHip": 0.8972972972972973,
+        "outerWaistToHip": 0.6648648648648648,
+        "torsoMassIndex": 0.6365141688352162
+      }
+    },
+    {
+      "id": "m_h2_sh2_wt1_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.6236359156245522,
+        "height": 1.8576000000000004,
+        "depth": 0.30474795582807557
+      },
+      "features": {
+        "torsoToLeg": 1.1191335740072215,
+        "outerShoulderToHip": 1.1857142857142857,
+        "outerWaistToHip": 0.8428571428571429,
+        "torsoMassIndex": 0.6157588606349225
+      }
+    },
+    {
+      "id": "m_h2_sh2_wt1_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.623501175882732,
+        "height": 1.8576000000000004,
+        "depth": 0.30468211346739715
+      },
+      "features": {
+        "torsoToLeg": 1.1391941391941391,
+        "outerShoulderToHip": 1.031055900621118,
+        "outerWaistToHip": 0.7950310559006211,
+        "torsoMassIndex": 0.6375731041479268
+      }
+    },
+    {
+      "id": "m_h2_sh2_wt1_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.6233773018502403,
+        "height": 1.8576000000000004,
+        "depth": 0.30462158077959617
+      },
+      "features": {
+        "torsoToLeg": 1.149722735674677,
+        "outerShoulderToHip": 0.9485714285714286,
+        "outerWaistToHip": 0.8,
+        "torsoMassIndex": 0.6692786184794675
+      }
+    },
+    {
+      "id": "m_h2_sh2_wt1_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 1,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.6230162801206313,
+        "height": 1.8576000000000004,
+        "depth": 0.3250508092539467
+      },
+      "features": {
+        "torsoToLeg": 1.1592592592592588,
+        "outerShoulderToHip": 0.8924731182795699,
+        "outerWaistToHip": 0.7903225806451613,
+        "torsoMassIndex": 0.6891052723594735
+      }
+    },
+    {
+      "id": "m_h2_sh2_wt2_b0",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.6236359156245522,
+        "height": 1.8576000000000004,
+        "depth": 0.30474795582807557
+      },
+      "features": {
+        "torsoToLeg": 1.111510791366907,
+        "outerShoulderToHip": 1.1066666666666667,
+        "outerWaistToHip": 0.9533333333333334,
+        "torsoMassIndex": 0.6708902303511763
+      }
+    },
+    {
+      "id": "m_h2_sh2_wt2_b1",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.623501175882732,
+        "height": 1.8576000000000004,
+        "depth": 0.30468211346739715
+      },
+      "features": {
+        "torsoToLeg": 1.1277372262773722,
+        "outerShoulderToHip": 0.9880952380952381,
+        "outerWaistToHip": 0.8928571428571429,
+        "torsoMassIndex": 0.6896185610349671
+      }
+    },
+    {
+      "id": "m_h2_sh2_wt2_b2",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.6233773018502403,
+        "height": 1.8576000000000004,
+        "depth": 0.30462158077959617
+      },
+      "features": {
+        "torsoToLeg": 1.1344383057090242,
+        "outerShoulderToHip": 0.9171270718232044,
+        "outerWaistToHip": 0.8287292817679558,
+        "torsoMassIndex": 0.6961956196828604
+      }
+    },
+    {
+      "id": "m_h2_sh2_wt2_b3",
+      "gender": "male",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0,
+        "waistX": 1.28,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.6230162801206313,
+        "height": 1.8576000000000004,
+        "depth": 0.3250508092539467
+      },
+      "features": {
+        "torsoToLeg": 1.1534195933456564,
+        "outerShoulderToHip": 0.8924731182795699,
+        "outerWaistToHip": 0.8064516129032258,
+        "torsoMassIndex": 0.6991184926873709
+      }
+    },
+    {
+      "id": "f_h0_sh0_wt0_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 0.76,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5254710029799468,
+        "height": 1.5652000000000001,
+        "depth": 0.25677837018847105
+      },
+      "features": {
+        "torsoToLeg": 1.1336898395721926,
+        "outerShoulderToHip": 1.25,
+        "outerWaistToHip": 0.7232142857142857,
+        "torsoMassIndex": 0.5496364466231568
+      }
+    },
+    {
+      "id": "f_h0_sh0_wt0_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 0.76,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.525357472271561,
+        "height": 1.5652,
+        "depth": 0.2567228919030846
+      },
+      "features": {
+        "torsoToLeg": 1.1594202898550727,
+        "outerShoulderToHip": 1.0852713178294573,
+        "outerWaistToHip": 0.6821705426356589,
+        "torsoMassIndex": 0.5674931444871267
+      }
+    },
+    {
+      "id": "f_h0_sh0_wt0_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 0.76,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5252366274187936,
+        "height": 1.5651999999999997,
+        "depth": 0.25666383946410454
+      },
+      "features": {
+        "torsoToLeg": 1.1751824817518246,
+        "outerShoulderToHip": 0.9859154929577465,
+        "outerWaistToHip": 0.676056338028169,
+        "torsoMassIndex": 0.5808866941403176
+      }
+    },
+    {
+      "id": "f_h0_sh0_wt0_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 0.76,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5249487649979937,
+        "height": 1.5652000000000001,
+        "depth": 0.27389711841483905
+      },
+      "features": {
+        "torsoToLeg": 1.1724137931034484,
+        "outerShoulderToHip": 0.8974358974358975,
+        "outerWaistToHip": 0.6538461538461539,
+        "torsoMassIndex": 0.608489809525013
+      }
+    },
+    {
+      "id": "f_h0_sh0_wt1_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 1,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5254710029799468,
+        "height": 1.5652000000000001,
+        "depth": 0.25677837018847105
+      },
+      "features": {
+        "torsoToLeg": 1.1301247771835996,
+        "outerShoulderToHip": 1.1864406779661016,
+        "outerWaistToHip": 0.8305084745762712,
+        "torsoMassIndex": 0.6090338924773511
+      }
+    },
+    {
+      "id": "f_h0_sh0_wt1_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 1,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.525357472271561,
+        "height": 1.5652,
+        "depth": 0.2567228919030846
+      },
+      "features": {
+        "torsoToLeg": 1.1630434782608696,
+        "outerShoulderToHip": 1.037037037037037,
+        "outerWaistToHip": 0.7851851851851852,
+        "torsoMassIndex": 0.6212775675441952
+      }
+    },
+    {
+      "id": "f_h0_sh0_wt1_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 1,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5252366274187936,
+        "height": 1.5651999999999997,
+        "depth": 0.25666383946410454
+      },
+      "features": {
+        "torsoToLeg": 1.161524500907441,
+        "outerShoulderToHip": 0.958904109589041,
+        "outerWaistToHip": 0.7945205479452054,
+        "torsoMassIndex": 0.6463463078140039
+      }
+    },
+    {
+      "id": "f_h0_sh0_wt1_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 1,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5249487649979937,
+        "height": 1.5652000000000001,
+        "depth": 0.27389711841483905
+      },
+      "features": {
+        "torsoToLeg": 1.162454873646209,
+        "outerShoulderToHip": 0.8974358974358975,
+        "outerWaistToHip": 0.782051282051282,
+        "torsoMassIndex": 0.6655092687701619
+      }
+    },
+    {
+      "id": "f_h0_sh0_wt2_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 1.28,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5254710029799468,
+        "height": 1.5652000000000001,
+        "depth": 0.25677837018847105
+      },
+      "features": {
+        "torsoToLeg": 1.119005328596803,
+        "outerShoulderToHip": 1.09375,
+        "outerWaistToHip": 0.921875,
+        "torsoMassIndex": 0.6595737640498686
+      }
+    },
+    {
+      "id": "f_h0_sh0_wt2_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 1.28,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.525357472271561,
+        "height": 1.5652,
+        "depth": 0.2567228919030846
+      },
+      "features": {
+        "torsoToLeg": 1.1234347048300537,
+        "outerShoulderToHip": 0.9859154929577465,
+        "outerWaistToHip": 0.8873239436619719,
+        "torsoMassIndex": 0.675024839856296
+      }
+    },
+    {
+      "id": "f_h0_sh0_wt2_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 1.28,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5252366274187936,
+        "height": 1.5651999999999997,
+        "depth": 0.25666383946410454
+      },
+      "features": {
+        "torsoToLeg": 1.138738738738739,
+        "outerShoulderToHip": 0.9210526315789473,
+        "outerWaistToHip": 0.8289473684210527,
+        "torsoMassIndex": 0.6825253424904191
+      }
+    },
+    {
+      "id": "f_h0_sh0_wt2_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 0.82,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 1.28,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5249487649979937,
+        "height": 1.5652000000000001,
+        "depth": 0.27389711841483905
+      },
+      "features": {
+        "torsoToLeg": 1.136200716845878,
+        "outerShoulderToHip": 0.8974358974358975,
+        "outerWaistToHip": 0.8076923076923077,
+        "torsoMassIndex": 0.6876400137242477
+      }
+    },
+    {
+      "id": "f_h0_sh1_wt0_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 0.76,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5254710029799468,
+        "height": 1.5652000000000001,
+        "depth": 0.25677837018847105
+      },
+      "features": {
+        "torsoToLeg": 1.1377459749552776,
+        "outerShoulderToHip": 1.25,
+        "outerWaistToHip": 0.7321428571428571,
+        "torsoMassIndex": 0.5488073323156288
+      }
+    },
+    {
+      "id": "f_h0_sh1_wt0_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 0.76,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.525357472271561,
+        "height": 1.5652,
+        "depth": 0.2567228919030846
+      },
+      "features": {
+        "torsoToLeg": 1.1521739130434783,
+        "outerShoulderToHip": 1.0769230769230769,
+        "outerWaistToHip": 0.676923076923077,
+        "torsoMassIndex": 0.568153551787328
+      }
+    },
+    {
+      "id": "f_h0_sh1_wt0_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 0.76,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5252366274187936,
+        "height": 1.5651999999999997,
+        "depth": 0.25666383946410454
+      },
+      "features": {
+        "torsoToLeg": 1.1715328467153283,
+        "outerShoulderToHip": 0.9790209790209791,
+        "outerWaistToHip": 0.6713286713286714,
+        "torsoMassIndex": 0.5860196259551325
+      }
+    },
+    {
+      "id": "f_h0_sh1_wt0_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 0.76,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5249487649979937,
+        "height": 1.5652000000000001,
+        "depth": 0.27389711841483905
+      },
+      "features": {
+        "torsoToLeg": 1.1672727272727275,
+        "outerShoulderToHip": 0.8974358974358975,
+        "outerWaistToHip": 0.6666666666666666,
+        "torsoMassIndex": 0.61944669291116
+      }
+    },
+    {
+      "id": "f_h0_sh1_wt1_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 1,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5254710029799468,
+        "height": 1.5652000000000001,
+        "depth": 0.25677837018847105
+      },
+      "features": {
+        "torsoToLeg": 1.1265597147950102,
+        "outerShoulderToHip": 1.1864406779661016,
+        "outerWaistToHip": 0.847457627118644,
+        "torsoMassIndex": 0.6088959376011901
+      }
+    },
+    {
+      "id": "f_h0_sh1_wt1_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 1,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.525357472271561,
+        "height": 1.5652,
+        "depth": 0.2567228919030846
+      },
+      "features": {
+        "torsoToLeg": 1.161524500907441,
+        "outerShoulderToHip": 1.0294117647058822,
+        "outerWaistToHip": 0.7941176470588235,
+        "torsoMassIndex": 0.6231678491622846
+      }
+    },
+    {
+      "id": "f_h0_sh1_wt1_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 1,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5252366274187936,
+        "height": 1.5651999999999997,
+        "depth": 0.25666383946410454
+      },
+      "features": {
+        "torsoToLeg": 1.162112932604736,
+        "outerShoulderToHip": 0.9523809523809523,
+        "outerWaistToHip": 0.7959183673469388,
+        "torsoMassIndex": 0.6521562851059483
+      }
+    },
+    {
+      "id": "f_h0_sh1_wt1_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 1,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5249487649979937,
+        "height": 1.5652000000000001,
+        "depth": 0.27389711841483905
+      },
+      "features": {
+        "torsoToLeg": 1.1557971014492754,
+        "outerShoulderToHip": 0.8974358974358975,
+        "outerWaistToHip": 0.7884615384615384,
+        "torsoMassIndex": 0.6751456457160128
+      }
+    },
+    {
+      "id": "f_h0_sh1_wt2_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 1.28,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5254710029799468,
+        "height": 1.5652000000000001,
+        "depth": 0.25677837018847105
+      },
+      "features": {
+        "torsoToLeg": 1.113475177304964,
+        "outerShoulderToHip": 1.09375,
+        "outerWaistToHip": 0.9296875,
+        "torsoMassIndex": 0.6648688064928097
+      }
+    },
+    {
+      "id": "f_h0_sh1_wt2_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 1.28,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.525357472271561,
+        "height": 1.5652,
+        "depth": 0.2567228919030846
+      },
+      "features": {
+        "torsoToLeg": 1.1214285714285714,
+        "outerShoulderToHip": 0.9859154929577465,
+        "outerWaistToHip": 0.8873239436619719,
+        "torsoMassIndex": 0.6747810975961726
+      }
+    },
+    {
+      "id": "f_h0_sh1_wt2_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 1.28,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5252366274187936,
+        "height": 1.5651999999999997,
+        "depth": 0.25666383946410454
+      },
+      "features": {
+        "torsoToLeg": 1.139240506329114,
+        "outerShoulderToHip": 0.9210526315789473,
+        "outerWaistToHip": 0.8289473684210527,
+        "torsoMassIndex": 0.6823554903779485
+      }
+    },
+    {
+      "id": "f_h0_sh1_wt2_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 1.28,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5249487649979937,
+        "height": 1.5652000000000001,
+        "depth": 0.27389711841483905
+      },
+      "features": {
+        "torsoToLeg": 1.135135135135135,
+        "outerShoulderToHip": 0.8974358974358975,
+        "outerWaistToHip": 0.8076923076923077,
+        "torsoMassIndex": 0.6940029922527126
+      }
+    },
+    {
+      "id": "f_h0_sh2_wt0_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 0.76,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5254710029799468,
+        "height": 1.5652000000000001,
+        "depth": 0.25677837018847105
+      },
+      "features": {
+        "torsoToLeg": 1.1202872531418309,
+        "outerShoulderToHip": 1.25,
+        "outerWaistToHip": 0.7321428571428571,
+        "torsoMassIndex": 0.5539909053722468
+      }
+    },
+    {
+      "id": "f_h0_sh2_wt0_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 0.76,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.525357472271561,
+        "height": 1.5652,
+        "depth": 0.2567228919030846
+      },
+      "features": {
+        "torsoToLeg": 1.1532846715328464,
+        "outerShoulderToHip": 1.0687022900763359,
+        "outerWaistToHip": 0.6870229007633588,
+        "torsoMassIndex": 0.5733609711097999
+      }
+    },
+    {
+      "id": "f_h0_sh2_wt0_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 0.76,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5252366274187936,
+        "height": 1.5651999999999997,
+        "depth": 0.25666383946410454
+      },
+      "features": {
+        "torsoToLeg": 1.1538461538461537,
+        "outerShoulderToHip": 0.9722222222222222,
+        "outerWaistToHip": 0.6666666666666666,
+        "torsoMassIndex": 0.6017352576859895
+      }
+    },
+    {
+      "id": "f_h0_sh2_wt0_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 0.76,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5249487649979937,
+        "height": 1.5652000000000001,
+        "depth": 0.27389711841483905
+      },
+      "features": {
+        "torsoToLeg": 1.1496350364963503,
+        "outerShoulderToHip": 0.8974358974358975,
+        "outerWaistToHip": 0.6666666666666666,
+        "torsoMassIndex": 0.6363019482389303
+      }
+    },
+    {
+      "id": "f_h0_sh2_wt1_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 1,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5254710029799468,
+        "height": 1.5652000000000001,
+        "depth": 0.25677837018847105
+      },
+      "features": {
+        "torsoToLeg": 1.1127012522361366,
+        "outerShoulderToHip": 1.1864406779661016,
+        "outerWaistToHip": 0.847457627118644,
+        "torsoMassIndex": 0.6135041123436547
+      }
+    },
+    {
+      "id": "f_h0_sh2_wt1_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 1,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.525357472271561,
+        "height": 1.5652,
+        "depth": 0.2567228919030846
+      },
+      "features": {
+        "torsoToLeg": 1.1475409836065573,
+        "outerShoulderToHip": 1.0294117647058822,
+        "outerWaistToHip": 0.7941176470588235,
+        "torsoMassIndex": 0.636815453145615
+      }
+    },
+    {
+      "id": "f_h0_sh2_wt1_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 1,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5252366274187936,
+        "height": 1.5651999999999997,
+        "depth": 0.25666383946410454
+      },
+      "features": {
+        "torsoToLeg": 1.1559633027522935,
+        "outerShoulderToHip": 0.9459459459459459,
+        "outerWaistToHip": 0.7972972972972973,
+        "torsoMassIndex": 0.6610259403343172
+      }
+    },
+    {
+      "id": "f_h0_sh2_wt1_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 1,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5249487649979937,
+        "height": 1.5652000000000001,
+        "depth": 0.27389711841483905
+      },
+      "features": {
+        "torsoToLeg": 1.1402550091074681,
+        "outerShoulderToHip": 0.8974358974358975,
+        "outerWaistToHip": 0.7884615384615384,
+        "torsoMassIndex": 0.6903946545789432
+      }
+    },
+    {
+      "id": "f_h0_sh2_wt2_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 1.28,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5254710029799468,
+        "height": 1.5652000000000001,
+        "depth": 0.25677837018847105
+      },
+      "features": {
+        "torsoToLeg": 1.1032028469750892,
+        "outerShoulderToHip": 1.1023622047244095,
+        "outerWaistToHip": 0.9448818897637795,
+        "torsoMassIndex": 0.6755897504470562
+      }
+    },
+    {
+      "id": "f_h0_sh2_wt2_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 1.28,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.525357472271561,
+        "height": 1.5652,
+        "depth": 0.2567228919030846
+      },
+      "features": {
+        "torsoToLeg": 1.117117117117117,
+        "outerShoulderToHip": 0.9859154929577465,
+        "outerWaistToHip": 0.8873239436619719,
+        "torsoMassIndex": 0.6884549741647077
+      }
+    },
+    {
+      "id": "f_h0_sh2_wt2_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 1.28,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5252366274187936,
+        "height": 1.5651999999999997,
+        "depth": 0.25666383946410454
+      },
+      "features": {
+        "torsoToLeg": 1.127272727272727,
+        "outerShoulderToHip": 0.9150326797385621,
+        "outerWaistToHip": 0.8235294117647058,
+        "torsoMassIndex": 0.6955774890738712
+      }
+    },
+    {
+      "id": "f_h0_sh2_wt2_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 0.91,
+        "shoulderX": 1.18,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 1.28,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5249487649979937,
+        "height": 1.5652000000000001,
+        "depth": 0.27389711841483905
+      },
+      "features": {
+        "torsoToLeg": 1.1231884057971016,
+        "outerShoulderToHip": 0.8974358974358975,
+        "outerWaistToHip": 0.8076923076923077,
+        "torsoMassIndex": 0.7051859983637494
+      }
+    },
+    {
+      "id": "f_h1_sh0_wt0_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 0.76,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5774406626153261,
+        "height": 1.7200000000000002,
+        "depth": 0.28217403317414397
+      },
+      "features": {
+        "torsoToLeg": 1.1330935251798562,
+        "outerShoulderToHip": 1.2622950819672132,
+        "outerWaistToHip": 0.7377049180327869,
+        "torsoMassIndex": 0.5502662421980565
+      }
+    },
+    {
+      "id": "f_h1_sh0_wt0_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 0.76,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.5773159035951221,
+        "height": 1.72,
+        "depth": 0.28211306802536773
+      },
+      "features": {
+        "torsoToLeg": 1.1548269581056465,
+        "outerShoulderToHip": 1.1,
+        "outerWaistToHip": 0.7,
+        "torsoMassIndex": 0.5675896007938734
+      }
+    },
+    {
+      "id": "f_h1_sh0_wt0_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 0.76,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5771831070536195,
+        "height": 1.72,
+        "depth": 0.2820481752352797
+      },
+      "features": {
+        "torsoToLeg": 1.180811808118081,
+        "outerShoulderToHip": 0.9871794871794872,
+        "outerWaistToHip": 0.6794871794871795,
+        "torsoMassIndex": 0.5811445234859873
+      }
+    },
+    {
+      "id": "f_h1_sh0_wt0_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 0.76,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5768667747230698,
+        "height": 1.72,
+        "depth": 0.300985844411911
+      },
+      "features": {
+        "torsoToLeg": 1.1691176470588236,
+        "outerShoulderToHip": 0.9005847953216374,
+        "outerWaistToHip": 0.6666666666666666,
+        "torsoMassIndex": 0.6167030829017811
+      }
+    },
+    {
+      "id": "f_h1_sh0_wt1_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 1,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5774406626153261,
+        "height": 1.7200000000000002,
+        "depth": 0.28217403317414397
+      },
+      "features": {
+        "torsoToLeg": 1.116279069767441,
+        "outerShoulderToHip": 1.203125,
+        "outerWaistToHip": 0.84375,
+        "torsoMassIndex": 0.6110620398392517
+      }
+    },
+    {
+      "id": "f_h1_sh0_wt1_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 1,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.5773159035951221,
+        "height": 1.72,
+        "depth": 0.28211306802536773
+      },
+      "features": {
+        "torsoToLeg": 1.1454545454545455,
+        "outerShoulderToHip": 1.0476190476190477,
+        "outerWaistToHip": 0.8027210884353742,
+        "torsoMassIndex": 0.6288568557318258
+      }
+    },
+    {
+      "id": "f_h1_sh0_wt1_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 1,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5771831070536195,
+        "height": 1.72,
+        "depth": 0.2820481752352797
+      },
+      "features": {
+        "torsoToLeg": 1.1669724770642198,
+        "outerShoulderToHip": 0.9625,
+        "outerWaistToHip": 0.8,
+        "torsoMassIndex": 0.6451526649547894
+      }
+    },
+    {
+      "id": "f_h1_sh0_wt1_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 1,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5768667747230698,
+        "height": 1.72,
+        "depth": 0.300985844411911
+      },
+      "features": {
+        "torsoToLeg": 1.1553930530164527,
+        "outerShoulderToHip": 0.8953488372093024,
+        "outerWaistToHip": 0.7790697674418605,
+        "torsoMassIndex": 0.6699518911866114
+      }
+    },
+    {
+      "id": "f_h1_sh0_wt2_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 1.28,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5774406626153261,
+        "height": 1.7200000000000002,
+        "depth": 0.28217403317414397
+      },
+      "features": {
+        "torsoToLeg": 1.0996441281138798,
+        "outerShoulderToHip": 1.1,
+        "outerWaistToHip": 0.9285714285714286,
+        "torsoMassIndex": 0.6655484720366118
+      }
+    },
+    {
+      "id": "f_h1_sh0_wt2_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 1.28,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.5773159035951221,
+        "height": 1.72,
+        "depth": 0.28211306802536773
+      },
+      "features": {
+        "torsoToLeg": 1.1283905967450278,
+        "outerShoulderToHip": 0.9871794871794872,
+        "outerWaistToHip": 0.8846153846153846,
+        "torsoMassIndex": 0.6715646146772124
+      }
+    },
+    {
+      "id": "f_h1_sh0_wt2_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 1.28,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5771831070536195,
+        "height": 1.72,
+        "depth": 0.2820481752352797
+      },
+      "features": {
+        "torsoToLeg": 1.1402550091074675,
+        "outerShoulderToHip": 0.9221556886227545,
+        "outerWaistToHip": 0.8263473053892215,
+        "torsoMassIndex": 0.6823222160774425
+      }
+    },
+    {
+      "id": "f_h1_sh0_wt2_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 0.82,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 1.28,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5768667747230698,
+        "height": 1.72,
+        "depth": 0.300985844411911
+      },
+      "features": {
+        "torsoToLeg": 1.148080438756856,
+        "outerShoulderToHip": 0.8953488372093024,
+        "outerWaistToHip": 0.813953488372093,
+        "torsoMassIndex": 0.6876380870442484
+      }
+    },
+    {
+      "id": "f_h1_sh1_wt0_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 0.76,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5774406626153261,
+        "height": 1.7200000000000002,
+        "depth": 0.28217403317414397
+      },
+      "features": {
+        "torsoToLeg": 1.1387387387387384,
+        "outerShoulderToHip": 1.2520325203252032,
+        "outerWaistToHip": 0.7317073170731707,
+        "torsoMassIndex": 0.5495349570771528
+      }
+    },
+    {
+      "id": "f_h1_sh1_wt0_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 0.76,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.5773159035951221,
+        "height": 1.72,
+        "depth": 0.28211306802536773
+      },
+      "features": {
+        "torsoToLeg": 1.1517367458866543,
+        "outerShoulderToHip": 1.0845070422535212,
+        "outerWaistToHip": 0.6901408450704225,
+        "torsoMassIndex": 0.569001028820496
+      }
+    },
+    {
+      "id": "f_h1_sh1_wt0_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 0.76,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5771831070536195,
+        "height": 1.72,
+        "depth": 0.2820481752352797
+      },
+      "features": {
+        "torsoToLeg": 1.1734317343173433,
+        "outerShoulderToHip": 0.9871794871794872,
+        "outerWaistToHip": 0.6794871794871795,
+        "torsoMassIndex": 0.5893698152764019
+      }
+    },
+    {
+      "id": "f_h1_sh1_wt0_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 0.76,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5768667747230698,
+        "height": 1.72,
+        "depth": 0.300985844411911
+      },
+      "features": {
+        "torsoToLeg": 1.1602209944751367,
+        "outerShoulderToHip": 0.9005847953216374,
+        "outerWaistToHip": 0.6666666666666666,
+        "torsoMassIndex": 0.6264763761113379
+      }
+    },
+    {
+      "id": "f_h1_sh1_wt1_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 1,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5774406626153261,
+        "height": 1.7200000000000002,
+        "depth": 0.28217403317414397
+      },
+      "features": {
+        "torsoToLeg": 1.1294964028776981,
+        "outerShoulderToHip": 1.1846153846153846,
+        "outerWaistToHip": 0.8461538461538461,
+        "torsoMassIndex": 0.6101290044804485
+      }
+    },
+    {
+      "id": "f_h1_sh1_wt1_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 1,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.5773159035951221,
+        "height": 1.72,
+        "depth": 0.28211306802536773
+      },
+      "features": {
+        "torsoToLeg": 1.1496350364963503,
+        "outerShoulderToHip": 1.0405405405405406,
+        "outerWaistToHip": 0.7972972972972973,
+        "torsoMassIndex": 0.6275596154379958
+      }
+    },
+    {
+      "id": "f_h1_sh1_wt1_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 1,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5771831070536195,
+        "height": 1.72,
+        "depth": 0.2820481752352797
+      },
+      "features": {
+        "torsoToLeg": 1.1580882352941178,
+        "outerShoulderToHip": 0.9565217391304348,
+        "outerWaistToHip": 0.7950310559006211,
+        "torsoMassIndex": 0.6527004152013824
+      }
+    },
+    {
+      "id": "f_h1_sh1_wt1_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 1,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5768667747230698,
+        "height": 1.72,
+        "depth": 0.300985844411911
+      },
+      "features": {
+        "torsoToLeg": 1.1507352941176463,
+        "outerShoulderToHip": 0.8953488372093024,
+        "outerWaistToHip": 0.7848837209302325,
+        "torsoMassIndex": 0.6825471961262096
+      }
+    },
+    {
+      "id": "f_h1_sh1_wt2_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 1.28,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5774406626153261,
+        "height": 1.7200000000000002,
+        "depth": 0.28217403317414397
+      },
+      "features": {
+        "torsoToLeg": 1.1127012522361364,
+        "outerShoulderToHip": 1.1,
+        "outerWaistToHip": 0.9357142857142857,
+        "torsoMassIndex": 0.6660791069212937
+      }
+    },
+    {
+      "id": "f_h1_sh1_wt2_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 1.28,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.5773159035951221,
+        "height": 1.72,
+        "depth": 0.28211306802536773
+      },
+      "features": {
+        "torsoToLeg": 1.1324863883847545,
+        "outerShoulderToHip": 0.9871794871794872,
+        "outerWaistToHip": 0.8846153846153846,
+        "torsoMassIndex": 0.6757071657042161
+      }
+    },
+    {
+      "id": "f_h1_sh1_wt2_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 1.28,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5771831070536195,
+        "height": 1.72,
+        "depth": 0.2820481752352797
+      },
+      "features": {
+        "torsoToLeg": 1.1334552102376598,
+        "outerShoulderToHip": 0.9166666666666666,
+        "outerWaistToHip": 0.8214285714285714,
+        "torsoMassIndex": 0.691438607711809
+      }
+    },
+    {
+      "id": "f_h1_sh1_wt2_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 1.28,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5768667747230698,
+        "height": 1.72,
+        "depth": 0.300985844411911
+      },
+      "features": {
+        "torsoToLeg": 1.1355311355311355,
+        "outerShoulderToHip": 0.8953488372093024,
+        "outerWaistToHip": 0.813953488372093,
+        "torsoMassIndex": 0.6955005236688441
+      }
+    },
+    {
+      "id": "f_h1_sh2_wt0_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 0.76,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5774406626153261,
+        "height": 1.7200000000000002,
+        "depth": 0.28217403317414397
+      },
+      "features": {
+        "torsoToLeg": 1.1247739602169982,
+        "outerShoulderToHip": 1.2419354838709677,
+        "outerWaistToHip": 0.7258064516129032,
+        "torsoMassIndex": 0.5555438415550868
+      }
+    },
+    {
+      "id": "f_h1_sh2_wt0_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 0.76,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.5773159035951221,
+        "height": 1.72,
+        "depth": 0.28211306802536773
+      },
+      "features": {
+        "torsoToLeg": 1.1470588235294117,
+        "outerShoulderToHip": 1.0769230769230769,
+        "outerWaistToHip": 0.6853146853146853,
+        "torsoMassIndex": 0.5739679523699543
+      }
+    },
+    {
+      "id": "f_h1_sh2_wt0_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 0.76,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5771831070536195,
+        "height": 1.72,
+        "depth": 0.2820481752352797
+      },
+      "features": {
+        "torsoToLeg": 1.157699443413729,
+        "outerShoulderToHip": 0.9746835443037974,
+        "outerWaistToHip": 0.6708860759493671,
+        "torsoMassIndex": 0.600043868853403
+      }
+    },
+    {
+      "id": "f_h1_sh2_wt0_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 0.76,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5768667747230698,
+        "height": 1.72,
+        "depth": 0.300985844411911
+      },
+      "features": {
+        "torsoToLeg": 1.1481481481481481,
+        "outerShoulderToHip": 0.8953488372093024,
+        "outerWaistToHip": 0.6627906976744186,
+        "torsoMassIndex": 0.6400358265415976
+      }
+    },
+    {
+      "id": "f_h1_sh2_wt1_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 1,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5774406626153261,
+        "height": 1.7200000000000002,
+        "depth": 0.28217403317414397
+      },
+      "features": {
+        "torsoToLeg": 1.1247739602169982,
+        "outerShoulderToHip": 1.1846153846153846,
+        "outerWaistToHip": 0.8461538461538461,
+        "torsoMassIndex": 0.6162447276069055
+      }
+    },
+    {
+      "id": "f_h1_sh2_wt1_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 1,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.5773159035951221,
+        "height": 1.72,
+        "depth": 0.28211306802536773
+      },
+      "features": {
+        "torsoToLeg": 1.1238779174147222,
+        "outerShoulderToHip": 1.0405405405405406,
+        "outerWaistToHip": 0.8040540540540541,
+        "torsoMassIndex": 0.6432108726526904
+      }
+    },
+    {
+      "id": "f_h1_sh2_wt1_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 1,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5771831070536195,
+        "height": 1.72,
+        "depth": 0.2820481752352797
+      },
+      "features": {
+        "torsoToLeg": 1.1621129326047364,
+        "outerShoulderToHip": 0.9506172839506173,
+        "outerWaistToHip": 0.7962962962962963,
+        "torsoMassIndex": 0.6631323868760653
+      }
+    },
+    {
+      "id": "f_h1_sh2_wt1_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 1,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5768667747230698,
+        "height": 1.72,
+        "depth": 0.300985844411911
+      },
+      "features": {
+        "torsoToLeg": 1.1511839708561018,
+        "outerShoulderToHip": 0.8953488372093024,
+        "outerWaistToHip": 0.7906976744186046,
+        "torsoMassIndex": 0.6909806539685364
+      }
+    },
+    {
+      "id": "f_h1_sh2_wt2_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 1.28,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.5774406626153261,
+        "height": 1.7200000000000002,
+        "depth": 0.28217403317414397
+      },
+      "features": {
+        "torsoToLeg": 1.1079136690647482,
+        "outerShoulderToHip": 1.1,
+        "outerWaistToHip": 0.9428571428571428,
+        "torsoMassIndex": 0.6719899412458666
+      }
+    },
+    {
+      "id": "f_h1_sh2_wt2_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 1.28,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.5773159035951221,
+        "height": 1.72,
+        "depth": 0.28211306802536773
+      },
+      "features": {
+        "torsoToLeg": 1.1035714285714286,
+        "outerShoulderToHip": 0.9871794871794872,
+        "outerWaistToHip": 0.8846153846153846,
+        "torsoMassIndex": 0.6936318017545036
+      }
+    },
+    {
+      "id": "f_h1_sh2_wt2_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 1.28,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.5771831070536195,
+        "height": 1.72,
+        "depth": 0.2820481752352797
+      },
+      "features": {
+        "torsoToLeg": 1.1351351351351349,
+        "outerShoulderToHip": 0.9166666666666666,
+        "outerWaistToHip": 0.8214285714285714,
+        "torsoMassIndex": 0.6961576808192499
+      }
+    },
+    {
+      "id": "f_h1_sh2_wt2_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1,
+        "shoulderX": 1.18,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 1.28,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.5768667747230698,
+        "height": 1.72,
+        "depth": 0.300985844411911
+      },
+      "features": {
+        "torsoToLeg": 1.1335740072202167,
+        "outerShoulderToHip": 0.8953488372093024,
+        "outerWaistToHip": 0.8023255813953488,
+        "torsoMassIndex": 0.7017268856854423
+      }
+    },
+    {
+      "id": "f_h2_sh0_wt0_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 0.76,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.6236359156245522,
+        "height": 1.8576000000000004,
+        "depth": 0.30474795582807557
+      },
+      "features": {
+        "torsoToLeg": 1.132007233273056,
+        "outerShoulderToHip": 1.2575757575757576,
+        "outerWaistToHip": 0.7272727272727273,
+        "torsoMassIndex": 0.5508785049198953
+      }
+    },
+    {
+      "id": "f_h2_sh0_wt0_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 0.76,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.623501175882732,
+        "height": 1.8576000000000004,
+        "depth": 0.30468211346739715
+      },
+      "features": {
+        "torsoToLeg": 1.145985401459854,
+        "outerShoulderToHip": 1.0921052631578947,
+        "outerWaistToHip": 0.6973684210526315,
+        "torsoMassIndex": 0.5702300888096357
+      }
+    },
+    {
+      "id": "f_h2_sh0_wt0_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 0.76,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.6233577556179091,
+        "height": 1.8576000000000004,
+        "depth": 0.30461202925410213
+      },
+      "features": {
+        "torsoToLeg": 1.1799628942486085,
+        "outerShoulderToHip": 0.9880952380952381,
+        "outerWaistToHip": 0.6785714285714286,
+        "torsoMassIndex": 0.582000027245328
+      }
+    },
+    {
+      "id": "f_h2_sh0_wt0_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 0.76,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.6230161167009156,
+        "height": 1.8576000000000001,
+        "depth": 0.325064711964864
+      },
+      "features": {
+        "torsoToLeg": 1.1808118081180798,
+        "outerShoulderToHip": 0.9021739130434783,
+        "outerWaistToHip": 0.6630434782608695,
+        "torsoMassIndex": 0.6124807832776202
+      }
+    },
+    {
+      "id": "f_h2_sh0_wt1_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 1,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.6236359156245522,
+        "height": 1.8576000000000004,
+        "depth": 0.30474795582807557
+      },
+      "features": {
+        "torsoToLeg": 1.117117117117117,
+        "outerShoulderToHip": 1.1942446043165467,
+        "outerWaistToHip": 0.8489208633093526,
+        "torsoMassIndex": 0.613655284516233
+      }
+    },
+    {
+      "id": "f_h2_sh0_wt1_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 1,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.623501175882732,
+        "height": 1.8576000000000004,
+        "depth": 0.30468211346739715
+      },
+      "features": {
+        "torsoToLeg": 1.1423357664233578,
+        "outerShoulderToHip": 1.0440251572327044,
+        "outerWaistToHip": 0.7987421383647799,
+        "torsoMassIndex": 0.6272345633025683
+      }
+    },
+    {
+      "id": "f_h2_sh0_wt1_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 1,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.6233577556179091,
+        "height": 1.8576000000000004,
+        "depth": 0.30461202925410213
+      },
+      "features": {
+        "torsoToLeg": 1.1623616236162366,
+        "outerShoulderToHip": 0.9595375722543352,
+        "outerWaistToHip": 0.7976878612716763,
+        "torsoMassIndex": 0.6464605853144116
+      }
+    },
+    {
+      "id": "f_h2_sh0_wt1_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 1,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.6230161167009156,
+        "height": 1.8576000000000001,
+        "depth": 0.325064711964864
+      },
+      "features": {
+        "torsoToLeg": 1.1691176470588227,
+        "outerShoulderToHip": 0.8924731182795699,
+        "outerWaistToHip": 0.7795698924731183,
+        "torsoMassIndex": 0.6653764088025005
+      }
+    },
+    {
+      "id": "f_h2_sh0_wt2_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 1.28,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.6236359156245522,
+        "height": 1.8576000000000004,
+        "depth": 0.30474795582807557
+      },
+      "features": {
+        "torsoToLeg": 1.1035714285714284,
+        "outerShoulderToHip": 1.0921052631578947,
+        "outerWaistToHip": 0.9210526315789473,
+        "torsoMassIndex": 0.6623834047164773
+      }
+    },
+    {
+      "id": "f_h2_sh0_wt2_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 1.28,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.623501175882732,
+        "height": 1.8576000000000004,
+        "depth": 0.30468211346739715
+      },
+      "features": {
+        "torsoToLeg": 1.12,
+        "outerShoulderToHip": 0.9880952380952381,
+        "outerWaistToHip": 0.8928571428571429,
+        "torsoMassIndex": 0.6766289650495741
+      }
+    },
+    {
+      "id": "f_h2_sh0_wt2_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 1.28,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.6233577556179091,
+        "height": 1.8576000000000004,
+        "depth": 0.30461202925410213
+      },
+      "features": {
+        "torsoToLeg": 1.148623853211009,
+        "outerShoulderToHip": 0.9171270718232044,
+        "outerWaistToHip": 0.8287292817679558,
+        "torsoMassIndex": 0.679494699900856
+      }
+    },
+    {
+      "id": "f_h2_sh0_wt2_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 0.82,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 1.28,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.6230161167009156,
+        "height": 1.8576000000000001,
+        "depth": 0.325064711964864
+      },
+      "features": {
+        "torsoToLeg": 1.1611721611721613,
+        "outerShoulderToHip": 0.8924731182795699,
+        "outerWaistToHip": 0.8064516129032258,
+        "torsoMassIndex": 0.6836645779058637
+      }
+    },
+    {
+      "id": "f_h2_sh1_wt0_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 0.76,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.6236359156245522,
+        "height": 1.8576000000000004,
+        "depth": 0.30474795582807557
+      },
+      "features": {
+        "torsoToLeg": 1.135623869801085,
+        "outerShoulderToHip": 1.2388059701492538,
+        "outerWaistToHip": 0.7164179104477612,
+        "torsoMassIndex": 0.551819800799851
+      }
+    },
+    {
+      "id": "f_h2_sh1_wt0_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 0.76,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.623501175882732,
+        "height": 1.8576000000000004,
+        "depth": 0.30468211346739715
+      },
+      "features": {
+        "torsoToLeg": 1.1386861313868613,
+        "outerShoulderToHip": 1.0921052631578947,
+        "outerWaistToHip": 0.6973684210526315,
+        "torsoMassIndex": 0.573045053011187
+      }
+    },
+    {
+      "id": "f_h2_sh1_wt0_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 0.76,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.6233577556179091,
+        "height": 1.8576000000000004,
+        "depth": 0.30461202925410213
+      },
+      "features": {
+        "torsoToLeg": 1.1747211895910774,
+        "outerShoulderToHip": 0.9822485207100592,
+        "outerWaistToHip": 0.6745562130177515,
+        "torsoMassIndex": 0.5882424697706362
+      }
+    },
+    {
+      "id": "f_h2_sh1_wt0_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 0.76,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.6230161167009156,
+        "height": 1.8576000000000001,
+        "depth": 0.325064711964864
+      },
+      "features": {
+        "torsoToLeg": 1.167587476979742,
+        "outerShoulderToHip": 0.9021739130434783,
+        "outerWaistToHip": 0.6630434782608695,
+        "torsoMassIndex": 0.6232971947953503
+      }
+    },
+    {
+      "id": "f_h2_sh1_wt1_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 1,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.6236359156245522,
+        "height": 1.8576000000000004,
+        "depth": 0.30474795582807557
+      },
+      "features": {
+        "torsoToLeg": 1.118705035971223,
+        "outerShoulderToHip": 1.1857142857142857,
+        "outerWaistToHip": 0.8428571428571429,
+        "torsoMassIndex": 0.6144156674952679
+      }
+    },
+    {
+      "id": "f_h2_sh1_wt1_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 1,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.623501175882732,
+        "height": 1.8576000000000004,
+        "depth": 0.30468211346739715
+      },
+      "features": {
+        "torsoToLeg": 1.1386861313868608,
+        "outerShoulderToHip": 1.0375,
+        "outerWaistToHip": 0.8,
+        "torsoMassIndex": 0.6345267648163715
+      }
+    },
+    {
+      "id": "f_h2_sh1_wt1_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 1,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.6233577556179091,
+        "height": 1.8576000000000004,
+        "depth": 0.30461202925410213
+      },
+      "features": {
+        "torsoToLeg": 1.1629629629629628,
+        "outerShoulderToHip": 0.9540229885057471,
+        "outerWaistToHip": 0.7988505747126436,
+        "torsoMassIndex": 0.6550201740822341
+      }
+    },
+    {
+      "id": "f_h2_sh1_wt1_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 1,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.6230161167009156,
+        "height": 1.8576000000000001,
+        "depth": 0.325064711964864
+      },
+      "features": {
+        "torsoToLeg": 1.169741697416975,
+        "outerShoulderToHip": 0.8924731182795699,
+        "outerWaistToHip": 0.7849462365591398,
+        "torsoMassIndex": 0.6776019394709348
+      }
+    },
+    {
+      "id": "f_h2_sh1_wt2_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 1.28,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.6236359156245522,
+        "height": 1.8576000000000004,
+        "depth": 0.30474795582807557
+      },
+      "features": {
+        "torsoToLeg": 1.1016042780748663,
+        "outerShoulderToHip": 1.0921052631578947,
+        "outerWaistToHip": 0.9342105263157895,
+        "torsoMassIndex": 0.668861383875678
+      }
+    },
+    {
+      "id": "f_h2_sh1_wt2_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 1.28,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.623501175882732,
+        "height": 1.8576000000000004,
+        "depth": 0.30468211346739715
+      },
+      "features": {
+        "torsoToLeg": 1.1231884057971024,
+        "outerShoulderToHip": 0.9880952380952381,
+        "outerWaistToHip": 0.8928571428571429,
+        "torsoMassIndex": 0.6788933706596385
+      }
+    },
+    {
+      "id": "f_h2_sh1_wt2_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 1.28,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.6233577556179091,
+        "height": 1.8576000000000004,
+        "depth": 0.30461202925410213
+      },
+      "features": {
+        "torsoToLeg": 1.1470588235294117,
+        "outerShoulderToHip": 0.9171270718232044,
+        "outerWaistToHip": 0.8287292817679558,
+        "torsoMassIndex": 0.6862167163324988
+      }
+    },
+    {
+      "id": "f_h2_sh1_wt2_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 1.28,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.6230161167009156,
+        "height": 1.8576000000000001,
+        "depth": 0.325064711964864
+      },
+      "features": {
+        "torsoToLeg": 1.1617647058823521,
+        "outerShoulderToHip": 0.8924731182795699,
+        "outerWaistToHip": 0.8064516129032258,
+        "torsoMassIndex": 0.686941224940605
+      }
+    },
+    {
+      "id": "f_h2_sh2_wt0_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 0.76,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.6236359156245522,
+        "height": 1.8576000000000004,
+        "depth": 0.30474795582807557
+      },
+      "features": {
+        "torsoToLeg": 1.1288566243194194,
+        "outerShoulderToHip": 1.2388059701492538,
+        "outerWaistToHip": 0.7313432835820896,
+        "torsoMassIndex": 0.5512836415280762
+      }
+    },
+    {
+      "id": "f_h2_sh2_wt0_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 0.76,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.623501175882732,
+        "height": 1.8576000000000004,
+        "depth": 0.30468211346739715
+      },
+      "features": {
+        "torsoToLeg": 1.1355311355311355,
+        "outerShoulderToHip": 1.077922077922078,
+        "outerWaistToHip": 0.6883116883116883,
+        "torsoMassIndex": 0.5765840686204206
+      }
+    },
+    {
+      "id": "f_h2_sh2_wt0_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 0.76,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.6233577556179091,
+        "height": 1.8576000000000004,
+        "depth": 0.30461202925410213
+      },
+      "features": {
+        "torsoToLeg": 1.1604477611940298,
+        "outerShoulderToHip": 0.9764705882352941,
+        "outerWaistToHip": 0.6705882352941176,
+        "torsoMassIndex": 0.6002223339653433
+      }
+    },
+    {
+      "id": "f_h2_sh2_wt0_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 0.76,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.6230161167009156,
+        "height": 1.8576000000000001,
+        "depth": 0.325064711964864
+      },
+      "features": {
+        "torsoToLeg": 1.161410018552875,
+        "outerShoulderToHip": 0.8972972972972973,
+        "outerWaistToHip": 0.6648648648648648,
+        "torsoMassIndex": 0.6357439965759182
+      }
+    },
+    {
+      "id": "f_h2_sh2_wt1_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 1,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.6236359156245522,
+        "height": 1.8576000000000004,
+        "depth": 0.30474795582807557
+      },
+      "features": {
+        "torsoToLeg": 1.1227436823104704,
+        "outerShoulderToHip": 1.1857142857142857,
+        "outerWaistToHip": 0.8428571428571429,
+        "torsoMassIndex": 0.6121888684877501
+      }
+    },
+    {
+      "id": "f_h2_sh2_wt1_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 1,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.623501175882732,
+        "height": 1.8576000000000004,
+        "depth": 0.30468211346739715
+      },
+      "features": {
+        "torsoToLeg": 1.129798903107861,
+        "outerShoulderToHip": 1.0375,
+        "outerWaistToHip": 0.8,
+        "torsoMassIndex": 0.6402488652032531
+      }
+    },
+    {
+      "id": "f_h2_sh2_wt1_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 1,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.6233577556179091,
+        "height": 1.8576000000000004,
+        "depth": 0.30461202925410213
+      },
+      "features": {
+        "torsoToLeg": 1.1444444444444444,
+        "outerShoulderToHip": 0.9540229885057471,
+        "outerWaistToHip": 0.8045977011494253,
+        "torsoMassIndex": 0.6711294400166523
+      }
+    },
+    {
+      "id": "f_h2_sh2_wt1_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 1,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.6230161167009156,
+        "height": 1.8576000000000001,
+        "depth": 0.325064711964864
+      },
+      "features": {
+        "torsoToLeg": 1.1534195933456564,
+        "outerShoulderToHip": 0.8924731182795699,
+        "outerWaistToHip": 0.7903225806451613,
+        "torsoMassIndex": 0.6891807320678711
+      }
+    },
+    {
+      "id": "f_h2_sh2_wt2_b0",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 0.88,
+        "chestZ": 0.9,
+        "bustZ": 0.015,
+        "waistX": 1.28,
+        "waistZ": 0.88,
+        "hipX": 0.9,
+        "hipZ": 0.9,
+        "thighX": 0.88,
+        "armScale": 0.88
+      },
+      "bounds": {
+        "width": 0.6236359156245522,
+        "height": 1.8576000000000004,
+        "depth": 0.30474795582807557
+      },
+      "features": {
+        "torsoToLeg": 1.1023339317773795,
+        "outerShoulderToHip": 1.1066666666666667,
+        "outerWaistToHip": 0.9533333333333334,
+        "torsoMassIndex": 0.6729278324036789
+      }
+    },
+    {
+      "id": "f_h2_sh2_wt2_b1",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 1,
+        "chestZ": 1,
+        "bustZ": 0.025,
+        "waistX": 1.28,
+        "waistZ": 1,
+        "hipX": 1,
+        "hipZ": 1,
+        "thighX": 1,
+        "armScale": 1
+      },
+      "bounds": {
+        "width": 0.623501175882732,
+        "height": 1.8576000000000004,
+        "depth": 0.30468211346739715
+      },
+      "features": {
+        "torsoToLeg": 1.1111111111111112,
+        "outerShoulderToHip": 0.9880952380952381,
+        "outerWaistToHip": 0.8928571428571429,
+        "torsoMassIndex": 0.6941246766996626
+      }
+    },
+    {
+      "id": "f_h2_sh2_wt2_b2",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 1.16,
+        "chestZ": 1.12,
+        "bustZ": 0.04,
+        "waistX": 1.28,
+        "waistZ": 0.96,
+        "hipX": 1.06,
+        "hipZ": 1.08,
+        "thighX": 1.08,
+        "armScale": 1.12
+      },
+      "bounds": {
+        "width": 0.6233577556179091,
+        "height": 1.8576000000000004,
+        "depth": 0.30461202925410213
+      },
+      "features": {
+        "torsoToLeg": 1.136531365313653,
+        "outerShoulderToHip": 0.9171270718232044,
+        "outerWaistToHip": 0.8287292817679558,
+        "torsoMassIndex": 0.696622392053164
+      }
+    },
+    {
+      "id": "f_h2_sh2_wt2_b3",
+      "gender": "female",
+      "deform": {
+        "heightScale": 1.08,
+        "shoulderX": 1.18,
+        "chestX": 1.22,
+        "chestZ": 1.24,
+        "bustZ": 0.05,
+        "waistX": 1.28,
+        "waistZ": 1.3,
+        "hipX": 1.22,
+        "hipZ": 1.2,
+        "thighX": 1.22,
+        "armScale": 1.18
+      },
+      "bounds": {
+        "width": 0.6230161167009156,
+        "height": 1.8576000000000001,
+        "depth": 0.325064711964864
+      },
+      "features": {
+        "torsoToLeg": 1.1534195933456564,
+        "outerShoulderToHip": 0.8924731182795699,
+        "outerWaistToHip": 0.8064516129032258,
+        "torsoMassIndex": 0.6984520886925628
+      }
+    }
+  ]
+}

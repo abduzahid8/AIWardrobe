@@ -690,14 +690,143 @@ it('shares canonical studio_male R2 catalog cache across different m_* bucket ID
   );
   expect(secondRes.status).toBe(200);
   const secondJson = (await secondRes.json()) as { cacheHit: boolean; resultUrl: string; telemetry: { chargedCents: number } };
-  expect(secondJson.cacheHit).toBe(true);
-  expect(secondJson.telemetry.chargedCents).toBe(0);
+  // Distinct body buckets do NOT collapse onto studio_male; each bucket has its own proportion cache
+  expect(secondJson.cacheHit).toBe(false);
   expect(secondJson.resultUrl).toContain(`/v1/tryon/results/catalog/${bucketB}/`);
-  expect(modalCalls).toBe(1);
+  expect(modalCalls).toBe(2);
+
+  // Repeat on bucketB hits bucketB's shared catalog cache
+  const repeatBRes = await worker.fetch(
+    await signedRequest('/v1/tryon/render', {
+      requestId: crypto.randomUUID(),
+      mannequinBucketId: bucketB,
+      photoProcessingConsent: true,
+      garments: [pants],
+    }),
+    env
+  );
+  expect(repeatBRes.status).toBe(200);
+  const repeatBJson = (await repeatBRes.json()) as { cacheHit: boolean; resultUrl: string; telemetry: { chargedCents: number } };
+  expect(repeatBJson.cacheHit).toBe(true);
+  expect(repeatBJson.telemetry.chargedCents).toBe(0);
+  expect(modalCalls).toBe(2);
 
   const getRes = await worker.fetch(
     new Request(secondJson.resultUrl, { headers: { authorization: 'Bearer user-jwt' } }),
     env
   );
   expect(getRes.status).toBe(200);
+});
+
+it('requires front render (409 FRONT_RENDER_REQUIRED) before multi-angle and forwards frontDressedImageBase64 + fit/tuck/prewarped', async () => {
+  const bucket = 'm_h2_sh2_wt2_b3';
+  const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+  const env = testEnv();
+  const { sha256Hex } = await import('../src/crypto');
+  await env.MANNEQUIN_BANK.put(`mannequins/v3/${bucket}/front_rgb.png`, png);
+  await env.MANNEQUIN_BANK.put(`mannequins/v3/${bucket}/left34_rgb.png`, png);
+  await env.MANNEQUIN_BANK.put(`mannequins/v2/studio_male/front_mask.png`, png);
+  await env.MANNEQUIN_BANK.put(`mannequins/v2/studio_male/dwpose.json`, JSON.stringify({}));
+  const pants = {
+    id: 'pants-v2',
+    category: 'bottoms',
+    source: 'catalog',
+    imageUrl: 'https://images.example.com/pants-v2.png',
+  };
+  await env.MANNEQUIN_BANK.put(
+    'catalog-tryon/approved/v1/pants-v2.json',
+    JSON.stringify({
+      skuId: 'pants-v2',
+      category: 'bottoms',
+      publicInferenceAllowed: true,
+      rightsBasis: 'test fixture',
+      imageUrl: pants.imageUrl,
+      sourceImageSha256: await sha256Hex(png),
+    })
+  );
+
+  const modalPayloads: Array<Record<string, unknown>> = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith('/auth/v1/user')) return Response.json({ id: USER_ID });
+      if (url.endsWith('/rest/v1/rpc/get_subscription_status')) return Response.json({ tier: 'premium' });
+      if (url.endsWith('/pants-v2.png')) return new Response(png, { headers: { 'content-type': 'image/png' } });
+      if (url.includes('modal.example.test')) {
+        const rawBody = typeof init?.body === 'string' ? init.body : new TextDecoder().decode(init?.body as Uint8Array);
+        const body = JSON.parse(rawBody) as Record<string, unknown>;
+        modalPayloads.push(body);
+        return new Response('RIFF0000WEBP', {
+          status: 200,
+          headers: {
+            'content-type': 'image/webp',
+            'x-modal-telemetry': JSON.stringify({
+              requestId: body.requestId,
+              totalMs: 12000,
+              passes: [{ category: 'bottoms', elapsedMs: 12000 }],
+            }),
+          },
+        });
+      }
+      return new Response('unexpected', { status: 500 });
+    })
+  );
+
+  // 1. Uncached left34 without front render -> 409 FRONT_RENDER_REQUIRED, 0 Modal calls
+  const uncachedAngleRes = await worker.fetch(
+    await signedRequest('/v1/tryon/render', {
+      requestId: crypto.randomUUID(),
+      mannequinBucketId: bucket,
+      photoProcessingConsent: true,
+      angle: 'three_quarter',
+      fitIntent: 'oversized',
+      tuckPolicy: 'untucked',
+      garments: [pants],
+    }),
+    env
+  );
+  expect(uncachedAngleRes.status).toBe(409);
+  const errJson = (await uncachedAngleRes.json()) as { code: string };
+  expect(errJson.code).toBe('FRONT_RENDER_REQUIRED');
+  expect(modalPayloads).toHaveLength(0);
+
+  // 2. Render front with oversized + untucked -> v3 prewarped=true
+  const frontRes = await worker.fetch(
+    await signedRequest('/v1/tryon/render', {
+      requestId: crypto.randomUUID(),
+      mannequinBucketId: bucket,
+      photoProcessingConsent: true,
+      fitIntent: 'oversized',
+      tuckPolicy: 'untucked',
+      garments: [pants],
+    }),
+    env
+  );
+  expect(frontRes.status, await frontRes.clone().text()).toBe(200);
+  expect(modalPayloads).toHaveLength(1);
+  expect(modalPayloads[0].angle).toBe('front');
+  expect(modalPayloads[0].fitIntent).toBe('oversized');
+  expect(modalPayloads[0].tuckPolicy).toBe('untucked');
+  expect(modalPayloads[0].personPrewarped).toBe(true);
+  expect(modalPayloads[0].frontDressedImageBase64).toBeUndefined();
+
+  // 3. Now three_quarter succeeds using server-side front lookup
+  const angleRes = await worker.fetch(
+    await signedRequest('/v1/tryon/render', {
+      requestId: crypto.randomUUID(),
+      mannequinBucketId: bucket,
+      photoProcessingConsent: true,
+      angle: 'three_quarter',
+      fitIntent: 'oversized',
+      tuckPolicy: 'untucked',
+      garments: [pants],
+    }),
+    env
+  );
+  expect(angleRes.status, await angleRes.clone().text()).toBe(200);
+  expect(modalPayloads).toHaveLength(2);
+  expect(modalPayloads[1].angle).toBe('left34');
+  expect(modalPayloads[1].personPrewarped).toBe(true);
+  expect(typeof modalPayloads[1].frontDressedImageBase64).toBe('string');
 });

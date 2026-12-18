@@ -15,6 +15,9 @@ MAX_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_IMAGE_DIMENSION = 4096
 SUPPORTED_CATEGORIES = {"bottoms", "tops", "layer", "shoes", "one-pieces"}
 SUPPORTED_PHOTO_TYPES = {"flat-lay", "model", "auto"}
+SUPPORTED_ANGLES = {"front", "left34", "side", "back"}
+SUPPORTED_FIT_INTENTS = {"auto", "slim", "regular", "relaxed", "oversized"}
+SUPPORTED_TUCK_POLICIES = {"auto", "tucked", "untucked"}
 IMAGE_FORMATS = {"JPEG", "PNG", "WEBP"}
 
 MASK_BACKGROUND = 0
@@ -177,6 +180,43 @@ def validate_payload(payload):
     steps = payload.get("numTimesteps", 4)
     if not isinstance(steps, int) or isinstance(steps, bool) or not 4 <= steps <= 20:
         raise ContractError("numTimesteps must be an integer from 4 to 20")
+
+    raw_angle = payload.get("angle", "front")
+    if raw_angle == "three_quarter":
+        raw_angle = "left34"
+    if not isinstance(raw_angle, str) or raw_angle not in SUPPORTED_ANGLES:
+        raise ContractError("angle must be front, left34, three_quarter, side, or back")
+
+    fit_intent = payload.get("fitIntent", "auto")
+    if not isinstance(fit_intent, str) or fit_intent not in SUPPORTED_FIT_INTENTS:
+        raise ContractError("fitIntent must be auto, slim, regular, relaxed, or oversized")
+
+    tuck_policy = payload.get("tuckPolicy", "auto")
+    if not isinstance(tuck_policy, str) or tuck_policy not in SUPPORTED_TUCK_POLICIES:
+        raise ContractError("tuckPolicy must be auto, tucked, or untucked")
+
+    person_prewarped = payload.get("personPrewarped", False)
+    if not isinstance(person_prewarped, bool):
+        raise ContractError("personPrewarped must be a boolean")
+
+    front_dressed_image = None
+    if raw_angle != "front":
+        if not payload.get("frontDressedImageBase64"):
+            raise ContractError("frontDressedImageBase64 is required when angle is not front")
+        front_dressed_image = decode_image(
+            payload.get("frontDressedImageBase64"),
+            "frontDressedImageBase64",
+            bg_color=(243, 244, 246),
+            max_dim=1024,
+        )
+    elif payload.get("frontDressedImageBase64") is not None:
+        front_dressed_image = decode_image(
+            payload.get("frontDressedImageBase64"),
+            "frontDressedImageBase64",
+            bg_color=(243, 244, 246),
+            max_dim=1024,
+        )
+
     person = decode_image(payload.get("personImageBase64"), "personImageBase64", max_dim=1024)
     person_mask = decode_mask(payload.get("personMaskBase64"), person.size)
     pose_document = payload.get("precomputedDwpose")
@@ -199,13 +239,21 @@ def validate_payload(payload):
         if photo_type not in SUPPORTED_PHOTO_TYPES:
             raise ContractError("garmentPhotoType must be flat-lay, model, or auto")
         is_shoes = category == "shoes"
+        from body_warp import tight_crop_garment
+
         garment_img = decode_image(
             item.get("imageBase64"),
             "garment.imageBase64",
-            bg_color=(248, 249, 250),
+            bg_color=(243, 244, 246),
             max_dim=1024,
-            pad_ratio=not is_shoes,
-            preserve_alpha=is_shoes,
+            pad_ratio=False,
+            preserve_alpha=True,
+        )
+        garment_img = tight_crop_garment(
+            garment_img,
+            target_max_dim=512 if is_shoes else 640,
+            margin_ratio=0.06,
+            bg_color=(243, 244, 246),
         )
         raw_name = item.get("name")
         if raw_name is not None and not isinstance(raw_name, str):
@@ -232,6 +280,11 @@ def validate_payload(payload):
         "garments": normalized,
         "numTimesteps": steps,
         "seed": seed,
+        "angle": raw_angle,
+        "fitIntent": fit_intent,
+        "tuckPolicy": tuck_policy,
+        "personPrewarped": person_prewarped,
+        "frontDressedImage": front_dressed_image,
     }
 
 

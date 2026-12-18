@@ -6,12 +6,19 @@ export const BUCKET_ID_RE = /^m_h[0-2]_sh[0-2]_wt[0-2]_b[0-3]$/;
 export const RENDER_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export const MODEL_VERSION = 'flux2-klein-4b@e7b7dc27f91deacad38e78976d1f2b499d76a294';
 
+export type TryOnAngle = 'front' | 'left34' | 'side' | 'back';
+export type FitIntent = 'auto' | 'slim' | 'regular' | 'relaxed' | 'oversized';
+export type TuckPolicy = 'auto' | 'tucked' | 'untucked';
+
 export interface TryOnInput {
   requestId: string;
   mannequinBucketId: string;
   mode: 'studio';
   photoProcessingConsent: true;
   numTimesteps: number;
+  angle: TryOnAngle;
+  fitIntent: FitIntent;
+  tuckPolicy: TuckPolicy;
   garments: RequestedGarment[];
 }
 
@@ -41,6 +48,24 @@ export async function parseTryOnInput(value: unknown): Promise<TryOnInput> {
   const steps = body.numTimesteps === undefined ? 4 : body.numTimesteps;
   if (typeof steps !== 'number' || !Number.isInteger(steps) || steps < 4 || steps > 20) {
     throw new InputError('numTimesteps must be an integer from 4 to 20');
+  }
+  const rawAngle = body.angle === undefined ? 'front' : body.angle === 'three_quarter' ? 'left34' : body.angle;
+  if (rawAngle !== 'front' && rawAngle !== 'left34' && rawAngle !== 'side' && rawAngle !== 'back') {
+    throw new InputError('angle must be front, left34, three_quarter, side, or back');
+  }
+  const fitIntent = body.fitIntent === undefined ? 'auto' : body.fitIntent;
+  if (
+    fitIntent !== 'auto' &&
+    fitIntent !== 'slim' &&
+    fitIntent !== 'regular' &&
+    fitIntent !== 'relaxed' &&
+    fitIntent !== 'oversized'
+  ) {
+    throw new InputError('fitIntent must be auto, slim, regular, relaxed, or oversized');
+  }
+  const tuckPolicy = body.tuckPolicy === undefined ? 'auto' : body.tuckPolicy;
+  if (tuckPolicy !== 'auto' && tuckPolicy !== 'tucked' && tuckPolicy !== 'untucked') {
+    throw new InputError('tuckPolicy must be auto, tucked, or untucked');
   }
   if (!Array.isArray(body.garments) || body.garments.length < 1 || body.garments.length > 4) {
     throw new InputError('garments must contain one to four items');
@@ -114,6 +139,9 @@ export async function parseTryOnInput(value: unknown): Promise<TryOnInput> {
     mode: 'studio',
     photoProcessingConsent: true,
     numTimesteps: steps,
+    angle: rawAngle,
+    fitIntent,
+    tuckPolicy,
     garments,
   };
 }
@@ -137,14 +165,25 @@ export async function cacheKeyFor(
   numTimesteps: number,
   garments: ResolvedGarment[],
   mannequinVersion?: string,
-  personPhotoSha256?: string
+  personPhotoSha256?: string,
+  options?: {
+    angle?: TryOnAngle;
+    fitIntent?: FitIntent;
+    tuckPolicy?: TuckPolicy;
+  }
 ): Promise<string> {
+  const angle = options?.angle ?? 'front';
+  const fitIntent = options?.fitIntent ?? 'auto';
+  const tuckPolicy = options?.tuckPolicy ?? 'auto';
   const canonical = JSON.stringify({
     model: MODEL_VERSION,
     ...(mannequinVersion ? { mannequinVersion } : {}),
     ...(personPhotoSha256 ? { personPhotoSha256 } : {}),
     bucketId,
     numTimesteps,
+    ...(angle !== 'front' ? { angle } : {}),
+    ...(fitIntent !== 'auto' ? { fitIntent } : {}),
+    ...(tuckPolicy !== 'auto' ? { tuckPolicy } : {}),
     garments: garments.map(({ id, source, category, sha256, garmentPhotoType }) => ({
       id: source === 'catalog' ? id : null,
       source,

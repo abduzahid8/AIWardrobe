@@ -137,6 +137,9 @@ function makeWorkerRenderPayload(
     mannequinBucketId: bucketId,
     photoProcessingConsent: body.photoProcessingConsent === true,
     numTimesteps: body.numTimesteps ?? 4,
+    ...(typeof body.angle === 'string' ? { angle: body.angle } : {}),
+    ...(typeof body.fitIntent === 'string' ? { fitIntent: body.fitIntent } : {}),
+    ...(typeof body.tuckPolicy === 'string' ? { tuckPolicy: body.tuckPolicy } : {}),
     ...(proxyVerifiedAuth ? { proxyVerifiedAuth } : {}),
     garments,
   }
