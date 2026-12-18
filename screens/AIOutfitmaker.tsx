@@ -183,6 +183,12 @@ const LIKE_FEEDBACK_CHIPS: readonly StructuredFeedbackChip[] = [
 // Stylist rule-set version — printed on every Generate tap log so a pasted
 // log proves exactly which vetoes/picks were live in that build.
 export const STYLIST_RULES_VERSION = 'stylist-quality-v1';
+
+// NOTE FOR AI AGENTS: The 1-slot clothing swap ("change clothing") feature is
+// intentionally hidden from the UI and not currently being used. Keep all swap
+// handlers, undo state, and SlotCell/modal swap controls intact so it can be
+// re-enabled cleanly by flipping this flag to `true`.
+const ENABLE_LOOK_ITEM_SWAP_UI = false;
 interface StaticPoolItem {
   id: string;
   name: string;
@@ -590,38 +596,37 @@ const SlotCell = React.memo(function SlotCell({
             </View>
           ) : null}
         </View>
-        <View style={slotStyles.labelWrap}>
-          <ScaledText style={[slotStyles.brandTitle, { color: textPrimary }]} numberOfLines={1}>
-            {cleanBrand || displayName}
-          </ScaledText>
-          <View style={slotStyles.priceActionRow}>
-            <View style={slotStyles.priceCol}>
-              {displayPrice ? (
-                <ScaledText style={slotStyles.price} numberOfLines={1} minScale={0.82}>
-                  {displayPrice}
-                </ScaledText>
-              ) : showClosetPill ? (
-                <View style={slotStyles.closetPill}>
-                  <Ionicons name="shirt-outline" size={11} color="#122F45" />
-                  <ScaledText style={slotStyles.closetPillText} numberOfLines={1} minScale={0.82}>{inClosetLabel}</ScaledText>
-                </View>
-              ) : null}
-            </View>
-            {showBuyButton ? (
-              <TouchableOpacity
-                style={slotStyles.storeIconBtn}
-                onPress={handleBuy}
-                activeOpacity={0.8}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                accessibilityRole="link"
-                accessibilityLabel={`${buyLabel} ${displayName}`}
-              >
-                <Ionicons name="bag-handle-outline" size={14} color="#122F45" />
-              </TouchableOpacity>
+        <View style={slotStyles.specDock}>
+          <View style={slotStyles.specTextCol}>
+            <ScaledText style={slotStyles.brandTitle} numberOfLines={1}>
+              {cleanBrand || displayName}
+            </ScaledText>
+            {displayPrice ? (
+              <ScaledText style={slotStyles.price} numberOfLines={1} minScale={0.78}>
+                {displayPrice}
+              </ScaledText>
+            ) : showClosetPill ? (
+              <View style={slotStyles.closetPill}>
+                <Ionicons name="shirt-outline" size={11} color="#122F45" />
+                <ScaledText style={slotStyles.closetPillText} numberOfLines={1} minScale={0.82}>{inClosetLabel}</ScaledText>
+              </View>
             ) : null}
           </View>
+          {showBuyButton ? (
+            <TouchableOpacity
+              style={slotStyles.storeIconBtn}
+              onPress={handleBuy}
+              activeOpacity={0.82}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityRole="link"
+              accessibilityLabel={`${buyLabel} ${displayName}`}
+            >
+              <Ionicons name="bag-handle-outline" size={14} color="#FFFFFF" />
+            </TouchableOpacity>
+          ) : null}
         </View>
       </TouchableOpacity>
+      {/* NOTE FOR AI AGENTS: Swap UI is currently hidden via ENABLE_LOOK_ITEM_SWAP_UI = false (not currently used). Keep code intact. */}
       {canSwap && onSwap ? (
         <TouchableOpacity
           testID={`slot-swap-${slotKey}`}
@@ -784,16 +789,16 @@ const slotStyles = StyleSheet.create({
   },
   cell: {
     width: '48.2%',
-    borderRadius: 18,
+    borderRadius: 24,
     backgroundColor: '#FFFFFF',
+    padding: 6,
     borderWidth: 1,
-    borderColor: 'rgba(15,23,42,0.07)',
-    overflow: 'hidden',
-    shadowColor: '#0A1931',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.04,
-    shadowRadius: 10,
-    elevation: 2,
+    borderColor: 'rgba(16,42,64,0.08)',
+    shadowColor: '#0F2537',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.06,
+    shadowRadius: 16,
+    elevation: 3,
   },
   cellFullWidth: {
     width: '100%',
@@ -804,12 +809,11 @@ const slotStyles = StyleSheet.create({
   imageFrame: {
     width: '100%',
     aspectRatio: 0.88,
-    backgroundColor: '#F7F8FA',
-    padding: 0,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    padding: 8,
     position: 'relative',
     overflow: 'hidden',
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: 'rgba(16,42,64,0.08)',
   },
   image: {
     width: '100%',
@@ -825,44 +829,48 @@ const slotStyles = StyleSheet.create({
   },
   lockBadge: {
     position: 'absolute',
-    top: 8,
-    left: 8,
+    top: 6,
+    left: 6,
     width: 24,
     height: 24,
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(255,255,255,0.9)',
+    backgroundColor: 'rgba(255,255,255,0.92)',
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: 'rgba(16,42,64,0.12)',
   },
-  labelWrap: {
+  specDock: {
+    marginTop: 6,
+    backgroundColor: '#F4F7FA',
+    borderRadius: 16,
     paddingHorizontal: 10,
     paddingVertical: 9,
-    gap: 4,
-  },
-  brandTitle: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    letterSpacing: 0.2,
-  },
-  priceActionRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 6,
-    minHeight: 30,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(16,42,64,0.06)',
   },
-  priceCol: {
+  specTextCol: {
     flex: 1,
+    gap: 2,
     justifyContent: 'center',
+  },
+  brandTitle: {
+    fontSize: 10,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.65,
+    color: '#64748B',
   },
   price: {
     ...LiquidGlass2026Theme.typography.scale.bodySmall,
-    fontSize: 14,
-    fontWeight: '700',
+    fontSize: 13.5,
+    fontWeight: '800',
     color: '#102A40',
-    letterSpacing: -0.2,
+    letterSpacing: -0.25,
   },
   closetPill: {
     alignSelf: 'flex-start',
@@ -872,7 +880,7 @@ const slotStyles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 99,
-    backgroundColor: '#F2F5F7',
+    backgroundColor: '#FFFFFF',
   },
   closetPillText: {
     fontSize: 10.5,
@@ -880,14 +888,17 @@ const slotStyles = StyleSheet.create({
     color: '#122F45',
   },
   storeIconBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    backgroundColor: '#F2F5F7',
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#122F45',
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(16,42,64,0.10)',
+    shadowColor: '#122F45',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.16,
+    shadowRadius: 6,
+    elevation: 2,
   },
   swapBadge: {
     position: 'absolute',
@@ -1086,6 +1097,7 @@ const AIOutfitGenerator = () => {
     };
   };
 
+  // NOTE FOR AI AGENTS: 1-slot clothing swap is currently hidden via ENABLE_LOOK_ITEM_SWAP_UI = false and not being used. Keep intact for future re-enablement.
   const handleSlotSwap = async (
     outfit: GeneratedOutfit,
     outfitIndex: number,
@@ -3263,7 +3275,8 @@ const AIOutfitGenerator = () => {
     const renderLookCard = (outfit: GeneratedOutfit, index: number) => {
       const isStylist6Look = isStylist6CloudVersion(outfit.engineVersion)
         || isStylist6DevVersion(outfit.engineVersion);
-      const canSwapLook = isStylist6Look && (
+      // NOTE FOR AI AGENTS: Clothing swap UI is hidden for now (ENABLE_LOOK_ITEM_SWAP_UI = false).
+      const canSwapLook = ENABLE_LOOK_ITEM_SWAP_UI && isStylist6Look && (
         isStylist6DevVersion(outfit.engineVersion)
           ? STYLIST6_DEV_ENABLED
           : STYLIST6_CLOUD_ENABLED
@@ -5087,7 +5100,7 @@ const styles = StyleSheet.create({
   },
   lookCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 24,
+    borderRadius: 26,
     padding: 16,
     borderWidth: 1,
     borderColor: 'rgba(15,23,42,0.06)',
