@@ -139,7 +139,7 @@ function scaleHeightProportionally(
  * Repair malformed Inditex/Zara URLs where query params were glued onto the
  * file extension with `&` instead of `?` (e.g. `.../photo.jpg&w=1024`).
  */
-function repairGluedQuerySeparator(url: string): string {
+export function repairGluedQuerySeparator(url: string): string {
     if (url.includes('?')) return url;
     return url.replace(/(\.(?:jpe?g|png|webp|avif|gif))&(?=[^&=]+=)/i, '$1?');
 }

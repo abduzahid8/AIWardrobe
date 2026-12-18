@@ -1,4 +1,5 @@
 import axios from 'axios';
+import * as FileSystem from 'expo-file-system/legacy';
 import * as ImageManipulator from 'expo-image-manipulator';
 import { supabase } from '../../lib/supabase';
 import useBodyProfileStore, {
@@ -20,6 +21,9 @@ import {
   mapCategoryToTryOnSlot,
   normalizeGarmentForTryOn,
   renderMultiGarmentOutfit,
+  sanitizeGarmentId,
+  isSafeRemoteGarmentUrl,
+  prepareRemoteGarmentDataUri,
 } from '../../src/services/mannequinService';
 import { virtualTryOn } from '../../src/services/ai/scanService';
 import {
@@ -35,6 +39,9 @@ jest.mock('axios');
 jest.mock('expo-file-system/legacy', () => ({
   cacheDirectory: 'file:///tmp/',
   deleteAsync: jest.fn().mockResolvedValue(undefined),
+  downloadAsync: jest.fn().mockImplementation((_url: string, dest: string) =>
+    Promise.resolve({ uri: dest, status: 200 })
+  ),
 }));
 jest.mock('../../src/config/env', () => ({
   __esModule: true,
@@ -61,6 +68,7 @@ jest.mock('expo-image-manipulator', () => ({
 }));
 
 const mockedAxios = axios as jest.Mocked<typeof axios>;
+const mockedFileSystem = FileSystem as jest.Mocked<typeof FileSystem>;
 const mockedManipulateAsync = ImageManipulator.manipulateAsync as jest.Mock;
 
 const makeSpec = () => manualSpec('male', 'mesomorph', 178);
@@ -80,6 +88,10 @@ beforeEach(() => {
     height: 1024,
     base64: 'bm9ybWFsaXplZA==',
   });
+  mockedFileSystem.downloadAsync.mockImplementation((_url: string, dest: string) =>
+    Promise.resolve({ uri: dest, status: 200 } as FileSystem.FileSystemDownloadResult)
+  );
+  mockedFileSystem.deleteAsync.mockResolvedValue(undefined);
 });
 
 describe('mannequinService', () => {
@@ -352,6 +364,126 @@ describe('mannequinService', () => {
 
       const un = tryOnUnavailable(r1, 'offline');
       expect(syntheticFitDisclaimer(un)).toMatch(/never feeds FitEvidence/i);
+    });
+  });
+
+  describe('remote garment transport & sanitization', () => {
+    it('repairs glued Inditex query params, downloads with Accept: image/jpeg, normalizes, cleans up temp file, and forces source=user', async () => {
+      mockedAxios.post = jest.fn().mockResolvedValue({ data: { success: true, resultUrl } });
+      const zaraUrl = 'https://static.zara.net/photos/2025/V/0/1/p/1234/567/800/2/w/1024/1234567800_6_1_1.jpg&w=1024';
+
+      await renderMultiGarmentOutfit({
+        mannequinSpec: makeSpec(),
+        photoProcessingConsent: true,
+        garments: [
+          {
+            slot: 'top',
+            id: 'shop:zara/item 1',
+            name: 'Zara Linen Shirt',
+            imageUri: zaraUrl,
+            source: 'catalog',
+          },
+        ],
+      });
+
+      expect(mockedFileSystem.downloadAsync).toHaveBeenCalledTimes(1);
+      const [downloadedUrl, tempDest, downloadOpts] = mockedFileSystem.downloadAsync.mock.calls[0];
+      expect(downloadedUrl).toContain('https://static.zara.net/');
+      expect(downloadedUrl).toContain('.jpg?w=');
+      expect(downloadedUrl).not.toContain('.jpg&w=');
+      expect(tempDest).toBe('file:///tmp/tryon-garment-f74e1265-4e31-4f4e-9db3-9bc5a995e72f.img');
+      expect(downloadOpts).toEqual({ headers: { Accept: 'image/jpeg' } });
+      expect(mockedFileSystem.deleteAsync).toHaveBeenCalledWith(tempDest, { idempotent: true });
+
+      const [, payload] = mockedAxios.post.mock.calls[0];
+      expect((payload as { garments: Array<{ id: string; source: string; imageUri: string }> }).garments).toEqual([
+        expect.objectContaining({
+          id: 'shop_zara_item_1',
+          source: 'user',
+          imageUri: 'data:image/jpeg;base64,bm9ybWFsaXplZA==',
+        }),
+      ]);
+    });
+
+    it('rejects non-HTTPS, localhost, credentials, non-443 ports, and IP-literal URLs with INVALID_INPUT without downloading', async () => {
+      const unsafeUrls = [
+        'http://static.zara.net/shirt.jpg',
+        'https://localhost/shirt.jpg',
+        'https://api.localhost/shirt.jpg',
+        'https://printer.local/shirt.jpg',
+        'https://metadata.internal/shirt.jpg',
+        'https://127.0.0.1/shirt.jpg',
+        'https://169.254.169.254/latest/meta-data',
+        'https://[::1]/shirt.jpg',
+        'https://2130706433/shirt.jpg',
+        'https://user:pass@cdn.example.com/shirt.jpg',
+        'https://cdn.example.com:8443/shirt.jpg',
+        'not-a-url',
+      ];
+
+      for (const badUrl of unsafeUrls) {
+        expect(isSafeRemoteGarmentUrl(badUrl)).toBeNull();
+        await expect(prepareRemoteGarmentDataUri(badUrl)).rejects.toMatchObject({
+          status: 400,
+          code: 'INVALID_INPUT',
+        });
+      }
+      expect(mockedFileSystem.downloadAsync).not.toHaveBeenCalled();
+    });
+
+    it('sanitizes non-alphanumeric garment IDs and falls back when empty', () => {
+      expect(sanitizeGarmentId('shop:zara/item 1', 0)).toBe('shop_zara_item_1');
+      expect(sanitizeGarmentId('   ', 3)).toBe('garment_3');
+      expect(sanitizeGarmentId('a'.repeat(200), 1)).toHaveLength(128);
+    });
+
+    it('preserves current-project wardrobe-images URLs, file:// cross-account GARMENT_NOT_OWNED, and asset://basic_* studio items', async () => {
+      const ownerId = '11111111-1111-4111-8111-111111111111';
+      const otherOwnerId = '22222222-2222-4222-8222-222222222222';
+      (supabase.auth.getSession as jest.Mock).mockResolvedValue({
+        data: { session: { access_token: 'jwt-test-token', user: { id: ownerId } } },
+        error: null,
+      });
+      mockedAxios.post = jest.fn().mockResolvedValue({ data: { success: true, resultUrl } });
+
+      const wardrobeUrl = `https://test.supabase.co/storage/v1/object/authenticated/wardrobe-images/${ownerId}/33333333-3333-4333-8333-333333333333.jpg`;
+      await renderMultiGarmentOutfit({
+        mannequinSpec: makeSpec(),
+        photoProcessingConsent: true,
+        garments: [
+          { slot: 'top', id: 'wardrobe-top', imageUri: wardrobeUrl },
+          { slot: 'bottom', id: 'studio-pants', imageUri: 'asset://basic_navy_chinos.png', source: 'catalog' },
+        ],
+      });
+
+      expect(mockedFileSystem.downloadAsync).not.toHaveBeenCalled();
+      const [, payload] = mockedAxios.post.mock.calls[0];
+      expect((payload as { garments: Array<{ id: string; source: string; imageUri: string }> }).garments).toEqual([
+        expect.objectContaining({
+          id: 'studio-pants',
+          source: 'catalog',
+          imageUri: 'asset://basic_navy_chinos.png',
+        }),
+        expect.objectContaining({
+          id: 'wardrobe-top',
+          source: 'user',
+          imageUri: wardrobeUrl,
+        }),
+      ]);
+
+      await expect(
+        renderMultiGarmentOutfit({
+          mannequinSpec: makeSpec(),
+          photoProcessingConsent: true,
+          garments: [
+            {
+              slot: 'top',
+              id: 'foreign-file',
+              imageUri: `file:///tmp/aiwardrobe-pending-media/${otherOwnerId}/44444444-4444-4444-8444-444444444444.jpg`,
+            },
+          ],
+        })
+      ).rejects.toMatchObject({ status: 403, code: 'GARMENT_NOT_OWNED' });
     });
   });
 });

@@ -8,6 +8,8 @@ import { supabase } from '../../lib/supabase';
 import { authEvents } from '../../store/authEvents';
 import { ExpoImage } from '../components/MediaImage';
 import { BUCKET_PATTERN, validSpec, outfitPasses } from './mannequinFit';
+import { repairGluedQuerySeparator, getMediumImageUrl } from '../utils/imageUrl';
+import { wardrobeMediaReference } from './wardrobeMedia';
 import type { ClothingItem } from '../types/domain';
 import type {
   MannequinViews,
@@ -147,6 +149,79 @@ async function normalizeImage(uri: string, garment: boolean): Promise<NormalizeP
 }
 
 export const normalizeGarmentForTryOn = (uri: string) => normalizeImage(uri, true);
+
+export function sanitizeGarmentId(rawId: string, fallbackIndex: number): string {
+  const cleaned = String(rawId || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9._-]/g, '_')
+    .slice(0, 128);
+  return cleaned || `garment_${fallbackIndex}`;
+}
+
+export function isSafeRemoteGarmentUrl(raw: string): string | null {
+  if (typeof raw !== 'string') return null;
+  const repaired = repairGluedQuerySeparator(raw.trim());
+  if (!repaired) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(repaired);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:') return null;
+  if (parsed.username || parsed.password) return null;
+  if (parsed.port && parsed.port !== '443') return null;
+  const host = parsed.hostname.toLowerCase();
+  if (!host) return null;
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal')
+  ) {
+    return null;
+  }
+  if (host.startsWith('[') || host.includes(':')) return null;
+  if (/^\d+(?:\.\d+)*$/.test(host) || /^0x[0-9a-f]+$/i.test(host)) return null;
+  return parsed.toString();
+}
+
+export async function prepareRemoteGarmentDataUri(rawUrl: string): Promise<string> {
+  const safeUrl = isSafeRemoteGarmentUrl(rawUrl);
+  if (!safeUrl) {
+    throw new MannequinServiceError('This photo is unavailable for try-on.', 400, 'INVALID_INPUT');
+  }
+  const optimized = getMediumImageUrl(safeUrl) || safeUrl;
+  const candidates = optimized !== safeUrl ? [optimized, safeUrl] : [safeUrl];
+
+  if (!FileSystem.cacheDirectory || typeof FileSystem.downloadAsync !== 'function') {
+    return (await normalizeGarmentForTryOn(candidates[0])).dataUri;
+  }
+
+  for (const candidateUrl of candidates) {
+    const tempFileUri = `${FileSystem.cacheDirectory}tryon-garment-${randomUUID()}.img`;
+    const formatNegotiated =
+      /^https:\/\/[^/?#]+\/[^?#]*\/f_auto(?:,|\/)/i.test(candidateUrl) ||
+      /^https:\/\/[^/?#]+\/[^?#]*\.jpe?g(?:[?#]|$)/i.test(candidateUrl);
+    const headers = {
+      Accept: formatNegotiated ? 'image/jpeg' : 'image/jpeg,image/png,image/webp,*/*',
+    };
+    try {
+      const downloaded = await FileSystem.downloadAsync(candidateUrl, tempFileUri, { headers });
+      if (!downloaded || downloaded.status < 200 || downloaded.status >= 300) {
+        continue;
+      }
+      const normalized = await normalizeGarmentForTryOn(downloaded.uri || tempFileUri);
+      return normalized.dataUri;
+    } catch {
+      // Try next candidate URL if optimized CDN variant failed.
+    } finally {
+      await FileSystem.deleteAsync(tempFileUri, { idempotent: true }).catch(() => undefined);
+    }
+  }
+
+  throw new MannequinServiceError('This photo is unavailable for try-on.', 422, 'INVALID_INPUT');
+}
 
 const CATEGORY_SLOT_ALIASES: Record<string, TryOnGarmentSlot> = {
   top: 'top',
@@ -435,9 +510,12 @@ export async function renderMultiGarmentOutfit(input: MultiGarmentTryOnRequest) 
   const owner = await currentOwner();
   const mannequinBucketId = input.mannequinSpec.mannequinBucketId;
   const garments = await Promise.all(
-    outfitPasses(input.garments).map(async ({ id, name, slot, imageUri, source, garmentPhotoType }) => {
-      const resolvedSource = source || 'user';
-      if (imageUri.startsWith('file://') && resolvedSource === 'user') {
+    outfitPasses(input.garments).map(async ({ id, name, slot, imageUri, source, garmentPhotoType }, idx) => {
+      const sanitizedId = sanitizeGarmentId(id, idx);
+      let resolvedSource: 'user' | 'catalog' = source || 'user';
+      if (imageUri.startsWith('asset://')) {
+        resolvedSource = 'catalog';
+      } else if (imageUri.startsWith('file://')) {
         const local = resolvePendingWardrobeImage(imageUri, owner);
         if (!local)
           throw new MannequinServiceError(
@@ -446,9 +524,18 @@ export async function renderMultiGarmentOutfit(input: MultiGarmentTryOnRequest) 
             'GARMENT_NOT_OWNED'
           );
         imageUri = (await normalizeGarmentForTryOn(local)).dataUri;
+        resolvedSource = 'user';
+      } else if (imageUri.startsWith('data:image/')) {
+        imageUri = (await normalizeGarmentForTryOn(imageUri)).dataUri;
+        resolvedSource = 'user';
+      } else if (wardrobeMediaReference(imageUri)?.owner === owner) {
+        resolvedSource = 'user';
+      } else {
+        resolvedSource = 'user';
+        imageUri = await prepareRemoteGarmentDataUri(imageUri);
       }
       return {
-        id,
+        id: sanitizedId,
         ...(name ? { name } : {}),
         slot,
         imageUri,
