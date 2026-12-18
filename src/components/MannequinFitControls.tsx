@@ -1,8 +1,8 @@
 import React, { useRef } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { adjustFit, readFit, type Fit } from '../services/mannequinFit';
-import type { BodySpec3D } from '../types/mannequin';
+import type { BodySpec3D, TryOnFitIntent, TryOnTuckPolicy } from '../types/mannequin';
 
 const fieldConfigs = [
   { key: 'height', titleKey: 'mannequinTryOn.fit.height', labelsKey: 'mannequinTryOn.fit.heightLabels', count: 3 },
@@ -15,6 +15,9 @@ const fieldConfigs = [
   { key: 'taper', titleKey: 'mannequinTryOn.fit.taper', labelsKey: 'mannequinTryOn.fit.taperLabels', count: 3 },
   { key: 'build', titleKey: 'mannequinTryOn.fit.build', labelsKey: 'mannequinTryOn.fit.buildLabels', count: 4 },
 ] as const;
+
+const FIT_CUT_OPTIONS: readonly TryOnFitIntent[] = ['auto', 'slim', 'regular', 'relaxed', 'oversized'];
+const TUCK_POLICY_OPTIONS: readonly TryOnTuckPolicy[] = ['auto', 'tucked', 'untucked'];
 
 function Slider({
   fieldKey,
@@ -81,9 +84,17 @@ function Slider({
 export default function MannequinFitControls({
   spec,
   onChange,
+  fitIntent = 'auto',
+  onChangeFitIntent,
+  tuckPolicy = 'auto',
+  onChangeTuckPolicy,
 }: {
   spec: BodySpec3D;
   onChange: (next: BodySpec3D) => void;
+  fitIntent?: TryOnFitIntent;
+  onChangeFitIntent?: (next: TryOnFitIntent) => void;
+  tuckPolicy?: TryOnTuckPolicy;
+  onChangeTuckPolicy?: (next: TryOnTuckPolicy) => void;
 }) {
   const { t } = useTranslation();
   const fit = readFit(spec.mannequinBucketId);
@@ -109,6 +120,56 @@ export default function MannequinFitControls({
           />
         );
       })}
+
+      {onChangeFitIntent && (
+        <View style={s.segmentedSection}>
+          <Text style={s.label}>{t('mannequinTryOn.fit.fitCut')}</Text>
+          <View style={s.pillRow}>
+            {FIT_CUT_OPTIONS.map((option) => {
+              const selected = fitIntent === option;
+              return (
+                <Pressable
+                  key={option}
+                  testID={`fitCut-${option}`}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  onPress={() => onChangeFitIntent(option)}
+                  style={[s.pillBtn, selected && s.pillBtnActive]}
+                >
+                  <Text style={[s.pillText, selected && s.pillTextActive]} numberOfLines={1}>
+                    {t(`mannequinTryOn.fit.fitCutOptions.${option}`)}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+      )}
+
+      {onChangeTuckPolicy && (
+        <View style={s.segmentedSection}>
+          <Text style={s.label}>{t('mannequinTryOn.fit.topTuck')}</Text>
+          <View style={s.pillRow}>
+            {TUCK_POLICY_OPTIONS.map((option) => {
+              const selected = tuckPolicy === option;
+              return (
+                <Pressable
+                  key={option}
+                  testID={`tuckPolicy-${option}`}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  onPress={() => onChangeTuckPolicy(option)}
+                  style={[s.pillBtn, selected && s.pillBtnActive]}
+                >
+                  <Text style={[s.pillText, selected && s.pillTextActive]} numberOfLines={1}>
+                    {t(`mannequinTryOn.fit.tuckOptions.${option}`)}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+      )}
     </View>
   );
 }
@@ -137,5 +198,36 @@ const s = StyleSheet.create({
     borderWidth: 3,
     borderColor: '#FFFFFF',
     transform: [{ translateX: -10 }],
+  },
+  segmentedSection: {
+    gap: 8,
+    paddingTop: 2,
+  },
+  pillRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    backgroundColor: '#EEF2F5',
+    borderRadius: 14,
+    padding: 3,
+    gap: 3,
+  },
+  pillBtn: {
+    flexGrow: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pillBtnActive: {
+    backgroundColor: '#122F45',
+  },
+  pillText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#475F70',
+  },
+  pillTextActive: {
+    color: '#FFFFFF',
   },
 });

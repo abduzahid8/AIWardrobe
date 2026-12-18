@@ -2772,11 +2772,13 @@
       "frontUrl": "Спереди",
       "left34Url": "3/4 Л",
       "right34Url": "3/4 П",
+      "threeQuarter": "3/4",
       "sideUrl": "Сбоку",
       "backUrl": "Сзади"
     },
     "compareBefore": "До",
     "compareAfter": "После",
+    "compareToggle": "Сравнить до и после",
     "saveLook": "Сохранить",
     "savedLook": "Сохранено",
     "shareLook": "Поделиться",
@@ -2891,7 +2893,21 @@
         "Атлетичное",
         "Плотное"
       ],
-      "lowerBodyConfidence": "Точность нижней части: {{level}}"
+      "lowerBodyConfidence": "Точность нижней части: {{level}}",
+      "fitCut": "Посадка",
+      "fitCutOptions": {
+        "auto": "Авто",
+        "slim": "Приталенный",
+        "regular": "Обычный",
+        "relaxed": "Свободный",
+        "oversized": "Оверсайз"
+      },
+      "topTuck": "Заправка верха",
+      "tuckOptions": {
+        "auto": "Авто",
+        "tucked": "Заправлен",
+        "untucked": "Навыпуск"
+      }
     },
     "fitDisclaimer": "Визуальный предпросмотр не определяет точный размер и не гарантирует посадку.",
     "drapeItem": "Примерить вещь",
@@ -2909,6 +2925,7 @@
       "timeout": "Время ожидания истекло. Попробуйте ещё раз.",
       "requiresPremium": "Примерка доступна с Premium или активным пробным периодом.",
       "signInRequired": "Войдите снова, чтобы пользоваться примерочной.",
+      "frontRenderRequired": "Сначала примерьте вид спереди, затем переключите ракурс.",
       "unavailable": "Примерка временно недоступна."
     },
     "swapBadge": "Замена",

@@ -28,25 +28,39 @@ beforeEach(() => {
   (resolveMannequin as jest.Mock).mockImplementation(async (id: string) => viewUrls(id));
 });
 
-it('uses authenticated studio views and switches both angles', async () => {
+it('uses authenticated studio views and switches all 4 unified angles', async () => {
   const ui = render(<MannequinCanvas mannequinSpec={spec} />);
   const bare = await ui.findByTestId('mannequinBare');
   expect(bare.props.source.headers.Authorization).toBe('Bearer test-token');
   expect(bare.props.source.uri).toContain('/front_rgb.png');
-  for (const angle of ['left34', 'right34', 'front']) {
+  for (const angle of ['left34', 'side', 'back', 'front']) {
     fireEvent.press(ui.getByTestId('angle-' + angle + 'Url'));
     expect(ui.getByTestId('mannequinBare').props.source.uri).toContain('/' + angle + '_rgb.png');
   }
 });
 
-it('compares only the front and invalidates stale dressed views on a bucket change without another resolve', async () => {
-  const ui = render(<MannequinCanvas mannequinSpec={spec} compositeUri={url} />);
+it('toggles before/after on current angle, keeps 4-angle pill visible, and invalidates stale dressed views on bucket change', async () => {
+  const left34Url =
+    'https://worker.test/v1/tryon/results/private/' + spec.mannequinBucketId + '/' + 'c'.repeat(64) + '.webp';
+  const ui = render(
+    <MannequinCanvas
+      mannequinSpec={spec}
+      resultsByAngle={{ front: url, left34: left34Url }}
+      activeAngle="left34"
+    />
+  );
   fireEvent(await ui.findByTestId('mannequinDressed'), 'load');
-  fireEvent.press(ui.getByTestId('compareBare'));
-  expect(ui.getByTestId('compareBare').props.accessibilityState.selected).toBe(true);
-  expect(ui.queryByTestId('angle-left34Url')).toBeNull();
-  fireEvent.press(ui.getByTestId('compareDressed'));
-  expect(ui.getByTestId('compareDressed').props.accessibilityState.selected).toBe(true);
+  expect(ui.getByTestId('angle-left34Url').props.accessibilityState.selected).toBe(true);
+  expect(ui.getByTestId('angle-sideUrl')).toBeTruthy();
+  expect(ui.getByTestId('angle-backUrl')).toBeTruthy();
+
+  fireEvent.press(ui.getByTestId('compareToggleBtn'));
+  expect(ui.getByTestId('compareToggleBtn').props.accessibilityState.selected).toBe(true);
+  expect(ui.getByTestId('mannequinBare').props.source.uri).toContain('/left34_rgb.png');
+
+  fireEvent.press(ui.getByTestId('compareToggleBtn'));
+  expect(ui.getByTestId('compareToggleBtn').props.accessibilityState.selected).toBe(false);
+
   ui.rerender(<MannequinCanvas mannequinSpec={adjustFit(spec, { build: 3 })} compositeUri={url} />);
   expect(ui.queryByTestId('mannequinDressed')).toBeNull();
   expect(ui.getByTestId('mannequinBare').props.source.uri).toContain('_b3/');
@@ -90,6 +104,15 @@ it('opens and closes the full-screen pinch-to-zoom modal from the dressed manneq
   expect(scroll.props.showsHorizontalScrollIndicator).toBe(false);
   expect(scroll.props.showsVerticalScrollIndicator).toBe(false);
   expect(ui.getByTestId('zoomedMannequinImage').props.source.uri).toBe(url);
+  expect(ui.getByTestId('zoomCompareBtn')).toBeTruthy();
+  expect(ui.getByTestId('zoomAngle-frontUrl')).toBeTruthy();
+  expect(ui.getByTestId('zoomAngle-left34Url')).toBeTruthy();
+  expect(ui.getByTestId('zoomAngle-sideUrl')).toBeTruthy();
+  expect(ui.getByTestId('zoomAngle-backUrl')).toBeTruthy();
+
+  fireEvent.press(ui.getByTestId('zoomCompareBtn'));
+  expect(ui.getByTestId('zoomCompareBtn').props.accessibilityState.selected).toBe(true);
+  expect(ui.getByTestId('zoomedMannequinImage').props.source.uri).toContain('/front_rgb.png');
 
   fireEvent.press(ui.getByTestId('closeZoomModalBtn'));
   expect(ui.queryByTestId('mannequinZoomModal')).toBeNull();

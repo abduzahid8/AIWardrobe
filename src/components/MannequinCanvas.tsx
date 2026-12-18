@@ -17,15 +17,31 @@ import { ExpoImage as MediaImage } from './MediaImage';
 import useAuthStore from '../../store/auth';
 import { isTryOnResult, optionalViewUrls, resolveMannequin, viewUrls } from '../services/mannequinService';
 import { bucketForFit, readFit, validSpec } from '../services/mannequinFit';
-import type { BodySpec3D, MannequinViews } from '../types/mannequin';
+import type { BodySpec3D, MannequinViews, TryOnAngle } from '../types/mannequin';
 
-const coreAngles = ['frontUrl', 'left34Url', 'right34Url'] as const;
-const extraAngles = ['sideUrl', 'backUrl'] as const;
-type Angle = keyof MannequinViews;
+const UNIFIED_ANGLES = [
+  { viewKey: 'frontUrl', apiAngle: 'front', labelKey: 'mannequinTryOn.angles.frontUrl' },
+  { viewKey: 'left34Url', apiAngle: 'left34', labelKey: 'mannequinTryOn.angles.threeQuarter' },
+  { viewKey: 'sideUrl', apiAngle: 'side', labelKey: 'mannequinTryOn.angles.sideUrl' },
+  { viewKey: 'backUrl', apiAngle: 'back', labelKey: 'mannequinTryOn.angles.backUrl' },
+] as const;
+
+type Angle = (typeof UNIFIED_ANGLES)[number]['viewKey'];
+
+const API_TO_VIEW: Record<TryOnAngle, Angle> = {
+  front: 'frontUrl',
+  left34: 'left34Url',
+  side: 'sideUrl',
+  back: 'backUrl',
+};
 
 interface Props {
   mannequinSpec: BodySpec3D;
   compositeUri?: string | null;
+  resultsByAngle?: Partial<Record<TryOnAngle, string>>;
+  activeAngle?: TryOnAngle;
+  loadingAngle?: TryOnAngle | null;
+  onSelectAngle?: (angle: TryOnAngle) => void;
   testID?: string;
   width?: number;
   height?: number;
@@ -42,6 +58,10 @@ interface Props {
 export default function MannequinCanvas({
   mannequinSpec: spec,
   compositeUri,
+  resultsByAngle,
+  activeAngle,
+  loadingAngle = null,
+  onSelectAngle,
   width = 369,
   height = 540,
   testID = 'mannequinCanvas',
@@ -59,7 +79,7 @@ export default function MannequinCanvas({
   const token = session?.access_token;
   const owner = session?.user.id;
   const id = validSpec(spec) ? spec.mannequinBucketId : '';
-  const [angle, setAngle] = useState<Angle>('frontUrl');
+  const [internalAngle, setInternalAngle] = useState<TryOnAngle>('front');
   const [resolved, setResolved] = useState<{ owner: string; id: string; views: MannequinViews }>();
   const [retry, setRetry] = useState(0);
   const [failed, setFailed] = useState('');
@@ -90,34 +110,67 @@ export default function MannequinCanvas({
 
   const views = useMemo(() => {
     if (!trusted || !id) return undefined;
-    if (resolved?.id === id) return resolved.views;
-    const base = viewUrls(id);
-    if (resolved?.views.sideUrl || resolved?.views.backUrl) {
-      const extras = optionalViewUrls(id);
-      return {
-        ...base,
-        ...(resolved.views.sideUrl ? { sideUrl: extras.sideUrl } : {}),
-        ...(resolved.views.backUrl ? { backUrl: extras.backUrl } : {}),
-      };
-    }
-    return base;
+    const base = resolved?.id === id ? resolved.views : viewUrls(id);
+    const extras = optionalViewUrls(id);
+    return {
+      ...base,
+      sideUrl: base.sideUrl || extras.sideUrl,
+      backUrl: base.backUrl || extras.backUrl,
+    };
   }, [trusted, id, resolved]);
 
-  const availableAngles = useMemo(
-    () => [...coreAngles, ...extraAngles.filter((key) => Boolean(views?.[key]))],
-    [views]
-  );
-  const effectiveAngle: Angle = views?.[angle] ? angle : 'frontUrl';
+  const currentApiAngle: TryOnAngle = activeAngle ?? internalAngle;
+  const effectiveAngle: Angle = API_TO_VIEW[currentApiAngle] ?? 'frontUrl';
   const bare = views?.[effectiveAngle];
-  const result = compositeUri && token && trusted && isTryOnResult(compositeUri, id) ? compositeUri : '';
+
+  const validResults = useMemo(() => {
+    const map: Partial<Record<TryOnAngle, string>> = {};
+    if (!token || !trusted || !id) return map;
+    if (resultsByAngle) {
+      for (const { apiAngle } of UNIFIED_ANGLES) {
+        const uri = resultsByAngle[apiAngle];
+        if (uri && isTryOnResult(uri, id)) {
+          map[apiAngle] = uri;
+        }
+      }
+    }
+    if (!map.front && compositeUri && isTryOnResult(compositeUri, id)) {
+      map.front = compositeUri;
+    }
+    return map;
+  }, [resultsByAngle, compositeUri, token, trusted, id]);
+
+  const hasAnyResult = Object.keys(validResults).length > 0;
+  const result = validResults[currentApiAngle] ?? '';
+  const hasFailedResult = !!result && failed === result;
+
+  const prevHasResult = useRef(false);
+  const prevBucketId = useRef(id);
 
   useEffect(() => {
-    if (result) setAngle('frontUrl');
-    setDressed(!!result);
-    setReady('');
-    setZoomOpen(false);
-    fade.setValue(0);
-  }, [fade, result]);
+    const bucketChanged = prevBucketId.current !== id;
+    prevBucketId.current = id;
+
+    if (!hasAnyResult || bucketChanged) {
+      prevHasResult.current = hasAnyResult;
+      setDressed(hasAnyResult);
+      if (!hasAnyResult) {
+        setReady('');
+        setZoomOpen(false);
+        fade.setValue(0);
+      }
+      return;
+    }
+
+    if (!prevHasResult.current && hasAnyResult) {
+      prevHasResult.current = true;
+      if (!activeAngle) setInternalAngle('front');
+      setDressed(true);
+      setReady('');
+      setZoomOpen(false);
+      fade.setValue(0);
+    }
+  }, [hasAnyResult, id, activeAngle, fade]);
 
   useEffect(() => {
     const transition = Animated.timing(fade, {
@@ -179,15 +232,51 @@ export default function MannequinCanvas({
   }, [id, bare, loaded, trusted, prefetchFit, token, headers, effectiveAngle]);
 
   const studioError = !id || !token || failed === id || (!!bare && failed === bare);
-  const showDressedActions = !!result && failed !== result && ready === result;
+  const showDressedActions =
+    hasAnyResult && !hasFailedResult && (!!ready && (!result || ready === result));
+
+  const handleSelectAngle = (nextAngle: TryOnAngle) => {
+    if (onSelectAngle) {
+      onSelectAngle(nextAngle);
+    } else {
+      setInternalAngle(nextAngle);
+    }
+  };
+
+  const renderAnglePill = (testIdPrefix: string) => (
+    <View style={styles.glassPill}>
+      {UNIFIED_ANGLES.map(({ viewKey, apiAngle, labelKey }) => {
+        const selected = currentApiAngle === apiAngle;
+        const isAngleLoading = hasAnyResult && loadingAngle === apiAngle;
+        return (
+          <Pressable
+            key={viewKey}
+            testID={`${testIdPrefix}${viewKey}`}
+            accessibilityRole="button"
+            accessibilityState={{ selected }}
+            disabled={isAngleLoading}
+            onPress={() => handleSelectAngle(apiAngle)}
+            style={[styles.pillOption, selected && styles.pillOptionActive]}
+          >
+            {isAngleLoading ? (
+              <ActivityIndicator size="small" color={selected ? '#FFFFFF' : '#122F45'} />
+            ) : (
+              <Text style={[styles.pillText, selected && styles.pillTextActive]}>
+                {t(labelKey)}
+              </Text>
+            )}
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+
+  const zoomImageUri = dressed && result && !hasFailedResult ? result : bare;
 
   return (
     <View testID={testID} style={styles.wrap}>
       <View style={[styles.studioCard, { width, height }]}>
         <View style={styles.stageFrame}>
-          {!studioError && ((bare && loaded === bare) || (showDressedActions && dressed)) && (
-            <View pointerEvents="none" style={styles.floorShadow} />
-          )}
           {bare && token && !studioError && (
             <MediaImage
               key={bare + retry}
@@ -201,7 +290,7 @@ export default function MannequinCanvas({
               onError={() => setFailed(bare)}
             />
           )}
-          {result && failed !== result && (
+          {result && !hasFailedResult && (
             <Pressable
               testID="mannequinZoomTrigger"
               disabled={!showDressedActions || !dressed || isBusy}
@@ -241,7 +330,7 @@ export default function MannequinCanvas({
               </Text>
             </Pressable>
           ) : (
-            (!bare || loaded !== bare || (dressed && ready !== result)) && (
+            (!bare || loaded !== bare || (dressed && !!result && ready !== result)) && (
               <View style={styles.loading}>
                 <ActivityIndicator color="#122F45" />
               </View>
@@ -265,15 +354,31 @@ export default function MannequinCanvas({
 
         {showDressedActions && !isBusy && (
           <>
-            <Pressable
-              testID="expandZoomBtn"
-              accessibilityRole="button"
-              accessibilityLabel={t('mannequinTryOn.zoomInspect')}
-              onPress={() => setZoomOpen(true)}
-              style={styles.floatingTopLeft}
-            >
-              <Ionicons name="expand-outline" size={17} color="#122F45" />
-            </Pressable>
+            <View style={styles.floatingTopLeftRow}>
+              <Pressable
+                testID="expandZoomBtn"
+                accessibilityRole="button"
+                accessibilityLabel={t('mannequinTryOn.zoomInspect')}
+                onPress={() => setZoomOpen(true)}
+                style={styles.smallCircleAction}
+              >
+                <Ionicons name="expand-outline" size={17} color="#122F45" />
+              </Pressable>
+              <Pressable
+                testID="compareToggleBtn"
+                accessibilityRole="button"
+                accessibilityLabel={t('mannequinTryOn.compareToggle')}
+                accessibilityState={{ selected: !dressed }}
+                onPress={() => setDressed((prev) => !prev)}
+                style={[styles.smallCircleAction, !dressed && styles.smallCircleActionActive]}
+              >
+                <Ionicons
+                  name={dressed ? 'eye-outline' : 'eye-off-outline'}
+                  size={17}
+                  color={!dressed ? '#FFFFFF' : '#122F45'}
+                />
+              </Pressable>
+            </View>
 
             <View style={styles.floatingTopRight}>
               {onSaveLook && (
@@ -313,72 +418,19 @@ export default function MannequinCanvas({
                 </Pressable>
               )}
             </View>
-
-            <View testID="dressedActionTray" style={styles.bottomFloorCenter}>
-              <View style={styles.glassPill}>
-                <Pressable
-                  testID="compareBare"
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: !dressed }}
-                  onPress={() => setDressed(false)}
-                  style={[styles.pillOption, !dressed && styles.pillOptionActive]}
-                >
-                  <Text style={[styles.pillText, !dressed && styles.pillTextActive]}>
-                    {t('mannequinTryOn.compareBefore')}
-                  </Text>
-                </Pressable>
-                <Pressable
-                  testID="compareDressed"
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: dressed }}
-                  onPress={() => {
-                    setAngle('frontUrl');
-                    setDressed(true);
-                  }}
-                  style={[styles.pillOption, dressed && styles.pillOptionActive]}
-                >
-                  <Text style={[styles.pillText, dressed && styles.pillTextActive]}>
-                    {t('mannequinTryOn.compareAfter')}
-                  </Text>
-                </Pressable>
-              </View>
-            </View>
           </>
         )}
 
-        {(!result || failed === result) && !isBusy && !studioError && (
-          <View style={styles.bottomFloorCenter}>
-            <View style={styles.glassPill}>
-              {availableAngles.map((key) => {
-                const selected = effectiveAngle === key;
-                return (
-                  <Pressable
-                    key={key}
-                    testID={'angle-' + key}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected }}
-                    onPress={() => {
-                      setDressed(false);
-                      setAngle(key);
-                    }}
-                    style={[styles.pillOption, selected && styles.pillOptionActive]}
-                  >
-                    <Text style={[styles.pillText, selected && styles.pillTextActive]}>
-                      {t(`mannequinTryOn.angles.${key}`)}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </View>
+        {!isBusy && !studioError && (
+          <View style={styles.bottomFloorCenter}>{renderAnglePill('angle-')}</View>
         )}
       </View>
 
-      {!!result && failed === result && (
+      {hasFailedResult && (
         <Text style={styles.hint}>{t('mannequinTryOn.resultUnavailable')}</Text>
       )}
 
-      {!!result && failed !== result && (
+      {hasAnyResult && !hasFailedResult && (
         <Modal
           visible={zoomOpen}
           transparent={false}
@@ -395,14 +447,30 @@ export default function MannequinCanvas({
               showsVerticalScrollIndicator={false}
               contentContainerStyle={styles.zoomContent}
             >
-              <MediaImage
-                testID="zoomedMannequinImage"
-                source={{ uri: result, headers }}
-                style={{ width: windowWidth, height: Math.round(windowHeight * 0.86) }}
-                contentFit="contain"
-                cachePolicy="memory"
-              />
+              {zoomImageUri ? (
+                <MediaImage
+                  testID="zoomedMannequinImage"
+                  source={{ uri: zoomImageUri, headers }}
+                  style={{ width: windowWidth, height: Math.round(windowHeight * 0.86) }}
+                  contentFit="contain"
+                  cachePolicy="memory"
+                />
+              ) : null}
             </ScrollView>
+            <Pressable
+              testID="zoomCompareBtn"
+              accessibilityRole="button"
+              accessibilityLabel={t('mannequinTryOn.compareToggle')}
+              accessibilityState={{ selected: !dressed }}
+              onPress={() => setDressed((prev) => !prev)}
+              style={[styles.zoomCompareBtn, !dressed && styles.zoomCompareBtnActive]}
+            >
+              <Ionicons
+                name={dressed ? 'eye-outline' : 'eye-off-outline'}
+                size={20}
+                color={!dressed ? '#FFFFFF' : '#102A40'}
+              />
+            </Pressable>
             <Pressable
               testID="closeZoomModalBtn"
               accessibilityRole="button"
@@ -412,6 +480,7 @@ export default function MannequinCanvas({
             >
               <Ionicons name="close" size={22} color="#102A40" />
             </Pressable>
+            <View style={styles.zoomBottomCenter}>{renderAnglePill('zoomAngle-')}</View>
           </View>
         </Modal>
       )}
@@ -422,35 +491,24 @@ export default function MannequinCanvas({
 const styles = StyleSheet.create({
   wrap: { alignItems: 'center' },
   studioCard: {
-    backgroundColor: '#ECEEF0',
+    backgroundColor: '#F3F4F6',
     borderRadius: 28,
     overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: 'rgba(16, 42, 64, 0.06)',
     position: 'relative',
   },
   stageFrame: {
     flex: 1,
-    paddingTop: 6,
-    paddingBottom: 42,
+    paddingTop: 0,
+    paddingBottom: 0,
     justifyContent: 'center',
     alignItems: 'center',
   },
   stageImage: {
     position: 'absolute',
-    top: 6,
-    bottom: 42,
-    left: 4,
-    right: 4,
-  },
-  floorShadow: {
-    position: 'absolute',
-    bottom: 42,
-    alignSelf: 'center',
-    width: '42%',
-    height: 10,
-    borderRadius: 999,
-    backgroundColor: 'rgba(18, 47, 69, 0.08)',
+    top: 0,
+    bottom: 0,
+    left: 0,
+    right: 0,
   },
   centerFallback: {
     alignItems: 'center',
@@ -470,7 +528,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: 'rgba(236, 238, 240, 0.28)',
+    backgroundColor: 'rgba(243, 244, 246, 0.28)',
   },
   scanline: {
     position: 'absolute',
@@ -499,10 +557,14 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
   },
-  floatingTopLeft: {
+  floatingTopLeftRow: {
     position: 'absolute',
     top: 12,
     left: 12,
+    flexDirection: 'row',
+    gap: 8,
+  },
+  smallCircleAction: {
     width: 36,
     height: 36,
     borderRadius: 18,
@@ -511,6 +573,10 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(16, 42, 64, 0.08)',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  smallCircleActionActive: {
+    backgroundColor: '#122F45',
+    borderColor: '#122F45',
   },
   floatingTopRight: {
     position: 'absolute',
@@ -553,6 +619,7 @@ const styles = StyleSheet.create({
   },
   pillOption: {
     height: 26,
+    minWidth: 44,
     paddingHorizontal: 10,
     borderRadius: 999,
     justifyContent: 'center',
@@ -571,13 +638,30 @@ const styles = StyleSheet.create({
   },
   zoomBackdrop: {
     flex: 1,
-    backgroundColor: '#ECEEF0',
+    backgroundColor: '#F3F4F6',
     position: 'relative',
   },
   zoomContent: {
     flexGrow: 1,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  zoomCompareBtn: {
+    position: 'absolute',
+    top: 52,
+    left: 16,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255, 255, 255, 0.92)',
+    borderWidth: 1,
+    borderColor: 'rgba(16, 42, 64, 0.1)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  zoomCompareBtnActive: {
+    backgroundColor: '#122F45',
+    borderColor: '#122F45',
   },
   zoomCloseBtn: {
     position: 'absolute',
@@ -591,5 +675,12 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(16, 42, 64, 0.1)',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  zoomBottomCenter: {
+    position: 'absolute',
+    bottom: 34,
+    left: 16,
+    right: 16,
+    alignItems: 'center',
   },
 });

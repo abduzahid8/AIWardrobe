@@ -399,6 +399,9 @@ export async function renderMultiGarmentOutfit(input: MultiGarmentTryOnRequest) 
       photoProcessingConsent: true,
       garments,
       numTimesteps: input.numTimesteps ?? 4,
+      ...(input.angle ? { angle: input.angle } : {}),
+      ...(input.fitIntent ? { fitIntent: input.fitIntent } : {}),
+      ...(input.tuckPolicy ? { tuckPolicy: input.tuckPolicy } : {}),
     },
     owner
   );
@@ -436,6 +439,13 @@ export function tryOnMessage(error: unknown, t?: TranslateFn): string {
         t,
         'mannequinTryOn.errors.rateLimited',
         'Too many requests. Wait a minute and try again.'
+      );
+    }
+    if (error.code === 'FRONT_RENDER_REQUIRED') {
+      return localizedFallback(
+        t,
+        'mannequinTryOn.errors.frontRenderRequired',
+        'Render the front view first before switching angles.'
       );
     }
     if (
