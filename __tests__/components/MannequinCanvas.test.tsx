@@ -14,6 +14,7 @@ jest.mock('../../store/auth', () => ({
 jest.mock('../../src/components/MediaImage', () => ({ ExpoImage: jest.requireActual('react-native').Image }));
 jest.mock('../../src/config/env', () => ({
   __esModule: true,
+  Config: { supabase: { url: 'https://storage.test' } },
   default: { api: { tryonWorkerUrl: 'https://worker.test' } },
 }));
 jest.mock('../../src/services/mannequinService', () => ({
