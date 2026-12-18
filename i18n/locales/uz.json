@@ -2624,7 +2624,33 @@
     "fitPanelTitle": "O‘tirish",
     "fitPanelEmpty": "O‘lcham bahosini ko‘rish uchun o‘lchamni tanlang.",
     "heightSourcePhoto": "Rasmdan aniqlangan",
-    "autoDerivePhoto": "Rasmdan avtomatik aniqlash"
+    "autoDerivePhoto": "Rasmdan avtomatik aniqlash",
+    "units": {
+      "cm": "sm",
+      "kg": "kg"
+    },
+    "bodyTypes": {
+      "ectomorph": "Ozgin",
+      "average": "O‘rtacha",
+      "mesomorph": "Atletik",
+      "endomorph": "Keng"
+    },
+    "proportionsTitle": "Nisbatlar",
+    "moreDetails": "Aniq o‘lchamlar",
+    "sourceShort": {
+      "apple_measure": "Apple Measure",
+      "manual": "Qo‘lda",
+      "photo_mannequin_v1": "Rasmdan"
+    },
+    "tryOnShort": "Kiyib ko‘rish",
+    "saveShort": "Saqlash",
+    "errors": {
+      "notSignedIn": "Tana profilini saqlash uchun tizimga kiring.",
+      "invalidHeight": "Bo‘y 80 dan 250 sm gacha bo‘lishi kerak.",
+      "invalidWeight": "Vazn 20 dan 300 kg gacha bo‘lishi kerak.",
+      "saveFailed": "Tana profilini saqlab bo‘lmadi.",
+      "savedLocalOnly": "Qurilmada saqlandi. Bulut bilan sinxronlash amalga oshmadi."
+    }
   },
   "homeHeader": {
     "openCalendar": "Open calendar"

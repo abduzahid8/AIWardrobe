@@ -2614,7 +2614,33 @@
     "fitPanelTitle": "Посадка",
     "fitPanelEmpty": "Выберите размер, чтобы увидеть оценку посадки.",
     "heightSourcePhoto": "Определён по фото",
-    "autoDerivePhoto": "Определить по фото"
+    "autoDerivePhoto": "Определить по фото",
+    "units": {
+      "cm": "см",
+      "kg": "кг"
+    },
+    "bodyTypes": {
+      "ectomorph": "Стройный",
+      "average": "Средний",
+      "mesomorph": "Атлет",
+      "endomorph": "Крупный"
+    },
+    "proportionsTitle": "Пропорции",
+    "moreDetails": "Точные мерки",
+    "sourceShort": {
+      "apple_measure": "Apple Measure",
+      "manual": "Вручную",
+      "photo_mannequin_v1": "По фото"
+    },
+    "tryOnShort": "Примерить",
+    "saveShort": "Сохранить",
+    "errors": {
+      "notSignedIn": "Войдите в аккаунт, чтобы сохранить профиль тела.",
+      "invalidHeight": "Рост должен быть от 80 до 250 см.",
+      "invalidWeight": "Вес должен быть от 20 до 300 кг.",
+      "saveFailed": "Не удалось сохранить профиль тела.",
+      "savedLocalOnly": "Сохранено на устройстве. Ошибка синхронизации с облаком."
+    }
   },
   "homeHeader": {
     "openCalendar": "Open calendar"

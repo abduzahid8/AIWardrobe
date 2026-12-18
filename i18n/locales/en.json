@@ -2614,7 +2614,33 @@
     "fitPanelTitle": "Fit",
     "fitPanelEmpty": "Pick a size to see the fit verdict.",
     "heightSourcePhoto": "Derived from photo",
-    "autoDerivePhoto": "Auto-Derive from Photo"
+    "autoDerivePhoto": "Auto-Derive from Photo",
+    "units": {
+      "cm": "cm",
+      "kg": "kg"
+    },
+    "bodyTypes": {
+      "ectomorph": "Slim",
+      "average": "Regular",
+      "mesomorph": "Athletic",
+      "endomorph": "Broad"
+    },
+    "proportionsTitle": "Proportions",
+    "moreDetails": "Exact measurements",
+    "sourceShort": {
+      "apple_measure": "Apple Measure",
+      "manual": "Manual",
+      "photo_mannequin_v1": "Photo"
+    },
+    "tryOnShort": "Try On",
+    "saveShort": "Save",
+    "errors": {
+      "notSignedIn": "Please sign in to save your body profile.",
+      "invalidHeight": "Height must be between 80 and 250 cm.",
+      "invalidWeight": "Weight must be between 20 and 300 kg.",
+      "saveFailed": "Could not save your body profile.",
+      "savedLocalOnly": "Saved on this device. Cloud sync failed."
+    }
   },
   "homeHeader": {
     "openCalendar": "Open calendar"
