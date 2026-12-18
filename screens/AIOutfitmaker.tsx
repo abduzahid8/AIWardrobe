@@ -584,27 +584,40 @@ const SlotCell = React.memo(function SlotCell({
             />
           )}
           {isSwapping ? <View pointerEvents="none" style={slotStyles.swappingOverlay} /> : null}
-          <View pointerEvents="none" style={slotStyles.slotBadge}>
-            {isLocked ? <Ionicons name="lock-closed" size={9} color="#0A1931" /> : null}
-            <ScaledText style={slotStyles.slotBadgeText} numberOfLines={1}>{label}</ScaledText>
-          </View>
+          {isLocked ? (
+            <View pointerEvents="none" style={slotStyles.lockBadge}>
+              <Ionicons name="lock-closed" size={10} color="#102A40" />
+            </View>
+          ) : null}
         </View>
         <View style={slotStyles.labelWrap}>
-          <View style={slotStyles.metaStack}>
-            {cleanBrand ? (
-              <ScaledText style={[slotStyles.brandEyebrow, { color: textSecondary }]} numberOfLines={1}>{cleanBrand}</ScaledText>
-            ) : null}
-            <ScaledText style={[slotStyles.name, { color: textPrimary }]} numberOfLines={2}>{displayName}</ScaledText>
-            {displayPrice ? (
-              <ScaledText style={slotStyles.price} numberOfLines={1} minScale={0.82}>
-                {displayPrice}
-              </ScaledText>
-            ) : null}
-            {showClosetPill ? (
-              <View style={slotStyles.closetPill}>
-                <Ionicons name="shirt-outline" size={11} color="#2B5CE9" />
-                <ScaledText style={slotStyles.closetPillText} numberOfLines={1} minScale={0.82}>{inClosetLabel}</ScaledText>
-              </View>
+          <ScaledText style={[slotStyles.brandTitle, { color: textPrimary }]} numberOfLines={1}>
+            {cleanBrand || displayName}
+          </ScaledText>
+          <View style={slotStyles.priceActionRow}>
+            <View style={slotStyles.priceCol}>
+              {displayPrice ? (
+                <ScaledText style={slotStyles.price} numberOfLines={1} minScale={0.82}>
+                  {displayPrice}
+                </ScaledText>
+              ) : showClosetPill ? (
+                <View style={slotStyles.closetPill}>
+                  <Ionicons name="shirt-outline" size={11} color="#122F45" />
+                  <ScaledText style={slotStyles.closetPillText} numberOfLines={1} minScale={0.82}>{inClosetLabel}</ScaledText>
+                </View>
+              ) : null}
+            </View>
+            {showBuyButton ? (
+              <TouchableOpacity
+                style={slotStyles.storeIconBtn}
+                onPress={handleBuy}
+                activeOpacity={0.8}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                accessibilityRole="link"
+                accessibilityLabel={`${buyLabel} ${displayName}`}
+              >
+                <Ionicons name="bag-handle-outline" size={14} color="#122F45" />
+              </TouchableOpacity>
             ) : null}
           </View>
         </View>
@@ -621,20 +634,7 @@ const SlotCell = React.memo(function SlotCell({
           accessibilityLabel={isSwapping ? (swappingLabel || 'Swapping…') : `${swapLabel || 'Swap'} ${label}`}
           accessibilityState={{ busy: Boolean(isSwapping), disabled: Boolean(isSwapping) }}
         >
-          <Ionicons name={isSwapping ? 'sync-outline' : 'swap-horizontal-outline'} size={15} color={isSwapping ? '#2B5CE9' : '#0A1931'} />
-        </TouchableOpacity>
-      ) : null}
-      {showBuyButton ? (
-        <TouchableOpacity
-          style={slotStyles.buyButton}
-          onPress={handleBuy}
-          activeOpacity={0.8}
-          accessibilityRole="link"
-          accessibilityLabel={`${buyLabel} ${displayName}`}
-        >
-          <Ionicons name="bag-handle-outline" size={12} color="#FFFFFF" />
-          <ScaledText style={slotStyles.buyButtonText} numberOfLines={1} minScale={0.78}>{buyLabel}</ScaledText>
-          <Ionicons name="open-outline" size={11} color="rgba(255,255,255,0.7)" />
+          <Ionicons name={isSwapping ? 'sync-outline' : 'swap-horizontal-outline'} size={15} color={isSwapping ? '#2B5CE9' : '#102A40'} />
         </TouchableOpacity>
       ) : null}
     </View>
@@ -803,13 +803,13 @@ const slotStyles = StyleSheet.create({
   },
   imageFrame: {
     width: '100%',
-    aspectRatio: 0.85,
-    backgroundColor: '#F5F4F0',
+    aspectRatio: 0.88,
+    backgroundColor: '#F7F8FA',
     padding: 0,
     position: 'relative',
     overflow: 'hidden',
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: 'rgba(15,23,42,0.08)',
+    borderBottomColor: 'rgba(16,42,64,0.08)',
   },
   image: {
     width: '100%',
@@ -823,66 +823,45 @@ const slotStyles = StyleSheet.create({
     bottom: 0,
     backgroundColor: 'rgba(255,255,255,0.52)',
   },
-  slotBadge: {
+  lockBadge: {
     position: 'absolute',
     top: 8,
     left: 8,
-    maxWidth: '62%',
-    flexDirection: 'row',
+    width: 24,
+    height: 24,
+    borderRadius: 12,
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 99,
-    backgroundColor: 'rgba(255,255,255,0.82)',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.9)',
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(15,23,42,0.10)',
-  },
-  slotBadgeText: {
-    fontSize: 9.5,
-    fontWeight: '700',
-    letterSpacing: 0.4,
-    textTransform: 'uppercase',
-    color: '#0A1931',
-    flexShrink: 1,
+    borderColor: 'rgba(16,42,64,0.12)',
   },
   labelWrap: {
-    paddingHorizontal: 11,
-    paddingTop: 10,
-    paddingBottom: 10,
-    flexGrow: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+    gap: 4,
+  },
+  brandTitle: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    letterSpacing: 0.2,
+  },
+  priceActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 6,
+    minHeight: 30,
   },
-  metaStack: {
-    gap: 2,
-  },
-  brandEyebrow: {
-    fontSize: 9.5,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-    letterSpacing: 0.6,
-  },
-  label: {
-    ...LiquidGlass2026Theme.typography.scale.labelSmall,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-    letterSpacing: 0.45,
-    fontSize: 9.5,
-  },
-  name: {
-    ...LiquidGlass2026Theme.typography.scale.bodySmall,
-    fontWeight: '600',
-    fontSize: 12.5,
-    lineHeight: 16.5,
-    minHeight: 33,
-    letterSpacing: -0.1,
+  priceCol: {
+    flex: 1,
+    justifyContent: 'center',
   },
   price: {
     ...LiquidGlass2026Theme.typography.scale.bodySmall,
-    marginTop: 3,
-    fontSize: 13.5,
+    fontSize: 14,
     fontWeight: '700',
-    color: '#0A1931',
+    color: '#102A40',
     letterSpacing: -0.2,
   },
   closetPill: {
@@ -890,36 +869,25 @@ const slotStyles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    marginTop: 4,
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 99,
-    backgroundColor: '#EEF3FF',
+    backgroundColor: '#F2F5F7',
   },
   closetPillText: {
     fontSize: 10.5,
     fontWeight: '700',
-    color: '#2B5CE9',
+    color: '#122F45',
   },
-  buyButton: {
-    flexDirection: 'row',
+  storeIconBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: '#F2F5F7',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 5,
-    marginHorizontal: 10,
-    marginTop: 2,
-    marginBottom: 10,
-    height: 34,
-    backgroundColor: '#0F1E36',
-    paddingHorizontal: 10,
-    borderRadius: 11,
-  },
-  buyButtonText: {
-    color: '#FFFFFF',
-    fontSize: 11.5,
-    fontWeight: '600',
-    letterSpacing: 0.1,
-    flexShrink: 1,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(16,42,64,0.10)',
   },
   swapBadge: {
     position: 'absolute',
@@ -3366,14 +3334,11 @@ const AIOutfitGenerator = () => {
                 </ScaledText>
               </View>
               <View style={styles.lookTitleCol}>
-                <ScaledText style={styles.lookConceptTitle} numberOfLines={2}>
+                <ScaledText style={styles.lookConceptTitle} numberOfLines={1}>
                   {outfit.concept
                     ? outfitConceptDisplayTitle(outfit.concept.id, outfit.concept.title, outfit.engineVersion)
                     : t('outfitMaker.lookNumber', { number: index + 1, defaultValue: 'Look {{number}}' })}
                 </ScaledText>
-                {directionSubtitle ? (
-                  <ScaledText style={styles.lookDirectionText} numberOfLines={1}>{directionSubtitle}</ScaledText>
-                ) : null}
               </View>
             </View>
             {outfit.weather ? (
@@ -3476,15 +3441,9 @@ const AIOutfitGenerator = () => {
                 <View style={styles.cardTotalCol}>
                   {priceText ? (
                     <>
-                      <ScaledText style={styles.priceRowLabel}>{t('outfitMaker.outfitTotal')}</ScaledText>
                       <ScaledText style={styles.priceRowValue} minScale={0.75} numberOfLines={1}>
                         {priceText}
                       </ScaledText>
-                      {showReferenceRate ? (
-                        <ScaledText style={styles.priceFootnote} numberOfLines={1} minScale={0.8}>
-                          {t('outfitMaker.referenceRate', { date: total?.referenceDate })}
-                        </ScaledText>
-                      ) : null}
                       {showAvailabilityHint ? (
                         <ScaledText style={styles.priceFootnote} numberOfLines={1} minScale={0.8}>
                           {t('outfitMaker.storeAvailabilityHint', 'Check final price & size at store')}
@@ -3586,70 +3545,6 @@ const AIOutfitGenerator = () => {
             </View>
           ) : null}
 
-          <View style={styles.actionRow}>
-            <TouchableOpacity
-              testID={`stylistCalendar-${index}`}
-              activeOpacity={0.85}
-              style={[styles.primaryAction, plannedDate ? styles.primaryActionPlanned : null]}
-              onPress={() => openCalendarForOutfit(outfit)}
-              accessibilityRole="button"
-              accessibilityLabel={plannedDate
-                ? `${t('outfitMaker.plannedShort', 'Planned')} ${formatLocalizedPlanningDate(plannedDate, i18n.language)}`
-                : planningDate
-                  ? t('outfitMaker.planForDate', {
-                      defaultValue: 'Plan for {{date}}',
-                      date: formatLocalizedPlanningDate(planningDate, i18n.language),
-                    })
-                  : t('outfitMaker.addToCalendar')}
-            >
-              {plannedDate ? null : (
-                <LinearGradient colors={[D.accent, '#4F6FF7']} style={StyleSheet.absoluteFill} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} />
-              )}
-              <Ionicons
-                name={plannedDate ? 'checkmark-circle' : 'calendar-outline'}
-                size={17}
-                color={plannedDate ? '#047857' : '#FFFFFF'}
-              />
-              <ScaledText
-                style={[styles.primaryActionText, plannedDate ? styles.primaryActionTextPlanned : null]}
-                numberOfLines={1}
-                minScale={0.7}
-              >
-                {plannedDate
-                  ? t('outfitMaker.plannedShort', 'Planned')
-                  : t('outfitMaker.calendarShort', 'Calendar')}
-              </ScaledText>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              testID={`stylistSave-${index}`}
-              activeOpacity={0.85}
-              disabled={isSaving}
-              style={[styles.secondaryAction, isSaved ? styles.secondaryActionSaved : null, isSaving ? { opacity: 0.6 } : null]}
-              onPress={() => handleSaveOutfitPress(outfit)}
-              accessibilityRole="button"
-              accessibilityState={{ selected: isSaved, disabled: isSaving }}
-              accessibilityLabel={planningDate
-                ? t('outfitMaker.saveAndConnectTrip', { defaultValue: 'Save + Connect to trip' })
-                : t('outfitMaker.saveOutfit')}
-            >
-              <Ionicons
-                name={isSaved ? 'bookmark' : 'bookmark-outline'}
-                size={17}
-                color={isSaved ? '#2B5CE9' : '#0A1931'}
-              />
-              <ScaledText
-                style={[styles.secondaryActionText, isSaved ? styles.secondaryActionTextSaved : null]}
-                numberOfLines={1}
-                minScale={0.7}
-              >
-                {isSaved
-                  ? t('outfitMaker.savedShort', 'Saved')
-                  : t('outfitMaker.saveShort', 'Save')}
-              </ScaledText>
-            </TouchableOpacity>
-          </View>
-
           <TouchableOpacity
             testID={`stylistMannequinTryOn-${index}`}
             activeOpacity={0.85}
@@ -3694,11 +3589,72 @@ const AIOutfitGenerator = () => {
               });
             }}
           >
-            <Ionicons name="body-outline" size={17} color="#173A65" />
+            <Ionicons name="body-outline" size={18} color="#FFFFFF" />
             <ScaledText style={styles.mannequinTryOnActionText} minScale={0.7}>
               {t('outfitMaker.tryOnMannequin', { defaultValue: 'Try on mannequin' })}
             </ScaledText>
           </TouchableOpacity>
+
+          <View style={styles.actionRow}>
+            <TouchableOpacity
+              testID={`stylistCalendar-${index}`}
+              activeOpacity={0.85}
+              style={[styles.primaryAction, plannedDate ? styles.primaryActionPlanned : null]}
+              onPress={() => openCalendarForOutfit(outfit)}
+              accessibilityRole="button"
+              accessibilityLabel={plannedDate
+                ? `${t('outfitMaker.plannedShort', 'Planned')} ${formatLocalizedPlanningDate(plannedDate, i18n.language)}`
+                : planningDate
+                  ? t('outfitMaker.planForDate', {
+                      defaultValue: 'Plan for {{date}}',
+                      date: formatLocalizedPlanningDate(planningDate, i18n.language),
+                    })
+                  : t('outfitMaker.addToCalendar')}
+            >
+              <Ionicons
+                name={plannedDate ? 'checkmark-circle' : 'calendar-outline'}
+                size={16}
+                color={plannedDate ? '#047857' : '#102A40'}
+              />
+              <ScaledText
+                style={[styles.primaryActionText, plannedDate ? styles.primaryActionTextPlanned : null]}
+                numberOfLines={1}
+                minScale={0.7}
+              >
+                {plannedDate
+                  ? t('outfitMaker.plannedShort', 'Planned')
+                  : t('outfitMaker.calendarShort', 'Calendar')}
+              </ScaledText>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              testID={`stylistSave-${index}`}
+              activeOpacity={0.85}
+              disabled={isSaving}
+              style={[styles.secondaryAction, isSaved ? styles.secondaryActionSaved : null, isSaving ? { opacity: 0.6 } : null]}
+              onPress={() => handleSaveOutfitPress(outfit)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: isSaved, disabled: isSaving }}
+              accessibilityLabel={planningDate
+                ? t('outfitMaker.saveAndConnectTrip', { defaultValue: 'Save + Connect to trip' })
+                : t('outfitMaker.saveOutfit')}
+            >
+              <Ionicons
+                name={isSaved ? 'bookmark' : 'bookmark-outline'}
+                size={16}
+                color={isSaved ? '#122F45' : '#102A40'}
+              />
+              <ScaledText
+                style={[styles.secondaryActionText, isSaved ? styles.secondaryActionTextSaved : null]}
+                numberOfLines={1}
+                minScale={0.7}
+              >
+                {isSaved
+                  ? t('outfitMaker.savedShort', 'Saved')
+                  : t('outfitMaker.saveShort', 'Save')}
+              </ScaledText>
+            </TouchableOpacity>
+          </View>
         </View>
       );
     };
@@ -3750,9 +3706,8 @@ const AIOutfitGenerator = () => {
             </View>
           )}
 
-          <View testID="aiResultsContext" style={styles.contextStrip}>
-            <ScaledText style={styles.contextText} numberOfLines={2}>{resultsContextLine}</ScaledText>
-            {resultBudget && (
+          {resultBudget && (
+            <View testID="aiResultsContext" style={styles.contextStrip}>
               <View testID="activeBudgetStatus" style={styles.budgetPillWrap}>
                 <View
                   style={styles.budgetPill}
@@ -3767,8 +3722,8 @@ const AIOutfitGenerator = () => {
                   </ScaledText>
                 </View>
               </View>
-            )}
-          </View>
+            </View>
+          )}
 
           <ScrollView
             testID="stylistResultsScroll"
@@ -5159,13 +5114,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 8,
-    backgroundColor: '#EEF3FF',
+    backgroundColor: '#F2F5F7',
     flexShrink: 0,
   },
   lookIndexBadgeText: {
     fontSize: 11.5,
     fontWeight: '800',
-    color: '#2B5CE9',
+    color: '#102A40',
     letterSpacing: 0.4,
   },
   budgetPillWrap: {
@@ -5237,58 +5192,58 @@ const styles = StyleSheet.create({
   actionRow: {
     flexDirection: 'row',
     gap: 10,
-    marginTop: 14,
+    marginTop: 10,
   },
   primaryAction: {
     flex: 1,
-    height: 44,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 7,
-    paddingHorizontal: 14,
-    borderRadius: 14,
-    overflow: 'hidden',
-  },
-  primaryActionText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 13.5,
-  },
-  secondaryAction: {
-    flex: 1,
-    height: 44,
+    height: 42,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
     paddingHorizontal: 12,
-    borderRadius: 14,
-    backgroundColor: '#F8FAFC',
+    borderRadius: 13,
+    backgroundColor: '#F2F5F7',
     borderWidth: 1,
-    borderColor: 'rgba(15,23,42,0.12)',
+    borderColor: 'rgba(16,42,64,0.08)',
   },
-  secondaryActionText: {
-    color: '#0A1931',
-    fontSize: 13.5,
+  primaryActionText: {
+    color: '#102A40',
     fontWeight: '600',
+    fontSize: 13,
   },
-  mannequinTryOnAction: {
-    marginTop: 10,
+  secondaryAction: {
+    flex: 1,
     height: 42,
-    borderRadius: 14,
-    backgroundColor: '#EEF4FF',
-    borderWidth: 1,
-    borderColor: 'rgba(23,58,101,0.16)',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 7,
-    paddingHorizontal: 14,
+    gap: 6,
+    paddingHorizontal: 12,
+    borderRadius: 13,
+    backgroundColor: '#F2F5F7',
+    borderWidth: 1,
+    borderColor: 'rgba(16,42,64,0.08)',
+  },
+  secondaryActionText: {
+    color: '#102A40',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  mannequinTryOnAction: {
+    marginTop: 14,
+    height: 48,
+    borderRadius: 15,
+    backgroundColor: '#122F45',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
   },
   mannequinTryOnActionText: {
-    color: '#173A65',
-    fontSize: 13.5,
+    color: '#FFFFFF',
+    fontSize: 14.5,
     fontWeight: '700',
   },
 
@@ -6314,9 +6269,9 @@ const styles = StyleSheet.create({
     color: '#92400E',
   },
   priceFootnote: {
-    fontSize: 10.5,
-    color: '#64748B',
-    marginTop: 1,
+    fontSize: 11,
+    color: '#94A3B8',
+    marginTop: 2,
   },
   swapShoesCta: {
     alignSelf: 'flex-start',
@@ -6343,11 +6298,11 @@ const styles = StyleSheet.create({
     color: '#047857',
   },
   secondaryActionSaved: {
-    backgroundColor: '#EEF3FF',
-    borderColor: 'rgba(43,92,233,0.30)',
+    backgroundColor: '#E6EEF4',
+    borderColor: 'rgba(18,47,69,0.28)',
   },
   secondaryActionTextSaved: {
-    color: '#2B5CE9',
+    color: '#122F45',
   },
   resultsFooter: {
     flexDirection: 'row',

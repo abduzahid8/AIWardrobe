@@ -85,12 +85,6 @@ export const OutfitStylistNotes: React.FC<OutfitStylistNotesProps> = ({
         />
       </TouchableOpacity>
 
-      {!expanded && cleanSummary ? (
-        <ScaledText style={styles.summaryPreview} numberOfLines={2}>
-          {cleanSummary}
-        </ScaledText>
-      ) : null}
-
       {expanded ? (
         <View style={styles.expandedBody}>
           {cleanSummary ? (
@@ -127,11 +121,12 @@ export const OutfitStylistNotes: React.FC<OutfitStylistNotesProps> = ({
 
 const styles = StyleSheet.create({
   container: {
-    backgroundColor: '#F6F8FC',
+    backgroundColor: '#F7F9FA',
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: 'rgba(15, 23, 42, 0.06)',
-    padding: 11,
+    borderColor: 'rgba(16, 42, 64, 0.06)',
+    paddingVertical: 10,
+    paddingHorizontal: 12,
     gap: 8,
   },
   header: {
@@ -148,8 +143,8 @@ const styles = StyleSheet.create({
   },
   headerTitle: {
     fontSize: 13,
-    fontWeight: '700',
-    color: '#0A1931',
+    fontWeight: '600',
+    color: '#102A40',
   },
   summaryPreview: {
     fontSize: 13,
