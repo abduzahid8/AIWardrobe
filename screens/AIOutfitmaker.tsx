@@ -593,8 +593,20 @@ const SlotCell = React.memo(function SlotCell({
           {isSwapping ? <View pointerEvents="none" style={slotStyles.swappingOverlay} /> : null}
           {isLocked ? (
             <View pointerEvents="none" style={slotStyles.lockBadge}>
-              <Ionicons name="lock-closed" size={10} color="#102A40" />
+              <Ionicons name="lock-closed" size={10} color="#111111" />
             </View>
+          ) : null}
+          {showBuyButton ? (
+            <TouchableOpacity
+              style={slotStyles.storeIconBtn}
+              onPress={handleBuy}
+              activeOpacity={0.82}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityRole="link"
+              accessibilityLabel={`${buyLabel} ${displayName}`}
+            >
+              <Ionicons name="bag-handle-outline" size={14} color="#111111" />
+            </TouchableOpacity>
           ) : null}
         </View>
         <View style={slotStyles.specDock}>
@@ -608,23 +620,11 @@ const SlotCell = React.memo(function SlotCell({
               </ScaledText>
             ) : showClosetPill ? (
               <View style={slotStyles.closetPill}>
-                <Ionicons name="shirt-outline" size={11} color="#122F45" />
+                <Ionicons name="shirt-outline" size={11} color="#111111" />
                 <ScaledText style={slotStyles.closetPillText} numberOfLines={1} minScale={0.82}>{inClosetLabel}</ScaledText>
               </View>
             ) : null}
           </View>
-          {showBuyButton ? (
-            <TouchableOpacity
-              style={slotStyles.storeIconBtn}
-              onPress={handleBuy}
-              activeOpacity={0.82}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              accessibilityRole="link"
-              accessibilityLabel={`${buyLabel} ${displayName}`}
-            >
-              <Ionicons name="bag-handle-outline" size={13} color="#FFFFFF" />
-            </TouchableOpacity>
-          ) : null}
         </View>
       </TouchableOpacity>
       {/* NOTE FOR AI AGENTS: Swap UI is currently hidden via ENABLE_LOOK_ITEM_SWAP_UI = false (not currently used). Keep code intact. */}
@@ -785,21 +785,11 @@ const slotStyles = StyleSheet.create({
     flexWrap: 'wrap',
     justifyContent: 'space-between',
     marginBottom: 14,
-    rowGap: 12,
+    rowGap: 16,
     width: '100%',
   },
   cell: {
     width: '48.2%',
-    borderRadius: 24,
-    backgroundColor: '#FFFFFF',
-    padding: 6,
-    borderWidth: 1,
-    borderColor: 'rgba(16,42,64,0.08)',
-    shadowColor: '#0F2537',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.06,
-    shadowRadius: 16,
-    elevation: 3,
   },
   cellFullWidth: {
     width: '100%',
@@ -809,12 +799,14 @@ const slotStyles = StyleSheet.create({
   },
   imageFrame: {
     width: '100%',
-    aspectRatio: 0.88,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 18,
-    padding: 8,
+    aspectRatio: 0.85,
+    backgroundColor: '#F6F5F2',
+    borderRadius: 16,
+    padding: 10,
     position: 'relative',
     overflow: 'hidden',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(17,17,17,0.05)',
   },
   image: {
     width: '100%',
@@ -842,17 +834,11 @@ const slotStyles = StyleSheet.create({
     borderColor: 'rgba(16,42,64,0.12)',
   },
   specDock: {
-    marginTop: 6,
-    backgroundColor: '#F4F7FA',
-    borderRadius: 15,
-    paddingHorizontal: 8,
-    paddingVertical: 8,
+    marginTop: 8,
+    paddingHorizontal: 2,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 5,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(16,42,64,0.06)',
   },
   specTextCol: {
     flex: 1,
@@ -860,44 +846,49 @@ const slotStyles = StyleSheet.create({
     justifyContent: 'center',
   },
   brandTitle: {
-    fontSize: 9.5,
-    fontWeight: '700',
+    fontSize: 10,
+    fontWeight: '600',
     textTransform: 'uppercase',
-    letterSpacing: 0.45,
-    color: '#64748B',
+    letterSpacing: 0.75,
+    color: '#71717A',
   },
   price: {
     ...LiquidGlass2026Theme.typography.scale.bodySmall,
-    fontSize: 12.5,
-    fontWeight: '800',
-    color: '#102A40',
-    letterSpacing: -0.3,
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#111111',
+    letterSpacing: -0.25,
   },
   closetPill: {
     alignSelf: 'flex-start',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 99,
-    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+    backgroundColor: '#F5F5F4',
   },
   closetPillText: {
     fontSize: 10.5,
-    fontWeight: '700',
-    color: '#122F45',
+    fontWeight: '600',
+    color: '#111111',
   },
   storeIconBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: '#122F45',
+    position: 'absolute',
+    bottom: 8,
+    right: 8,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: 'rgba(255,255,255,0.94)',
+    borderWidth: 1,
+    borderColor: 'rgba(17,17,17,0.08)',
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#122F45',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.16,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
     shadowRadius: 6,
     elevation: 2,
   },
@@ -1461,7 +1452,7 @@ const AIOutfitGenerator = () => {
   const [lastEngineDetail, setLastEngineDetail] = useState<string | null>(null);
   // Dev-only: real failure code of the last failed generation.
   const [lastFailureCode, setLastFailureCode] = useState<string | null>(null);
-  const displayRates = useUzsDisplayRates();
+  const displayRates = useUzsDisplayRates(true, outfits.length > 0 ? outfits[0]?.id ?? outfits.length : 0);
   const [userPrompt, setUserPrompt] = useState('');
   const [budgetAmount, setBudgetAmount] = useState('');
   const [budgetCurrency, setBudgetCurrency] = useState<'UZS' | 'USD' | 'EUR' | 'GBP'>('UZS');
@@ -3305,14 +3296,9 @@ const AIOutfitGenerator = () => {
       const budgetWarn = swapBudgetWarnByLook[outfit.id];
 
       const total = outfitTotalDisplay(outfit.items as any[], liveShopMapped, displayRates, resultBudget);
-      const mixedSubtotals = !total && mixedCurrencyPriced(outfit.items as any[], liveShopMapped)
-        ? outfitCurrencySubtotals(outfit.items as any[], liveShopMapped)
-        : [];
-      const priceText = total
-        ? total.label
-        : mixedSubtotals.length >= 2
-          ? mixedSubtotals.map(({ currency, price }) => formatMoney(price, currency)).join(' + ')
-          : null;
+      const priceText = total?.label
+        ? total.label.replace(/^≈(?=\S)/, '≈ ')
+        : null;
       const showReferenceRate = Boolean(total?.converted && total.referenceDate);
       const showAvailabilityHint = hasAnyOfferCaveat(outfit.items as any[]);
       const showFeedback = canRecordLookFeedback(outfit);
@@ -3363,7 +3349,7 @@ const AIOutfitGenerator = () => {
                 </ScaledText>
               </View>
               <View style={styles.lookTitleCol}>
-                <ScaledText style={styles.lookConceptTitle} numberOfLines={1}>
+                <ScaledText style={styles.lookConceptTitle} numberOfLines={2}>
                   {outfit.concept
                     ? outfitConceptDisplayTitle(outfit.concept.id, outfit.concept.title, outfit.engineVersion)
                     : t('outfitMaker.lookNumber', { number: index + 1, defaultValue: 'Look {{number}}' })}
@@ -3372,7 +3358,7 @@ const AIOutfitGenerator = () => {
             </View>
             {outfit.weather ? (
               <View style={styles.weatherChip}>
-                <Ionicons name="cloud-outline" size={13} color={D.textSecondary} />
+                <Ionicons name="cloud-outline" size={12} color="#52525B" />
                 <ScaledText style={styles.weatherChipText}>{outfit.weather.temp}°C</ScaledText>
               </View>
             ) : null}
@@ -3464,7 +3450,7 @@ const AIOutfitGenerator = () => {
             onToggle={() => setExpandedNoteIds((prev) => ({ ...prev, [outfit.id]: !prev[outfit.id] }))}
           />
 
-          {priceText || showFeedback ? (
+          {priceText || showAvailabilityHint || showFeedback ? (
             <View style={styles.cardMetaSection}>
               <View style={styles.cardMetaRow}>
                 <View style={styles.cardTotalCol}>
@@ -3479,6 +3465,10 @@ const AIOutfitGenerator = () => {
                         </ScaledText>
                       ) : null}
                     </>
+                  ) : showAvailabilityHint ? (
+                    <ScaledText style={styles.priceFootnoteOnly} numberOfLines={1} minScale={0.8}>
+                      {t('outfitMaker.storeAvailabilityHint', 'Check final price & size at store')}
+                    </ScaledText>
                   ) : null}
                 </View>
                 {showFeedback ? (
@@ -3512,11 +3502,11 @@ const AIOutfitGenerator = () => {
                                 ? (isSelected ? 'thumbs-up' : 'thumbs-up-outline')
                                 : (isSelected ? 'thumbs-down' : 'thumbs-down-outline')
                             }
-                            size={18}
+                            size={16}
                             color={
                               isSelected
-                                ? (rating === 1 ? '#059669' : '#0A1931')
-                                : D.textSecondary
+                                ? (rating === 1 ? '#059669' : '#FFFFFF')
+                                : '#52525B'
                             }
                           />
                         </TouchableOpacity>
@@ -3574,61 +3564,61 @@ const AIOutfitGenerator = () => {
             </View>
           ) : null}
 
-          <TouchableOpacity
-            testID={`stylistMannequinTryOn-${index}`}
-            activeOpacity={0.85}
-            style={styles.mannequinTryOnAction}
-            accessibilityRole="button"
-            onPress={() => {
-              const macroToSlot = {
-                outerwear: 'layer',
-                top: 'top',
-                bottom: 'bottom',
-                shoes: 'shoes',
-                dress: 'dress',
-                accessory: 'accessory',
-              } as const;
-              navigation.navigate('MannequinTryOn', {
-                initialItems: outfit.items.map((item, idx) => {
-                  const rawMacro = String(item.macroCategory || item.type || '').trim().toLowerCase();
-                  const macro =
-                    rawMacro === 'accessory' || rawMacro === 'dress'
-                      ? rawMacro
-                      : canonicalizeMacroCategory(item.macroCategory || item.type || '');
-                  const slot = macroToSlot[macro as keyof typeof macroToSlot];
-                  const imageUrl =
-                    typeof (item as any).imageUrl === 'string' && (item as any).imageUrl
-                      ? (item as any).imageUrl
-                      : typeof item.image === 'string'
-                        ? item.image
-                        : undefined;
-                  return {
-                    id: item.id ? String(item.id) : `stylist-${index}-${idx}`,
-                    name: item.name,
-                    brand: item.brand,
-                    category: item.category,
-                    macroCategory: item.macroCategory,
-                    type: item.type,
-                    image: item.image,
-                    imageUrl,
-                    ...(slot ? { slot } : {}),
-                  };
-                }),
-                sourceScreen: 'AIOutfit',
-              });
-            }}
-          >
-            <Ionicons name="body-outline" size={18} color="#FFFFFF" />
-            <ScaledText style={styles.mannequinTryOnActionText} minScale={0.7}>
-              {t('outfitMaker.tryOnMannequin', { defaultValue: 'Try on mannequin' })}
-            </ScaledText>
-          </TouchableOpacity>
+          <View style={styles.cardActionDock}>
+            <TouchableOpacity
+              testID={`stylistMannequinTryOn-${index}`}
+              activeOpacity={0.85}
+              style={styles.mannequinTryOnAction}
+              accessibilityRole="button"
+              onPress={() => {
+                const macroToSlot = {
+                  outerwear: 'layer',
+                  top: 'top',
+                  bottom: 'bottom',
+                  shoes: 'shoes',
+                  dress: 'dress',
+                  accessory: 'accessory',
+                } as const;
+                navigation.navigate('MannequinTryOn', {
+                  initialItems: outfit.items.map((item, idx) => {
+                    const rawMacro = String(item.macroCategory || item.type || '').trim().toLowerCase();
+                    const macro =
+                      rawMacro === 'accessory' || rawMacro === 'dress'
+                        ? rawMacro
+                        : canonicalizeMacroCategory(item.macroCategory || item.type || '');
+                    const slot = macroToSlot[macro as keyof typeof macroToSlot];
+                    const imageUrl =
+                      typeof (item as any).imageUrl === 'string' && (item as any).imageUrl
+                        ? (item as any).imageUrl
+                        : typeof item.image === 'string'
+                          ? item.image
+                          : undefined;
+                    return {
+                      id: item.id ? String(item.id) : `stylist-${index}-${idx}`,
+                      name: item.name,
+                      brand: item.brand,
+                      category: item.category,
+                      macroCategory: item.macroCategory,
+                      type: item.type,
+                      image: item.image,
+                      imageUrl,
+                      ...(slot ? { slot } : {}),
+                    };
+                  }),
+                  sourceScreen: 'AIOutfit',
+                });
+              }}
+            >
+              <Ionicons name="body-outline" size={17} color="#FFFFFF" />
+              <ScaledText style={styles.mannequinTryOnActionText} numberOfLines={1} minScale={0.7}>
+                {t('outfitMaker.tryOnMannequin', { defaultValue: 'Try on mannequin' })}
+              </ScaledText>
+            </TouchableOpacity>
 
-          <View style={styles.actionRow}>
             <TouchableOpacity
               testID={`stylistCalendar-${index}`}
-              activeOpacity={0.85}
-              style={[styles.primaryAction, plannedDate ? styles.primaryActionPlanned : null]}
+              activeOpacity={0.82}
+              style={[styles.iconActionBtn, plannedDate ? styles.iconActionPlanned : null]}
               onPress={() => openCalendarForOutfit(outfit)}
               accessibilityRole="button"
               accessibilityLabel={plannedDate
@@ -3642,25 +3632,16 @@ const AIOutfitGenerator = () => {
             >
               <Ionicons
                 name={plannedDate ? 'checkmark-circle' : 'calendar-outline'}
-                size={16}
-                color={plannedDate ? '#047857' : '#102A40'}
+                size={19}
+                color={plannedDate ? '#047857' : '#111111'}
               />
-              <ScaledText
-                style={[styles.primaryActionText, plannedDate ? styles.primaryActionTextPlanned : null]}
-                numberOfLines={1}
-                minScale={0.7}
-              >
-                {plannedDate
-                  ? t('outfitMaker.plannedShort', 'Planned')
-                  : t('outfitMaker.calendarShort', 'Calendar')}
-              </ScaledText>
             </TouchableOpacity>
 
             <TouchableOpacity
               testID={`stylistSave-${index}`}
-              activeOpacity={0.85}
+              activeOpacity={0.82}
               disabled={isSaving}
-              style={[styles.secondaryAction, isSaved ? styles.secondaryActionSaved : null, isSaving ? { opacity: 0.6 } : null]}
+              style={[styles.iconActionBtn, isSaved ? styles.iconActionSaved : null, isSaving ? { opacity: 0.6 } : null]}
               onPress={() => handleSaveOutfitPress(outfit)}
               accessibilityRole="button"
               accessibilityState={{ selected: isSaved, disabled: isSaving }}
@@ -3670,18 +3651,9 @@ const AIOutfitGenerator = () => {
             >
               <Ionicons
                 name={isSaved ? 'bookmark' : 'bookmark-outline'}
-                size={16}
-                color={isSaved ? '#122F45' : '#102A40'}
+                size={19}
+                color={isSaved ? '#FFFFFF' : '#111111'}
               />
-              <ScaledText
-                style={[styles.secondaryActionText, isSaved ? styles.secondaryActionTextSaved : null]}
-                numberOfLines={1}
-                minScale={0.7}
-              >
-                {isSaved
-                  ? t('outfitMaker.savedShort', 'Saved')
-                  : t('outfitMaker.saveShort', 'Save')}
-              </ScaledText>
             </TouchableOpacity>
           </View>
         </View>
@@ -3692,11 +3664,7 @@ const AIOutfitGenerator = () => {
     const inspectedOutfit = inspected ? outfits.find((look) => look.id === inspected.outfitId) : undefined;
 
     return (
-      <View style={styles.container}>
-        <LinearGradient colors={D.heroGradient} style={StyleSheet.absoluteFill} />
-        <View style={[styles.orbTop, { backgroundColor: 'rgba(43,92,233,0.06)', top: insets.top + 40 }]} />
-        <View style={[styles.orbBottom, { backgroundColor: 'rgba(236,72,153,0.05)' }]} />
-
+      <View style={[styles.container, styles.resultsCanvas]}>
         <SafeAreaView style={{ flex: 1 }} edges={['top', 'left', 'right']}>
           <View style={[styles.header, styles.resultsHeader]}>
             <TouchableOpacity
@@ -3706,9 +3674,16 @@ const AIOutfitGenerator = () => {
               accessibilityLabel={t('common.back')}
               accessibilityRole="button"
             >
-              <Ionicons name="chevron-back" size={22} color="#0A1931" />
+              <Ionicons name="chevron-back" size={22} color="#111111" />
             </TouchableOpacity>
-            <ScaledText style={styles.headerTitle}>{t('outfitMaker.yourOutfits')}</ScaledText>
+            <View style={styles.resultsHeaderTitleGroup}>
+              <ScaledText style={styles.resultsHeaderTitle}>{t('outfitMaker.yourOutfits')}</ScaledText>
+              {resultsContextLine ? (
+                <ScaledText style={styles.resultsHeaderSubtitle} numberOfLines={1} minScale={0.8}>
+                  {resultsContextLine}
+                </ScaledText>
+              ) : null}
+            </View>
             <View style={styles.headerRight} />
           </View>
 
@@ -5116,41 +5091,41 @@ const styles = StyleSheet.create({
   },
   lookCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 26,
-    padding: 16,
+    borderRadius: 24,
+    padding: 18,
     borderWidth: 1,
-    borderColor: 'rgba(15,23,42,0.06)',
-    shadowColor: '#0A1931',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.06,
-    shadowRadius: 18,
-    elevation: 4,
+    borderColor: 'rgba(17,17,17,0.06)',
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.045,
+    shadowRadius: 16,
+    elevation: 2,
   },
   lookCardHeader: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
-    marginBottom: 12,
+    marginBottom: 14,
   },
   lookTitleGroup: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 9,
+    gap: 10,
   },
   lookIndexBadge: {
     paddingHorizontal: 8,
     paddingVertical: 4,
-    borderRadius: 8,
-    backgroundColor: '#F2F5F7',
+    borderRadius: 7,
+    backgroundColor: '#111111',
     flexShrink: 0,
   },
   lookIndexBadgeText: {
-    fontSize: 11.5,
-    fontWeight: '800',
-    color: '#102A40',
-    letterSpacing: 0.4,
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    letterSpacing: 0.6,
   },
   budgetPillWrap: {
     marginTop: 6,
@@ -5163,37 +5138,35 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 5,
     borderRadius: 99,
-    backgroundColor: 'rgba(255,255,255,0.88)',
+    backgroundColor: 'rgba(255,255,255,0.92)',
     borderWidth: 1,
-    borderColor: 'rgba(43,92,233,0.16)',
+    borderColor: 'rgba(17,17,17,0.12)',
   },
   budgetPillText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#0A1931',
+    color: '#111111',
   },
   weatherChip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#F4F7FB',
+    backgroundColor: '#F5F5F4',
     paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: LiquidGlass2026Theme.radius.pill,
-    borderWidth: 1,
-    borderColor: 'rgba(15,23,42,0.07)',
+    paddingVertical: 4,
+    borderRadius: 99,
     flexShrink: 0,
   },
   weatherChipText: {
     fontSize: 11.5,
-    color: LiquidGlass2026Theme.colors.text.secondary,
+    color: '#52525B',
     fontWeight: '600',
   },
   cardMetaSection: {
-    marginTop: 2,
-    paddingTop: 10,
+    marginTop: 10,
+    paddingTop: 12,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: 'rgba(15,23,42,0.08)',
+    borderTopColor: 'rgba(17,17,17,0.08)',
   },
   cardMetaRow: {
     flexDirection: 'row',
@@ -5208,62 +5181,45 @@ const styles = StyleSheet.create({
   priceRowLabel: {
     fontSize: 11,
     fontWeight: '600',
-    color: LiquidGlass2026Theme.colors.text.secondary,
+    color: '#71717A',
     textTransform: 'uppercase',
     letterSpacing: 0.4,
   },
   priceRowValue: {
-    fontSize: 16,
-    color: '#0A1931',
+    fontSize: 18,
+    color: '#111111',
     fontWeight: '700',
-    letterSpacing: -0.2,
+    letterSpacing: -0.35,
   },
-  actionRow: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 10,
-  },
-  primaryAction: {
-    flex: 1,
-    height: 42,
+  cardActionDock: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    borderRadius: 13,
-    backgroundColor: '#F2F5F7',
+    gap: 8,
+    marginTop: 14,
+  },
+  iconActionBtn: {
+    width: 48,
+    height: 48,
+    borderRadius: 14,
+    backgroundColor: '#F5F5F4',
     borderWidth: 1,
-    borderColor: 'rgba(16,42,64,0.08)',
-  },
-  primaryActionText: {
-    color: '#102A40',
-    fontWeight: '600',
-    fontSize: 13,
-  },
-  secondaryAction: {
-    flex: 1,
-    height: 42,
-    flexDirection: 'row',
+    borderColor: 'rgba(17,17,17,0.08)',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    borderRadius: 13,
-    backgroundColor: '#F2F5F7',
-    borderWidth: 1,
-    borderColor: 'rgba(16,42,64,0.08)',
   },
-  secondaryActionText: {
-    color: '#102A40',
-    fontSize: 13,
-    fontWeight: '600',
+  iconActionPlanned: {
+    backgroundColor: '#ECFDF5',
+    borderColor: 'rgba(5,150,105,0.30)',
+  },
+  iconActionSaved: {
+    backgroundColor: '#111111',
+    borderColor: '#111111',
   },
   mannequinTryOnAction: {
-    marginTop: 14,
+    flex: 1,
     height: 48,
-    borderRadius: 15,
-    backgroundColor: '#122F45',
+    borderRadius: 14,
+    backgroundColor: '#111111',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -5272,8 +5228,9 @@ const styles = StyleSheet.create({
   },
   mannequinTryOnActionText: {
     color: '#FFFFFF',
-    fontSize: 14.5,
-    fontWeight: '700',
+    fontSize: 14,
+    fontWeight: '600',
+    letterSpacing: -0.15,
   },
 
   // ── Calendar Modal Styles ──────────────────────────────────────
@@ -6082,8 +6039,28 @@ const styles = StyleSheet.create({
     color: '#FFF',
     letterSpacing: -0.2,
   },
+  resultsCanvas: {
+    backgroundColor: '#F6F6F4',
+  },
   resultsHeader: {
     paddingVertical: 6,
+  },
+  resultsHeaderTitleGroup: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 1,
+  },
+  resultsHeaderTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    letterSpacing: -0.3,
+    color: '#111111',
+  },
+  resultsHeaderSubtitle: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: '#71717A',
   },
   devPillWrap: {
     paddingHorizontal: 20,
@@ -6128,16 +6105,16 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(10,25,49,0.08)',
   },
   lookConceptTitle: {
-    fontSize: 18,
-    lineHeight: 23,
+    fontSize: 19,
+    lineHeight: 24,
     fontWeight: '700',
-    letterSpacing: -0.3,
-    color: '#0A1931',
+    letterSpacing: -0.45,
+    color: '#111111',
   },
   feedbackThumbGroup: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 7,
   },
   feedbackThumbBtn: {
     width: 36,
@@ -6145,26 +6122,26 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(10,25,49,0.04)',
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: 'transparent',
+    borderColor: 'rgba(17,17,17,0.10)',
   },
   feedbackThumbLikeActive: {
-    backgroundColor: 'rgba(16,185,129,0.12)',
-    borderColor: 'rgba(16,185,129,0.34)',
+    backgroundColor: '#ECFDF5',
+    borderColor: 'rgba(5,150,105,0.34)',
   },
   feedbackThumbDislikeActive: {
-    backgroundColor: 'rgba(10,25,49,0.10)',
-    borderColor: 'rgba(10,25,49,0.22)',
+    backgroundColor: '#111111',
+    borderColor: '#111111',
   },
   feedbackChipsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 6,
-    marginTop: 9,
-    paddingTop: 9,
+    marginTop: 10,
+    paddingTop: 10,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: 'rgba(10,25,49,0.10)',
+    borderTopColor: 'rgba(17,17,17,0.08)',
   },
   feedbackChip: {
     paddingHorizontal: 11,
@@ -6172,16 +6149,16 @@ const styles = StyleSheet.create({
     borderRadius: 99,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: 'rgba(10,25,49,0.14)',
+    borderColor: 'rgba(17,17,17,0.12)',
   },
   feedbackChipSelected: {
-    backgroundColor: '#0A1931',
-    borderColor: '#0A1931',
+    backgroundColor: '#111111',
+    borderColor: '#111111',
   },
   feedbackChipText: {
     fontSize: 11.5,
     fontWeight: '600',
-    color: '#173A65',
+    color: '#111111',
   },
   feedbackChipTextSelected: {
     color: '#FFFFFF',
@@ -6299,8 +6276,13 @@ const styles = StyleSheet.create({
   },
   priceFootnote: {
     fontSize: 11,
-    color: '#94A3B8',
+    color: '#8E8E93',
     marginTop: 2,
+  },
+  priceFootnoteOnly: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: '#71717A',
   },
   swapShoesCta: {
     alignSelf: 'flex-start',
@@ -6311,27 +6293,12 @@ const styles = StyleSheet.create({
     height: 36,
     paddingHorizontal: 14,
     borderRadius: 12,
-    backgroundColor: '#0F1E36',
+    backgroundColor: '#111111',
   },
   swapShoesCtaText: {
     color: '#FFFFFF',
     fontSize: 12.5,
     fontWeight: '700',
-  },
-  primaryActionPlanned: {
-    backgroundColor: '#ECFDF5',
-    borderWidth: 1,
-    borderColor: 'rgba(5,150,105,0.30)',
-  },
-  primaryActionTextPlanned: {
-    color: '#047857',
-  },
-  secondaryActionSaved: {
-    backgroundColor: '#E6EEF4',
-    borderColor: 'rgba(18,47,69,0.28)',
-  },
-  secondaryActionTextSaved: {
-    color: '#122F45',
   },
   resultsFooter: {
     flexDirection: 'row',
@@ -6340,35 +6307,35 @@ const styles = StyleSheet.create({
   },
   footerPrimary: {
     flex: 1,
-    height: 46,
+    height: 48,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 7,
     paddingHorizontal: 12,
-    borderRadius: 15,
-    backgroundColor: '#0F1E36',
+    borderRadius: 14,
+    backgroundColor: '#111111',
   },
   footerPrimaryText: {
     color: '#FFFFFF',
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: '600',
   },
   footerSecondary: {
     flex: 1,
-    height: 46,
+    height: 48,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 7,
     paddingHorizontal: 12,
-    borderRadius: 15,
+    borderRadius: 14,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: 'rgba(15,23,42,0.12)',
+    borderColor: 'rgba(17,17,17,0.12)',
   },
   footerSecondaryText: {
-    color: '#0A1931',
+    color: '#111111',
     fontSize: 14,
     fontWeight: '600',
   },

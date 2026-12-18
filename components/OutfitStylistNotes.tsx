@@ -73,15 +73,15 @@ export const OutfitStylistNotes: React.FC<OutfitStylistNotesProps> = ({
         accessibilityLabel={t('outfitMaker.stylistNotesToggle', 'Why this works')}
       >
         <View style={styles.headerLeft}>
-          <Ionicons name="sparkles-outline" size={15} color="#173A65" />
+          <Ionicons name="sparkles-outline" size={14} color="#111111" />
           <ScaledText style={styles.headerTitle}>
             {t('outfitMaker.stylistNotesToggle', 'Why this works')}
           </ScaledText>
         </View>
         <Ionicons
           name={expanded ? 'chevron-up' : 'chevron-down'}
-          size={16}
-          color="#475569"
+          size={15}
+          color="#71717A"
         />
       </TouchableOpacity>
 
@@ -121,13 +121,11 @@ export const OutfitStylistNotes: React.FC<OutfitStylistNotesProps> = ({
 
 const styles = StyleSheet.create({
   container: {
-    backgroundColor: '#F7F9FA',
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: 'rgba(16, 42, 64, 0.06)',
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    gap: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: 'rgba(17, 17, 17, 0.08)',
+    paddingTop: 12,
+    paddingBottom: 4,
+    gap: 10,
   },
   header: {
     flexDirection: 'row',
@@ -138,43 +136,46 @@ const styles = StyleSheet.create({
   headerLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 7,
     flex: 1,
   },
   headerTitle: {
-    fontSize: 13,
+    fontSize: 13.5,
     fontWeight: '600',
-    color: '#102A40',
+    letterSpacing: -0.1,
+    color: '#111111',
   },
   summaryPreview: {
     fontSize: 13,
     lineHeight: 18,
-    color: '#475569',
+    color: '#52525B',
   },
   expandedBody: {
     gap: 10,
+    paddingTop: 2,
   },
   summaryFull: {
-    fontSize: 13,
-    lineHeight: 19,
-    color: '#1E293B',
+    fontSize: 13.5,
+    lineHeight: 20,
+    color: '#27272A',
   },
   detailRow: {
     gap: 3,
-    paddingTop: 8,
+    paddingTop: 9,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: 'rgba(15, 23, 42, 0.08)',
+    borderTopColor: 'rgba(17, 17, 17, 0.07)',
   },
   detailLabel: {
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: '700',
-    letterSpacing: 0.2,
-    color: '#58734E',
+    letterSpacing: 0.8,
+    textTransform: 'uppercase',
+    color: '#71717A',
   },
   detailValue: {
-    fontSize: 13,
-    lineHeight: 18,
-    color: '#334155',
+    fontSize: 13.5,
+    lineHeight: 19,
+    color: '#27272A',
     flex: 1,
   },
   tipsList: {
@@ -187,9 +188,9 @@ const styles = StyleSheet.create({
   },
   tipBullet: {
     fontSize: 13,
-    lineHeight: 18,
-    color: '#58734E',
-    fontWeight: '700',
+    lineHeight: 19,
+    color: '#111111',
+    fontWeight: '600',
   },
 });
 
