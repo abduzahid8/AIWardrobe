@@ -27,15 +27,22 @@ import {
     prefetchFeaturedCapsules,
     getCachedFeaturedCapsules,
 } from '../../hooks/useFeaturedCapsules';
+import {
+    prefetchGuideLooks,
+    getCachedGuideLooks,
+} from '../../hooks/useGuideLooks';
 import useAuthStore from '../../store/auth';
 import { authEvents } from '../../store/authEvents';
+import useBodyProfileStore, { selectActiveMannequinSpec } from '../../store/bodyProfileStore';
 import useWardrobeStore from '../../store/wardrobeStore';
 import { createLogger } from '../utils/logger';
 import { ExpoImage } from '../components/MediaImage';
 import { loadStylistCatalogInventory } from './stylistCatalogInventory';
 import { wardrobeMediaReference } from './wardrobeMedia';
 import { compactClothingImage } from '../utils/closetItem';
-import { getThumbnailUrl } from '../utils/imageUrl';
+import { getThumbnailUrl, getLookbookCardImageUrl } from '../utils/imageUrl';
+import { prefetchMannequinViews } from './mannequinService';
+import { validSpec } from './mannequinFit';
 
 
 const logger = createLogger('TabPrewarm');
@@ -69,6 +76,20 @@ async function prewarmGuideHero(): Promise<void> {
     try { await loadGuideContent(); } catch { /* The guide retries when opened. */ }
 }
 
+function getActiveAuthenticatedMannequinBucketId(): string | null {
+    const authState = useAuthStore.getState();
+    const session = authState.session;
+    const isAuthed = Boolean(
+        authState.isAuthenticated &&
+        session?.user?.id &&
+        session.access_token &&
+        authEvents.canApplyToUser(session.user.id)
+    );
+    if (!isAuthed) return null;
+    const spec = selectActiveMannequinSpec(useBodyProfileStore.getState());
+    return spec && validSpec(spec) ? spec.mannequinBucketId : null;
+}
+
 async function prewarmImages(): Promise<void> {
     try {
         const authState = useAuthStore.getState();
@@ -84,16 +105,25 @@ async function prewarmImages(): Promise<void> {
 
         const urls: string[] = [];
         const seen = new Set<string>();
-        const push = (raw: unknown) => {
+        const push = (raw: unknown, useLookbookCard = false) => {
             if (urls.length >= MAX_PREWARM_IMAGES) return;
             if (!isValidImageUrl(raw)) return;
             const isPrivateWardrobe = Boolean(wardrobeMediaReference(raw));
             if (isPrivateWardrobe && !isAuthed) return;
-            const normalized = isPrivateWardrobe ? raw : (getThumbnailUrl(raw) || raw);
+            const normalized = isPrivateWardrobe
+                ? raw
+                : useLookbookCard
+                  ? (getLookbookCardImageUrl(raw) || raw)
+                  : (getThumbnailUrl(raw) || raw);
             if (!isValidImageUrl(normalized) || seen.has(normalized)) return;
             seen.add(normalized);
             urls.push(normalized);
         };
+
+        // Guide lookbook covers first — painted on Frame 1 when Inspo opens.
+        for (const look of getCachedGuideLooks().slice(0, 6)) {
+            push(look?.image_url, true);
+        }
 
         // Closet grid — first cells the user sees (only when authenticated & owner-matched).
         if (isAuthed && currentUserId) {
@@ -159,7 +189,12 @@ export async function prewarmTabs(): Promise<void> {
         // (May already be warm via Home or on-press prewarm — prefetchers dedupe/no-op.)
         if (!dataPrewarmed) {
             dataPrewarmed = true;
+            const bucketId = getActiveAuthenticatedMannequinBucketId();
+            if (bucketId) {
+                void prefetchMannequinViews(bucketId);
+            }
             await Promise.all([
+                prefetchGuideLooks(),
                 prefetchShopCatalog({ category: 'all', source: 'all', discovery: true }),
                 prefetchShopCatalog({ category: 'tops', source: 'all', discovery: true }),
                 prefetchShopCatalog({ category: 'bottoms', source: 'all', discovery: true }),
@@ -192,14 +227,20 @@ export function prewarmTab(routeName: string): void {
     try {
         if (routeName === 'Inspo') {
             dataPrewarmed = true;
+            void prefetchGuideLooks();
             void prefetchShopCatalog({ category: 'tops', source: 'all', discovery: true });
             void prefetchShopCatalog({ category: 'bottoms', source: 'all', discovery: true });
             void prefetchShopCatalog({ category: 'shoes', source: 'all', discovery: true });
             void prefetchFeaturedCapsules();
             void prewarmGuideHero();
+        } else if (routeName === 'Profile') {
+            const bucketId = getActiveAuthenticatedMannequinBucketId();
+            if (bucketId) {
+                void prefetchMannequinViews(bucketId);
+            }
         }
-        // Closet + Profile are store-driven (wardrobe already loaded at
-        // startup) — nothing to fetch; their first-paint cost is render,
+        // Closet is store-driven (wardrobe already loaded at
+        // startup) — nothing to fetch; its first-paint cost is render,
         // handled by progressive rendering + memoization in the screens.
     } catch {
         // Never break a tab press.

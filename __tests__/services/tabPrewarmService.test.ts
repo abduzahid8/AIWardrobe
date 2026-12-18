@@ -1,4 +1,4 @@
-import { prewarmTabs, __resetTabPrewarmForTests } from '../../src/services/tabPrewarmService';
+import { prewarmTabs, prewarmTab, __resetTabPrewarmForTests } from '../../src/services/tabPrewarmService';
 import { authEvents } from '../../store/authEvents';
 import useAuthStore from '../../store/auth';
 import useWardrobeStore from '../../store/wardrobeStore';
@@ -8,9 +8,12 @@ const mockPrefetchShopCatalog = jest.fn().mockResolvedValue(undefined);
 const mockGetCachedShopCatalog = jest.fn().mockReturnValue([]);
 const mockPrefetchFeaturedCapsules = jest.fn().mockResolvedValue(undefined);
 const mockGetCachedFeaturedCapsules = jest.fn().mockReturnValue([]);
+const mockPrefetchGuideLooks = jest.fn().mockResolvedValue([]);
+const mockGetCachedGuideLooks = jest.fn().mockReturnValue([]);
 const mockLoadGuideContent = jest.fn().mockResolvedValue(null);
 const mockGetCachedGuideContent = jest.fn().mockReturnValue(null);
 const mockLoadStylistCatalogInventory = jest.fn().mockResolvedValue([]);
+const mockPrefetchMannequinViews = jest.fn().mockResolvedValue(undefined);
 
 jest.mock('../../src/components/MediaImage', () => ({
     ExpoImage: {
@@ -28,6 +31,15 @@ jest.mock('../../hooks/useFeaturedCapsules', () => ({
     getCachedFeaturedCapsules: (...args: unknown[]) => mockGetCachedFeaturedCapsules(...args),
 }));
 
+jest.mock('../../hooks/useGuideLooks', () => ({
+    prefetchGuideLooks: (...args: unknown[]) => mockPrefetchGuideLooks(...args),
+    getCachedGuideLooks: (...args: unknown[]) => mockGetCachedGuideLooks(...args),
+}));
+
+jest.mock('../../src/services/mannequinService', () => ({
+    prefetchMannequinViews: (...args: unknown[]) => mockPrefetchMannequinViews(...args),
+}));
+
 jest.mock('../../src/services/guideContent', () => ({
     loadGuideContent: (...args: unknown[]) => mockLoadGuideContent(...args),
     getCachedGuideContent: (...args: unknown[]) => mockGetCachedGuideContent(...args),
@@ -39,6 +51,7 @@ jest.mock('../../src/services/stylistCatalogInventory', () => ({
 
 jest.mock('../../src/utils/imageUrl', () => ({
     getThumbnailUrl: (url: string) => (url ? `${url}?thumb=1` : ''),
+    getLookbookCardImageUrl: (url: string) => (url ? `${url}?lookbook=1` : ''),
 }));
 
 jest.mock('../../store/auth', () => ({
@@ -71,6 +84,7 @@ beforeEach(() => {
     useWardrobeStore.setState({ items: [] } as never);
     mockGetCachedShopCatalog.mockReturnValue([]);
     mockGetCachedFeaturedCapsules.mockReturnValue([]);
+    mockGetCachedGuideLooks.mockReturnValue([]);
     mockGetCachedGuideContent.mockReturnValue(null);
 });
 
@@ -148,4 +162,24 @@ test('prefetches owner thumbnailUrl (not original or foreign owner) when authent
 
     expect(mockPrefetch).toHaveBeenCalledTimes(1);
     expect(mockPrefetch.mock.calls[0][0]).toEqual([PRIVATE_OWNER_THUMB]);
+});
+
+test('prewarms guide looks covers first with getLookbookCardImageUrl and prewarmTab fires guide looks on Inspo', async () => {
+    mockGetCachedGuideLooks.mockReturnValue([
+        { id: 'l1', image_url: 'https://cdn.example.com/look-1.jpg' },
+        { id: 'l2', image_url: 'https://cdn.example.com/look-2.jpg' },
+    ]);
+
+    const run = prewarmTabs();
+    await jest.advanceTimersByTimeAsync(350);
+    await run;
+
+    expect(mockPrefetchGuideLooks).toHaveBeenCalledTimes(1);
+    expect(mockPrefetch.mock.calls[0][0]).toEqual([
+        'https://cdn.example.com/look-1.jpg?lookbook=1',
+        'https://cdn.example.com/look-2.jpg?lookbook=1',
+    ]);
+
+    prewarmTab('Inspo');
+    expect(mockPrefetchGuideLooks).toHaveBeenCalledTimes(2);
 });

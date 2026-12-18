@@ -5,6 +5,8 @@ import { resolvePendingWardrobeImage } from './pendingWardrobeMedia';
 import { randomUUID } from 'expo-crypto';
 import Config from '../config/env';
 import { supabase } from '../../lib/supabase';
+import { authEvents } from '../../store/authEvents';
+import { ExpoImage } from '../components/MediaImage';
 import { BUCKET_PATTERN, validSpec, outfitPasses } from './mannequinFit';
 import type { ClothingItem } from '../types/domain';
 import type {
@@ -328,26 +330,91 @@ export function optionalViewUrls(bucketId: string): Pick<MannequinViews, 'sideUr
   };
 }
 
+const MANNEQUIN_RESOLVE_TTL_MS = 15 * 60 * 1000;
+const resolvedMannequinCache = new Map<string, { views: MannequinViews; fetchedAt: number }>();
+const resolveInflight = new Map<string, Promise<MannequinViews>>();
+
+authEvents.onLogout(() => {
+  resolvedMannequinCache.clear();
+  resolveInflight.clear();
+});
+
+export function getCachedResolvedMannequin(
+  owner: string | undefined,
+  mannequinBucketId: string
+): MannequinViews | undefined {
+  if (!owner || !mannequinBucketId) return undefined;
+  const key = `${owner}:${mannequinBucketId}`;
+  const entry = resolvedMannequinCache.get(key);
+  if (!entry) return undefined;
+  if (Date.now() - entry.fetchedAt >= MANNEQUIN_RESOLVE_TTL_MS) {
+    resolvedMannequinCache.delete(key);
+    return undefined;
+  }
+  return entry.views;
+}
+
+export function __resetMannequinResolveCacheForTests(): void {
+  resolvedMannequinCache.clear();
+  resolveInflight.clear();
+}
+
 export async function resolveMannequin(mannequinBucketId: string): Promise<MannequinViews> {
   const expected = viewUrls(mannequinBucketId);
   const extras = optionalViewUrls(mannequinBucketId);
-  const views = await post<MannequinViews & { mannequinBucketId: string }>('resolve', { mannequinBucketId });
-  if (
-    views?.mannequinBucketId !== mannequinBucketId ||
-    (['frontUrl', 'left34Url', 'right34Url'] as const).some((k) => expected[k] !== views[k])
-  ) {
-    throw new MannequinServiceError('Unexpected mannequin views.', 502);
+  const owner = await currentOwner();
+  const cacheKey = `${owner}:${mannequinBucketId}`;
+  const cached = getCachedResolvedMannequin(owner, mannequinBucketId);
+  if (cached) return cached;
+
+  const inflight = resolveInflight.get(cacheKey);
+  if (inflight) return inflight;
+
+  const request = (async () => {
+    const views = await post<MannequinViews & { mannequinBucketId: string }>(
+      'resolve',
+      { mannequinBucketId },
+      owner
+    );
+    if (
+      views?.mannequinBucketId !== mannequinBucketId ||
+      (['frontUrl', 'left34Url', 'right34Url'] as const).some((k) => expected[k] !== views[k])
+    ) {
+      throw new MannequinServiceError('Unexpected mannequin views.', 502);
+    }
+    const result: MannequinViews = { ...expected };
+    if (views.sideUrl) {
+      if (views.sideUrl !== extras.sideUrl) throw new MannequinServiceError('Unexpected mannequin views.', 502);
+      result.sideUrl = extras.sideUrl;
+    }
+    if (views.backUrl) {
+      if (views.backUrl !== extras.backUrl) throw new MannequinServiceError('Unexpected mannequin views.', 502);
+      result.backUrl = extras.backUrl;
+    }
+    if (authEvents.canApplyToUser(owner)) {
+      resolvedMannequinCache.set(cacheKey, { views: result, fetchedAt: Date.now() });
+    }
+    return result;
+  })();
+
+  resolveInflight.set(cacheKey, request);
+  try {
+    return await request;
+  } finally {
+    resolveInflight.delete(cacheKey);
   }
-  const result: MannequinViews = { ...expected };
-  if (views.sideUrl) {
-    if (views.sideUrl !== extras.sideUrl) throw new MannequinServiceError('Unexpected mannequin views.', 502);
-    result.sideUrl = extras.sideUrl;
+}
+
+export async function prefetchMannequinViews(mannequinBucketId: string): Promise<void> {
+  try {
+    if (!mannequinBucketId) return;
+    const views = await resolveMannequin(mannequinBucketId);
+    if (views?.frontUrl && typeof ExpoImage?.prefetch === 'function') {
+      await ExpoImage.prefetch([views.frontUrl], 'memory-disk');
+    }
+  } catch {
+    // Best-effort prewarm; never throw.
   }
-  if (views.backUrl) {
-    if (views.backUrl !== extras.backUrl) throw new MannequinServiceError('Unexpected mannequin views.', 502);
-    result.backUrl = extras.backUrl;
-  }
-  return result;
 }
 
 export function isTryOnResult(url: string, bucketId: string) {

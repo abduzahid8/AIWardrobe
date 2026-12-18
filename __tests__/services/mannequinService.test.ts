@@ -7,6 +7,9 @@ import useBodyProfileStore, {
 } from '../../store/bodyProfileStore';
 import {
   resolveMannequin,
+  getCachedResolvedMannequin,
+  prefetchMannequinViews,
+  __resetMannequinResolveCacheForTests,
   viewUrls,
   tryOnMessage,
   isTryOnResult,
@@ -64,6 +67,7 @@ const makeSpec = () => manualSpec('male', 'mesomorph', 178);
 
 beforeEach(() => {
   jest.clearAllMocks();
+  __resetMannequinResolveCacheForTests();
 
   useBodyProfileStore.getState().reset();
   (supabase.auth.getSession as jest.Mock).mockResolvedValue({
@@ -110,7 +114,26 @@ describe('mannequinService', () => {
       .mockResolvedValueOnce({ data: views })
       .mockResolvedValueOnce({ data: { ...views, frontUrl: 'https://fake.test/stolen' } });
     expect(await resolveMannequin(mannequinBucketId)).toEqual(viewUrls(mannequinBucketId));
+    expect(getCachedResolvedMannequin('user-1', mannequinBucketId)).toEqual(viewUrls(mannequinBucketId));
+
+    __resetMannequinResolveCacheForTests();
     await expect(resolveMannequin(mannequinBucketId)).rejects.toMatchObject({ status: 502 });
+    expect(getCachedResolvedMannequin('user-1', mannequinBucketId)).toBeUndefined();
+  });
+
+  it('caches resolved mannequin views per owner, deduplicates in-flight calls, and prefetchMannequinViews never throws', async () => {
+    const mannequinBucketId = makeSpec().mannequinBucketId;
+    const views = { mannequinBucketId, ...viewUrls(mannequinBucketId) };
+    mockedAxios.post = jest.fn().mockResolvedValue({ data: views });
+
+    const [a, b] = await Promise.all([resolveMannequin(mannequinBucketId), resolveMannequin(mannequinBucketId)]);
+    expect(a).toEqual(viewUrls(mannequinBucketId));
+    expect(b).toEqual(viewUrls(mannequinBucketId));
+    expect(mockedAxios.post).toHaveBeenCalledTimes(1);
+    expect(getCachedResolvedMannequin('other-user', mannequinBucketId)).toBeUndefined();
+
+    await expect(prefetchMannequinViews(mannequinBucketId)).resolves.toBeUndefined();
+    expect(mockedAxios.post).toHaveBeenCalledTimes(1);
   });
 
   const request = {

@@ -223,8 +223,42 @@ export function getOptimizedImageUrl(
     }
 
     // Shopify CDN — supports ?width= (preserves ?v= cache-buster)
-    if (host === 'cdn.shopify.com') {
+    if (
+        host === 'cdn.shopify.com' ||
+        pathname.includes('/cdn/shop/files/') ||
+        pathname.includes('/cdn/shop/products/')
+    ) {
         setLowerWidthParam(parsed.searchParams, 'width', width);
+        return parsed.toString();
+    }
+
+    // VTEX Assets (*.vtexassets.com) — file-manager-graphql & /arquivos/ids/
+    if (host.endsWith('.vtexassets.com')) {
+        if (pathname.includes('/assets/vtex.file-manager-graphql/images/')) {
+            setLowerWidthParam(parsed.searchParams, 'width', width);
+            parsed.searchParams.set('aspect', 'true');
+            return parsed.toString();
+        }
+        const vtexIdMatch = pathname.match(/\/arquivos\/ids\/(\d+)(?:-(\d+)-auto)?\//);
+        if (vtexIdMatch) {
+            const existingWidth = vtexIdMatch[2] ? Number.parseInt(vtexIdMatch[2], 10) : null;
+            if (existingWidth === null || !Number.isSafeInteger(existingWidth) || existingWidth > width) {
+                parsed.pathname = pathname.replace(
+                    /\/arquivos\/ids\/(\d+)(?:-(\d+)-auto)?\//,
+                    `/arquivos/ids/$1-${width}-auto/`
+                );
+            }
+            return parsed.toString();
+        }
+    }
+
+    // Asket Editorial Images (www.asket.com/images/)
+    if (host === 'www.asket.com' && pathname.startsWith('/images/')) {
+        setLowerWidthParam(parsed.searchParams, 'w', width);
+        setLowerQualityParam(parsed.searchParams, 'q', quality, false);
+        if (!parsed.searchParams.has('auto')) {
+            parsed.searchParams.set('auto', 'format');
+        }
         return parsed.toString();
     }
 
@@ -319,4 +353,11 @@ export function getMediumImageUrl(url: string | undefined | null): string {
  */
 export function getMiniImageUrl(url: string | undefined | null): string {
     return getOptimizedImageUrl(url, { width: 150, height: 150, quality: 70 });
+}
+
+/**
+ * Get a 3x Retina lookbook card image URL (540x720 @ q=82) for 175pt cards.
+ */
+export function getLookbookCardImageUrl(url: string | undefined | null): string {
+    return getOptimizedImageUrl(url, { width: 540, height: 720, quality: 82 });
 }

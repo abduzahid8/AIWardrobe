@@ -42,7 +42,7 @@ import { useFeaturedCapsules, type FeaturedCapsule } from '../hooks/useFeaturedC
 import { useGuideLooks, type GuideLook, type GuideLookProduct } from '../hooks/useGuideLooks';
 import { useTranslation } from 'react-i18next';
 import { inferShopRowMacro } from '../src/utils/shopCatalogOrder';
-import { getThumbnailUrl, getMediumImageUrl } from '../src/utils/imageUrl';
+import { getThumbnailUrl, getMediumImageUrl, getLookbookCardImageUrl } from '../src/utils/imageUrl';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const { colors, spacing, typography, radius } = LiquidGlass2026Theme;
@@ -473,11 +473,11 @@ const GuideGridCard = React.memo(({
                 accessibilityLabel={item.isBrandLook ? `${item.subtitle}, ${item.title}. View look details` : `${item.title}. ${t('inspo.shopThisLook')}`}
             >
                 <CachedImage
-                    uri={typeof item.image === 'string' ? (getThumbnailUrl(item.image) || item.image) : ''}
+                    uri={typeof item.image === 'string' ? (getLookbookCardImageUrl(item.image) || item.image) : ''}
                     style={styles.guideImage}
                     contentFit="cover"
                     fadeIn={false}
-                    priority={plate <= 4 ? 'high' : 'normal'}
+                    priority={plate <= 6 ? 'high' : 'normal'}
                 />
             </TouchableOpacity>
             <View style={styles.guideGridCaption}>
@@ -501,17 +501,30 @@ const InspoScreen = () => {
     const navigation = useAppNavigation();
     const insets = useSafeAreaInsets();
 
+    const [segment, setSegment] = useState<SegmentType>('guide');
+    const inspoRoute = useRoute<RouteProp<TabParamList, 'Inspo'>>();
+    const openShop = inspoRoute.params?.openShop;
+    const focusShopItemId = inspoRoute.params?.focusShopItemId;
+    const focusShopItemName = inspoRoute.params?.focusShopItemName;
+    const [shopActivated, setShopActivated] = useState(false);
+
+    useEffect(() => {
+        if (segment === 'shop' || openShop || focusShopItemId) {
+            setShopActivated(true);
+        }
+    }, [segment, openShop, focusShopItemId]);
+
     const [searchQuery, setSearchQuery] = useState('');
     const deferredSearchQuery = useDeferredValue(searchQuery);
     // Fetch each garment family independently. The catalog's global
     // sort_order can contain hundreds of shirts before its first pair of
     // trousers or shoes, so sorting a single page cannot create a mixed feed.
-    const topsCatalog = useShopCatalog({ category: 'tops', source: 'all', discovery: true, search: deferredSearchQuery });
-    const bottomsCatalog = useShopCatalog({ category: 'bottoms', source: 'all', discovery: true, search: deferredSearchQuery });
-    const shoesCatalog = useShopCatalog({ category: 'shoes', source: 'all', discovery: true, search: deferredSearchQuery });
-    const outerwearCatalog = useShopCatalog({ category: 'outerwear', source: 'all', discovery: true, search: deferredSearchQuery });
-    const accessoriesCatalog = useShopCatalog({ category: 'accessory', source: 'all', discovery: true, search: deferredSearchQuery });
-    const dressesCatalog = useShopCatalog({ category: 'dresses', source: 'all', discovery: true, search: deferredSearchQuery });
+    const topsCatalog = useShopCatalog({ category: 'tops', source: 'all', discovery: true, search: deferredSearchQuery, enabled: shopActivated });
+    const bottomsCatalog = useShopCatalog({ category: 'bottoms', source: 'all', discovery: true, search: deferredSearchQuery, enabled: shopActivated });
+    const shoesCatalog = useShopCatalog({ category: 'shoes', source: 'all', discovery: true, search: deferredSearchQuery, enabled: shopActivated });
+    const outerwearCatalog = useShopCatalog({ category: 'outerwear', source: 'all', discovery: true, search: deferredSearchQuery, enabled: shopActivated });
+    const accessoriesCatalog = useShopCatalog({ category: 'accessory', source: 'all', discovery: true, search: deferredSearchQuery, enabled: shopActivated });
+    const dressesCatalog = useShopCatalog({ category: 'dresses', source: 'all', discovery: true, search: deferredSearchQuery, enabled: shopActivated });
     const shopCatalogs = [topsCatalog, bottomsCatalog, shoesCatalog, outerwearCatalog, accessoriesCatalog, dressesCatalog];
     const syncedShopItems = useMemo(() => {
         const seen = new Set<string>();
@@ -539,7 +552,13 @@ const InspoScreen = () => {
         loading: featuredCapsulesLoading,
         refresh: refreshFeaturedCapsules,
     } = useFeaturedCapsules();
-    const { items: remoteGuideLooks, loading: guideLooksLoading, error: guideLooksError, refresh: refreshGuideLooks } = useGuideLooks();
+    const {
+        items: remoteGuideLooks,
+        loading: guideLooksLoading,
+        error: guideLooksError,
+        refresh: refreshGuideLooks,
+        loadMore: loadMoreGuideLooks,
+    } = useGuideLooks();
     const displayGuides = useMemo<BrandLookCard[]>(() => (guideLooksError ? LOCAL_GUIDE_LOOKS : remoteGuideLooks.map((look) => ({
         ...look,
         subtitle: `${look.brand} · ${look.collection_name}`,
@@ -551,7 +570,6 @@ const InspoScreen = () => {
 
     const savedInspo = useSavedShopStore((s) => s.items);
     const hydrateSavedShop = useSavedShopStore((s) => s.hydrate);
-    const [segment, setSegment] = useState<SegmentType>('guide');
     const [selectedLook, setSelectedLook] = useState<BrandLookCard | null>(null);
 
     const [showSavedOnly, setShowSavedOnly] = useState(false);
@@ -560,7 +578,6 @@ const InspoScreen = () => {
     // Deep link from an outfit piece ("In this look" → shop): the tapped
     // product is lifted to the top of the Shop grid and ringed until the
     // user searches or toggles Saved.
-    const inspoRoute = useRoute<RouteProp<TabParamList, 'Inspo'>>();
     const [focusedShopItemId, setFocusedShopItemId] = useState<string | null>(null);
 
     const flashSaveToast = useCallback((message: string) => {
@@ -585,19 +602,18 @@ const InspoScreen = () => {
     // tapping the same piece twice still works (undefined → id transition).
     // If the id isn't in the loaded catalog (later page / retired item) we
     // fall back to a name search so the tap still lands on shopping.
-    const openShop = inspoRoute.params?.openShop;
     useFocusEffect(useCallback(() => {
         if (openShop) {
+            setShopActivated(true);
             setSegment('shop');
             setShowSavedOnly(false);
             navigation.setParams({ openShop: undefined });
         }
     }, [openShop, navigation]));
-    const focusShopItemId = inspoRoute.params?.focusShopItemId;
-    const focusShopItemName = inspoRoute.params?.focusShopItemName;
     useFocusEffect(
         useCallback(() => {
             if (focusShopItemId) {
+                setShopActivated(true);
                 setSegment('shop');
                 setShowSavedOnly(false);
                 // Mirror the grid pool (live catalog + appended classics);
@@ -624,7 +640,7 @@ const InspoScreen = () => {
         useCallback(() => {
             // Shared shop saves (also shown in Profile → Saved Looks).
             hydrateSavedShop();
-            refreshGuideLooks();
+            void refreshGuideLooks(false);
 
             const now = Date.now();
             if (now - lastFetchRef.current > INSPO_REFRESH_TTL_MS) {
@@ -1081,22 +1097,19 @@ const InspoScreen = () => {
 
         const [left, right] = row.items;
         const [leftPlate, rightPlate] = row.plates;
-        const delay = Math.min(120 + (index % 6) * 60, 420);
         return (
-            <Animated.View entering={FadeInDown.delay(delay).duration(380)}>
-                <View style={styles.guideGridRow}>
-                    <GuideGridCard item={left} plate={leftPlate} onPress={handleGuideCardPress} t={t} />
-                    {right ? (
-                        <GuideGridCard item={right} plate={rightPlate as number} onPress={handleGuideCardPress} t={t} />
-                    ) : (
-                        <View style={styles.guideGridCardWrap} />
-                    )}
-                </View>
-            </Animated.View>
+            <View style={styles.guideGridRow}>
+                <GuideGridCard item={left} plate={leftPlate} onPress={handleGuideCardPress} t={t} />
+                {right ? (
+                    <GuideGridCard item={right} plate={rightPlate as number} onPress={handleGuideCardPress} t={t} />
+                ) : (
+                    <View style={styles.guideGridCardWrap} />
+                )}
+            </View>
         );
     }, [handleGuideCardPress, t]);
 
-    const guideFooterElement = useMemo(() => <View style={{ height: 120 }} />, []);
+    const guideFooterElement = useMemo(() => <View style={{ height: 120 + insets.bottom }} />, [insets.bottom]);
 
     return (
         <View style={styles.container}>
@@ -1144,14 +1157,27 @@ const InspoScreen = () => {
                     <>
                         <ScaledText style={styles.guideTagline}>{t('inspo.guideTagline')}</ScaledText>
                         {displayGuides.length === 0 && guideLooksLoading ? (
-                            <View style={styles.guideLoadingContainer}>
-                                <ActivityIndicator size="large" color={colors.text.primary} />
-                            </View>
+                            <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+                                {[0, 1].map((rowIdx) => (
+                                    <View key={`guide-skeleton-row-${rowIdx}`} style={styles.guideGridRow}>
+                                        {[0, 1].map((colIdx) => (
+                                            <View key={`guide-skeleton-${rowIdx}-${colIdx}`} style={styles.guideGridCardWrap}>
+                                                <View style={styles.guideGridCard} />
+                                                <View style={styles.guideGridCaption}>
+                                                    <View style={{ width: 24, height: 10, borderRadius: 4, backgroundColor: 'rgba(10, 25, 49, 0.08)', marginBottom: 6 }} />
+                                                    <View style={{ width: '75%', height: 13, borderRadius: 4, backgroundColor: 'rgba(10, 25, 49, 0.08)', marginBottom: 4 }} />
+                                                    <View style={{ width: '55%', height: 11, borderRadius: 4, backgroundColor: 'rgba(10, 25, 49, 0.05)' }} />
+                                                </View>
+                                            </View>
+                                        ))}
+                                    </View>
+                                ))}
+                            </ScrollView>
                         ) : guideRows.length === 0 ? (
                             <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
                                 <View style={styles.emptyState}>
                                     <ScaledText style={styles.emptyStateText}>{guideLooksError ? 'Could not load the outfit previews.' : t('inspo.noGuideMatches')}</ScaledText>
-                                    {guideLooksError && <TouchableOpacity onPress={refreshGuideLooks} style={styles.retryLooksButton}><ScaledText style={styles.retryLooksText}>Try again</ScaledText></TouchableOpacity>}
+                                    {guideLooksError && <TouchableOpacity onPress={() => void refreshGuideLooks(true)} style={styles.retryLooksButton}><ScaledText style={styles.retryLooksText}>Try again</ScaledText></TouchableOpacity>}
                                 </View>
                                 {guideFooterElement}
                             </ScrollView>
@@ -1163,6 +1189,8 @@ const InspoScreen = () => {
                                 ListFooterComponent={guideFooterElement}
                                 contentContainerStyle={styles.scrollContent}
                                 showsVerticalScrollIndicator={false}
+                                onEndReached={loadMoreGuideLooks}
+                                onEndReachedThreshold={0.5}
                                 initialNumToRender={4}
                                 maxToRenderPerBatch={4}
                                 windowSize={5}

@@ -3,6 +3,7 @@ import {
     getThumbnailUrl,
     getMediumImageUrl,
     getMiniImageUrl,
+    getLookbookCardImageUrl,
 } from '../../src/utils/imageUrl';
 import {
     normalizeCatalogImageKey,
@@ -162,6 +163,50 @@ describe('getOptimizedImageUrl', () => {
     it('returns unverified external hosts unchanged', () => {
         const unknown = 'https://media.loropiana.com/dam/PRODUCTS/HYBRIS/FAO/item_LARGE.jpg';
         expect(getThumbnailUrl(unknown)).toBe(unknown);
+    });
+
+    it('optimizes *.vtexassets.com file-manager-graphql and /arquivos/ids/ without upscaling', () => {
+        const graphql =
+            'https://canali.vtexassets.com/assets/vtex.file-manager-graphql/images/d3f94624-638e-4535-b4b7-dfd5acf8bbc8___55fcdc9efef8053172d5934e355f9aff.jpg';
+        const arquivo =
+            'https://canali.vtexassets.com/arquivos/ids/539022/C1134-MK02483-502_a_.jpg';
+        const arquivoLarge =
+            'https://canalius.vtexassets.com/arquivos/ids/373348-1200-auto/15486-AN04763-902_a_.jpg?v=123';
+        const arquivoSmall =
+            'https://canalius.vtexassets.com/arquivos/ids/373348-300-auto/15486-AN04763-902_a_.jpg?v=123';
+
+        expect(getLookbookCardImageUrl(graphql)).toBe(`${graphql}?width=540&aspect=true`);
+        expect(getLookbookCardImageUrl(arquivo)).toBe(
+            'https://canali.vtexassets.com/arquivos/ids/539022-540-auto/C1134-MK02483-502_a_.jpg'
+        );
+        expect(getLookbookCardImageUrl(arquivoLarge)).toBe(
+            'https://canalius.vtexassets.com/arquivos/ids/373348-540-auto/15486-AN04763-902_a_.jpg?v=123'
+        );
+        expect(getLookbookCardImageUrl(arquivoSmall)).toBe(arquivoSmall);
+    });
+
+    it('optimizes www.asket.com/images/ and custom Shopify storefronts with getLookbookCardImageUrl', () => {
+        const asket =
+            'https://www.asket.com/images/2160x1543/da8501083a/asket_fw26_looks_mens_15_exteneded_header.jpg?auto=format&q=90&w=1600';
+        const asketSmall =
+            'https://www.asket.com/images/2160x1543/da8501083a/asket_fw26.jpg?w=320&q=75';
+        const todd =
+            'https://www.toddsnyder.com/cdn/shop/files/Lookbook_Image_3of3_1280x1920.jpg?v=1771015043&width=1200';
+        const toddProducts =
+            'https://example-brand.com/cdn/shop/products/shirt.jpg?v=123';
+
+        expect(getLookbookCardImageUrl(asket)).toBe(
+            'https://www.asket.com/images/2160x1543/da8501083a/asket_fw26_looks_mens_15_exteneded_header.jpg?auto=format&q=82&w=540'
+        );
+        expect(getLookbookCardImageUrl(asketSmall)).toBe(
+            'https://www.asket.com/images/2160x1543/da8501083a/asket_fw26.jpg?w=320&q=75&auto=format'
+        );
+        expect(getLookbookCardImageUrl(todd)).toBe(
+            'https://www.toddsnyder.com/cdn/shop/files/Lookbook_Image_3of3_1280x1920.jpg?v=1771015043&width=540'
+        );
+        expect(getLookbookCardImageUrl(toddProducts)).toBe(
+            'https://example-brand.com/cdn/shop/products/shirt.jpg?v=123&width=540'
+        );
     });
 
     it('preserves normalizeCatalogImageKey, productImageKey, and isTrustedProductImage across all optimized CDNs', () => {

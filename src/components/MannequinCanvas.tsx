@@ -16,7 +16,13 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useTranslation } from 'react-i18next';
 import { ExpoImage as MediaImage } from './MediaImage';
 import useAuthStore from '../../store/auth';
-import { isTryOnResult, optionalViewUrls, resolveMannequin, viewUrls } from '../services/mannequinService';
+import {
+  getCachedResolvedMannequin,
+  isTryOnResult,
+  optionalViewUrls,
+  resolveMannequin,
+  viewUrls,
+} from '../services/mannequinService';
 import { bucketForFit, readFit, validSpec } from '../services/mannequinFit';
 import type { BodySpec3D, MannequinViews, TryOnAngle } from '../types/mannequin';
 
@@ -81,7 +87,11 @@ export default function MannequinCanvas({
   const owner = session?.user.id;
   const id = validSpec(spec) ? spec.mannequinBucketId : '';
   const [internalAngle, setInternalAngle] = useState<TryOnAngle>('front');
-  const [resolved, setResolved] = useState<{ owner: string; id: string; views: MannequinViews }>();
+  const [resolved, setResolved] = useState<{ owner: string; id: string; views: MannequinViews } | undefined>(() => {
+    if (!owner || !id || typeof getCachedResolvedMannequin !== 'function') return undefined;
+    const cached = getCachedResolvedMannequin(owner, id);
+    return cached ? { owner, id, views: cached } : undefined;
+  });
   const [retry, setRetry] = useState(0);
   const [failed, setFailed] = useState('');
   const [loaded, setLoaded] = useState('');
@@ -95,7 +105,15 @@ export default function MannequinCanvas({
 
   const trusted = !!owner && resolved?.owner === owner;
   useEffect(() => {
-    if (!owner || !id || trusted) return;
+    if (!owner || !id) return;
+    if (typeof getCachedResolvedMannequin === 'function') {
+      const cached = getCachedResolvedMannequin(owner, id);
+      if (cached && (resolved?.owner !== owner || resolved?.id !== id)) {
+        setResolved({ owner, id, views: cached });
+        return;
+      }
+    }
+    if (trusted) return;
     let active = true;
     resolveMannequin(id)
       .then((views) => {
@@ -107,7 +125,7 @@ export default function MannequinCanvas({
     return () => {
       active = false;
     };
-  }, [owner, id, trusted, retry]);
+  }, [owner, id, trusted, resolved?.owner, resolved?.id, retry]);
 
   const views = useMemo(() => {
     if (!trusted || !id) return undefined;
