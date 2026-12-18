@@ -12,6 +12,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useTranslation } from 'react-i18next';
 import { ExpoImage as MediaImage } from './MediaImage';
 import useAuthStore from '../../store/auth';
@@ -284,7 +285,7 @@ export default function MannequinCanvas({
                 testID="mannequinBare"
                 source={{ uri: bare, headers }}
                 style={styles.stageImage}
-                contentFit="cover"
+                contentFit="contain"
                 contentPosition="center"
                 cachePolicy="memory"
                 transition={prefetchFit ? 0 : 100}
@@ -306,7 +307,7 @@ export default function MannequinCanvas({
                     source={{ uri: result, headers }}
                     style={StyleSheet.absoluteFill}
                     cachePolicy="memory"
-                    contentFit="cover"
+                    contentFit="contain"
                     contentPosition="center"
                     onLoad={() => setReady(result)}
                     onError={() => {
@@ -397,7 +398,19 @@ export default function MannequinCanvas({
           )}
 
           {!isBusy && !studioError && (
-            <View style={styles.bottomFloorCenter}>{renderAnglePill('angle-')}</View>
+            <>
+              <LinearGradient
+                pointerEvents="none"
+                colors={['#F3F4F6', 'rgba(243, 244, 246, 0)']}
+                style={styles.topEdgeFeather}
+              />
+              <LinearGradient
+                pointerEvents="none"
+                colors={['rgba(243, 244, 246, 0)', '#F3F4F6']}
+                style={styles.bottomEdgeFeather}
+              />
+              <View style={styles.bottomFloorCenter}>{renderAnglePill('angle-')}</View>
+            </>
           )}
         </View>
       </View>
@@ -479,10 +492,24 @@ const styles = StyleSheet.create({
   },
   stageImage: {
     position: 'absolute',
+    top: 4,
+    bottom: 22,
+    left: 0,
+    right: 0,
+  },
+  topEdgeFeather: {
+    position: 'absolute',
     top: 0,
+    left: 0,
+    right: 0,
+    height: 28,
+  },
+  bottomEdgeFeather: {
+    position: 'absolute',
     bottom: 0,
     left: 0,
     right: 0,
+    height: 44,
   },
   centerFallback: {
     alignItems: 'center',
