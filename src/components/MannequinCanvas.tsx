@@ -271,115 +271,91 @@ export default function MannequinCanvas({
     </View>
   );
 
-  const zoomImageUri = dressed && result && !hasFailedResult ? result : bare;
+  const zoomImageUri = result && !hasFailedResult ? result : bare;
 
   return (
     <View testID={testID} style={styles.wrap}>
-      <View style={[styles.studioCard, { width, height }]}>
-        <View style={styles.stageFrame}>
-          {bare && token && !studioError && (
-            <MediaImage
-              key={bare + retry}
-              testID="mannequinBare"
-              source={{ uri: bare, headers }}
-              style={styles.stageImage}
-              contentFit="contain"
-              cachePolicy="memory"
-              transition={prefetchFit ? 0 : 100}
-              onLoad={() => setLoaded(bare)}
-              onError={() => setFailed(bare)}
-            />
-          )}
-          {result && !hasFailedResult && (
-            <Pressable
-              testID="mannequinZoomTrigger"
-              disabled={!showDressedActions || !dressed || isBusy}
-              onPress={() => setZoomOpen(true)}
-              style={styles.stageImage}
-            >
-              <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: fade }]}>
-                <MediaImage
-                  key={result}
-                  testID="mannequinDressed"
-                  source={{ uri: result, headers }}
-                  style={StyleSheet.absoluteFill}
-                  cachePolicy="memory"
-                  contentFit="contain"
-                  onLoad={() => setReady(result)}
-                  onError={() => {
-                    setDressed(false);
-                    setFailed(result);
-                  }}
-                />
-              </Animated.View>
-            </Pressable>
-          )}
-          {studioError ? (
-            <Pressable
-              testID="retryMannequin"
-              style={styles.centerFallback}
-              onPress={() => {
-                setFailed('');
-                setResolved(undefined);
-                setRetry((n) => n + 1);
-              }}
-            >
-              <Ionicons name="refresh-outline" size={22} color="#122F45" />
-              <Text style={styles.hint}>
-                {token ? t('mannequinTryOn.modelUnavailable') : t('mannequinTryOn.signInToView')}
-              </Text>
-            </Pressable>
-          ) : (
-            (!bare || loaded !== bare || (dressed && !!result && ready !== result)) && (
-              <View style={styles.loading}>
-                <ActivityIndicator color="#122F45" />
-              </View>
-            )
-          )}
-        </View>
-
-        {isBusy && (
-          <View pointerEvents="none" style={styles.busyVeil} testID="drapeProgressOverlay">
-            <Animated.View
-              testID="drapeScanline"
-              style={[styles.scanline, { transform: [{ translateY: scanY }] }]}
-            />
-            {elapsedSeconds > 0 && (
-              <View style={styles.elapsedPill}>
-                <Text style={styles.elapsedText}>{`${elapsedSeconds}s`}</Text>
-              </View>
+      <View style={[styles.studioCardShadow, { width, height }]}>
+        <View style={styles.studioCard}>
+          <View style={styles.stageFrame}>
+            {bare && token && !studioError && (
+              <MediaImage
+                key={bare + retry}
+                testID="mannequinBare"
+                source={{ uri: bare, headers }}
+                style={styles.stageImage}
+                contentFit="cover"
+                contentPosition="center"
+                cachePolicy="memory"
+                transition={prefetchFit ? 0 : 100}
+                onLoad={() => setLoaded(bare)}
+                onError={() => setFailed(bare)}
+              />
+            )}
+            {result && !hasFailedResult && (
+              <Pressable
+                testID="mannequinZoomTrigger"
+                disabled={!showDressedActions || !dressed || isBusy}
+                onPress={() => setZoomOpen(true)}
+                style={styles.stageImage}
+              >
+                <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: fade }]}>
+                  <MediaImage
+                    key={result}
+                    testID="mannequinDressed"
+                    source={{ uri: result, headers }}
+                    style={StyleSheet.absoluteFill}
+                    cachePolicy="memory"
+                    contentFit="cover"
+                    contentPosition="center"
+                    onLoad={() => setReady(result)}
+                    onError={() => {
+                      setDressed(false);
+                      setFailed(result);
+                    }}
+                  />
+                </Animated.View>
+              </Pressable>
+            )}
+            {studioError ? (
+              <Pressable
+                testID="retryMannequin"
+                style={styles.centerFallback}
+                onPress={() => {
+                  setFailed('');
+                  setResolved(undefined);
+                  setRetry((n) => n + 1);
+                }}
+              >
+                <Ionicons name="refresh-outline" size={22} color="#122F45" />
+                <Text style={styles.hint}>
+                  {token ? t('mannequinTryOn.modelUnavailable') : t('mannequinTryOn.signInToView')}
+                </Text>
+              </Pressable>
+            ) : (
+              (!bare || loaded !== bare || (dressed && !!result && ready !== result)) && (
+                <View style={styles.loading}>
+                  <ActivityIndicator color="#122F45" />
+                </View>
+              )
             )}
           </View>
-        )}
 
-        {showDressedActions && !isBusy && (
-          <>
-            <View style={styles.floatingTopLeftRow}>
-              <Pressable
-                testID="expandZoomBtn"
-                accessibilityRole="button"
-                accessibilityLabel={t('mannequinTryOn.zoomInspect')}
-                onPress={() => setZoomOpen(true)}
-                style={styles.smallCircleAction}
-              >
-                <Ionicons name="expand-outline" size={17} color="#122F45" />
-              </Pressable>
-              <Pressable
-                testID="compareToggleBtn"
-                accessibilityRole="button"
-                accessibilityLabel={t('mannequinTryOn.compareToggle')}
-                accessibilityState={{ selected: !dressed }}
-                onPress={() => setDressed((prev) => !prev)}
-                style={[styles.smallCircleAction, !dressed && styles.smallCircleActionActive]}
-              >
-                <Ionicons
-                  name={dressed ? 'eye-outline' : 'eye-off-outline'}
-                  size={17}
-                  color={!dressed ? '#FFFFFF' : '#122F45'}
-                />
-              </Pressable>
+          {isBusy && (
+            <View pointerEvents="none" style={styles.busyVeil} testID="drapeProgressOverlay">
+              <Animated.View
+                testID="drapeScanline"
+                style={[styles.scanline, { transform: [{ translateY: scanY }] }]}
+              />
+              {elapsedSeconds > 0 && (
+                <View style={styles.elapsedPill}>
+                  <Text style={styles.elapsedText}>{`${elapsedSeconds}s`}</Text>
+                </View>
+              )}
             </View>
+          )}
 
+          {showDressedActions && !isBusy && (
             <View style={styles.floatingTopRight}>
               {onSaveLook && (
                 <Pressable
@@ -418,12 +394,12 @@ export default function MannequinCanvas({
                 </Pressable>
               )}
             </View>
-          </>
-        )}
+          )}
 
-        {!isBusy && !studioError && (
-          <View style={styles.bottomFloorCenter}>{renderAnglePill('angle-')}</View>
-        )}
+          {!isBusy && !studioError && (
+            <View style={styles.bottomFloorCenter}>{renderAnglePill('angle-')}</View>
+          )}
+        </View>
       </View>
 
       {hasFailedResult && (
@@ -458,20 +434,6 @@ export default function MannequinCanvas({
               ) : null}
             </ScrollView>
             <Pressable
-              testID="zoomCompareBtn"
-              accessibilityRole="button"
-              accessibilityLabel={t('mannequinTryOn.compareToggle')}
-              accessibilityState={{ selected: !dressed }}
-              onPress={() => setDressed((prev) => !prev)}
-              style={[styles.zoomCompareBtn, !dressed && styles.zoomCompareBtnActive]}
-            >
-              <Ionicons
-                name={dressed ? 'eye-outline' : 'eye-off-outline'}
-                size={20}
-                color={!dressed ? '#FFFFFF' : '#102A40'}
-              />
-            </Pressable>
-            <Pressable
               testID="closeZoomModalBtn"
               accessibilityRole="button"
               accessibilityLabel={t('mannequinTryOn.closeZoom')}
@@ -490,10 +452,22 @@ export default function MannequinCanvas({
 
 const styles = StyleSheet.create({
   wrap: { alignItems: 'center' },
+  studioCardShadow: {
+    borderRadius: 28,
+    backgroundColor: '#F3F4F6',
+    shadowColor: '#0F2537',
+    shadowOpacity: 0.08,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 4,
+  },
   studioCard: {
+    flex: 1,
     backgroundColor: '#F3F4F6',
     borderRadius: 28,
     overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(16, 42, 64, 0.05)',
     position: 'relative',
   },
   stageFrame: {
@@ -557,31 +531,10 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
   },
-  floatingTopLeftRow: {
-    position: 'absolute',
-    top: 12,
-    left: 12,
-    flexDirection: 'row',
-    gap: 8,
-  },
-  smallCircleAction: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: 'rgba(255, 255, 255, 0.86)',
-    borderWidth: 1,
-    borderColor: 'rgba(16, 42, 64, 0.08)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  smallCircleActionActive: {
-    backgroundColor: '#122F45',
-    borderColor: '#122F45',
-  },
   floatingTopRight: {
     position: 'absolute',
-    top: 12,
-    right: 12,
+    top: 14,
+    right: 14,
     flexDirection: 'row',
     gap: 8,
   },
@@ -589,38 +542,48 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 19,
-    backgroundColor: 'rgba(255, 255, 255, 0.86)',
+    backgroundColor: 'rgba(255, 255, 255, 0.92)',
     borderWidth: 1,
-    borderColor: 'rgba(16, 42, 64, 0.08)',
+    borderColor: 'rgba(16, 42, 64, 0.07)',
+    shadowColor: '#0F2537',
+    shadowOpacity: 0.09,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
     alignItems: 'center',
     justifyContent: 'center',
   },
   circleActionSaved: {
-    backgroundColor: 'rgba(234, 247, 240, 0.94)',
+    backgroundColor: 'rgba(234, 247, 240, 0.96)',
     borderColor: 'rgba(21, 106, 67, 0.25)',
   },
   bottomFloorCenter: {
     position: 'absolute',
-    bottom: 10,
+    bottom: 14,
     left: 12,
     right: 12,
     alignItems: 'center',
   },
   glassPill: {
-    height: 32,
+    height: 36,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.84)',
+    backgroundColor: 'rgba(255, 255, 255, 0.92)',
     borderWidth: 1,
-    borderColor: 'rgba(16, 42, 64, 0.08)',
+    borderColor: 'rgba(16, 42, 64, 0.07)',
     borderRadius: 999,
-    padding: 2,
+    padding: 3,
     gap: 2,
+    shadowColor: '#0F2537',
+    shadowOpacity: 0.1,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 3,
   },
   pillOption: {
-    height: 26,
-    minWidth: 44,
-    paddingHorizontal: 10,
+    height: 28,
+    minWidth: 50,
+    paddingHorizontal: 12,
     borderRadius: 999,
     justifyContent: 'center',
     alignItems: 'center',
@@ -629,7 +592,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#122F45',
   },
   pillText: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
     color: '#334C5E',
   },
@@ -645,23 +608,6 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     justifyContent: 'center',
     alignItems: 'center',
-  },
-  zoomCompareBtn: {
-    position: 'absolute',
-    top: 52,
-    left: 16,
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: 'rgba(255, 255, 255, 0.92)',
-    borderWidth: 1,
-    borderColor: 'rgba(16, 42, 64, 0.1)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  zoomCompareBtnActive: {
-    backgroundColor: '#122F45',
-    borderColor: '#122F45',
   },
   zoomCloseBtn: {
     position: 'absolute',

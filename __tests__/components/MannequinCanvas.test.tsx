@@ -39,7 +39,7 @@ it('uses authenticated studio views and switches all 4 unified angles', async ()
   }
 });
 
-it('toggles before/after on current angle, keeps 4-angle pill visible, and invalidates stale dressed views on bucket change', async () => {
+it('keeps 4-angle pill visible, removes top-left overlay icons, and invalidates stale dressed views on bucket change', async () => {
   const left34Url =
     'https://worker.test/v1/tryon/results/private/' + spec.mannequinBucketId + '/' + 'c'.repeat(64) + '.webp';
   const ui = render(
@@ -50,16 +50,11 @@ it('toggles before/after on current angle, keeps 4-angle pill visible, and inval
     />
   );
   fireEvent(await ui.findByTestId('mannequinDressed'), 'load');
+  expect(ui.queryByTestId('expandZoomBtn')).toBeNull();
+  expect(ui.queryByTestId('compareToggleBtn')).toBeNull();
   expect(ui.getByTestId('angle-left34Url').props.accessibilityState.selected).toBe(true);
   expect(ui.getByTestId('angle-sideUrl')).toBeTruthy();
   expect(ui.getByTestId('angle-backUrl')).toBeTruthy();
-
-  fireEvent.press(ui.getByTestId('compareToggleBtn'));
-  expect(ui.getByTestId('compareToggleBtn').props.accessibilityState.selected).toBe(true);
-  expect(ui.getByTestId('mannequinBare').props.source.uri).toContain('/left34_rgb.png');
-
-  fireEvent.press(ui.getByTestId('compareToggleBtn'));
-  expect(ui.getByTestId('compareToggleBtn').props.accessibilityState.selected).toBe(false);
 
   ui.rerender(<MannequinCanvas mannequinSpec={adjustFit(spec, { build: 3 })} compositeUri={url} />);
   expect(ui.queryByTestId('mannequinDressed')).toBeNull();
@@ -89,12 +84,13 @@ it('allows a failed resolve to be retried through AvatarDisplay', async () => {
   await waitFor(() => expect(ui.getByTestId('mannequinBare')).toBeTruthy());
 });
 
-it('opens and closes the full-screen pinch-to-zoom modal from the dressed mannequin and expand button', async () => {
+it('opens and closes the full-screen pinch-to-zoom modal by tapping the dressed mannequin', async () => {
   const ui = render(<MannequinCanvas mannequinSpec={spec} compositeUri={url} />);
   expect(ui.queryByTestId('expandZoomBtn')).toBeNull();
   fireEvent(await ui.findByTestId('mannequinDressed'), 'load');
 
-  expect(ui.getByTestId('expandZoomBtn')).toBeTruthy();
+  expect(ui.queryByTestId('expandZoomBtn')).toBeNull();
+  expect(ui.queryByTestId('compareToggleBtn')).toBeNull();
   fireEvent.press(ui.getByTestId('mannequinZoomTrigger'));
 
   const scroll = ui.getByTestId('zoomScrollView');
@@ -104,21 +100,12 @@ it('opens and closes the full-screen pinch-to-zoom modal from the dressed manneq
   expect(scroll.props.showsHorizontalScrollIndicator).toBe(false);
   expect(scroll.props.showsVerticalScrollIndicator).toBe(false);
   expect(ui.getByTestId('zoomedMannequinImage').props.source.uri).toBe(url);
-  expect(ui.getByTestId('zoomCompareBtn')).toBeTruthy();
+  expect(ui.queryByTestId('zoomCompareBtn')).toBeNull();
   expect(ui.getByTestId('zoomAngle-frontUrl')).toBeTruthy();
   expect(ui.getByTestId('zoomAngle-left34Url')).toBeTruthy();
   expect(ui.getByTestId('zoomAngle-sideUrl')).toBeTruthy();
   expect(ui.getByTestId('zoomAngle-backUrl')).toBeTruthy();
 
-  fireEvent.press(ui.getByTestId('zoomCompareBtn'));
-  expect(ui.getByTestId('zoomCompareBtn').props.accessibilityState.selected).toBe(true);
-  expect(ui.getByTestId('zoomedMannequinImage').props.source.uri).toContain('/front_rgb.png');
-
-  fireEvent.press(ui.getByTestId('closeZoomModalBtn'));
-  expect(ui.queryByTestId('mannequinZoomModal')).toBeNull();
-
-  fireEvent.press(ui.getByTestId('expandZoomBtn'));
-  expect(ui.getByTestId('mannequinZoomModal')).toBeTruthy();
   fireEvent.press(ui.getByTestId('closeZoomModalBtn'));
   expect(ui.queryByTestId('mannequinZoomModal')).toBeNull();
 });
