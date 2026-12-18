@@ -51,10 +51,13 @@ const OutfitResultsView: React.FC<OutfitResultsViewProps> = ({
       return;
     }
     navContext?.navigate('MannequinTryOn', {
-      initialItems: outfit.items.map((item) => ({
-        id: item.id ? String(item.id) : undefined,
+      initialItems: outfit.items.map((item, idx) => ({
+        id: item.id ? String(item.id) : `item-${idx}`,
         name: item.name,
         image: item.image,
+        imageUrl: typeof item.image === 'string' ? item.image : undefined,
+        category: (item as any).category,
+        subCategory: (item as any).subCategory,
         macroCategory: item.macroCategory,
         type: item.type,
       })),

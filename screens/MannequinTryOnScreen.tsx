@@ -19,6 +19,7 @@ import * as Haptics from 'expo-haptics';
 import * as MediaLibrary from 'expo-media-library';
 import { useTranslation } from 'react-i18next';
 import { Image as MediaImage } from '../src/components/MediaImage';
+import { productImageLoadSource } from '../src/components/ProductImageFallback';
 import MannequinCanvas from '../src/components/MannequinCanvas';
 import MannequinFitControls from '../src/components/MannequinFitControls';
 import { useAppNavigation } from '../hooks/useAppNavigation';
@@ -62,11 +63,79 @@ const DOCK_ICONS: Record<DockSlot, keyof typeof Ionicons.glyphMap> = {
 const SUPABASE_WARDROBE_PATH_RE =
   /\/storage\/v1\/(?:object|render\/image)\/(?:authenticated|public|sign)\/wardrobe-images\//i;
 
-function isVerifiedWardrobeUri(uri: string): boolean {
+const DATA_IMAGE_RE = /^data:image\/(?:jpeg|png|webp);base64,.+/i;
+
+const OUTERWEAR_HINT_RE =
+  /\b(jacket|coat|blazer|cardigan|hoodie|trench|parka|overcoat|vest|gilet|outerwear|overshirt|shacket|bomber|blouson|windbreaker|anorak|peacoat|chore|puffer|raincoat|harrington|mac|field|sport\s+coat|suit\s+jacket|zip[- ]?up)\b/i;
+
+const BOTTOM_HINT_RE =
+  /\b(pants|trousers?|jeans|chinos?|skirt|shorts|leggings|denim|joggers|cargo|slacks|sweatpants|bermuda)\b/i;
+
+const SHOE_HINT_RE =
+  /\b(shoes?|footwear|sneakers?|loafers?|boots?|heels?|sandals?|derby|derbies|oxfords?|brogues?|monk|trainers?|moccasins?|espadrilles?|chelsea|chukka|boat\s+shoes?)\b/i;
+
+function normalizeGarmentPreviewUri(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  return trimmed.replace(/(\.(?:jpe?g|png|webp|avif|gif))&(?=[^&=]+=)/i, '$1?');
+}
+
+function isPublicHttpsGarmentUrl(raw: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:') return false;
+  if (parsed.username || parsed.password) return false;
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host) return false;
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal')
+  ) {
+    return false;
+  }
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) return false;
+  if (host.includes(':')) return false;
+  return true;
+}
+
+function isSupportedGarmentUri(uri: string): boolean {
   if (!uri) return false;
   if (uri.startsWith('file://')) return true;
-  if (wardrobeMediaReference(uri)) return true;
-  return SUPABASE_WARDROBE_PATH_RE.test(uri);
+  if (DATA_IMAGE_RE.test(uri)) return true;
+  if (wardrobeMediaReference(uri) || SUPABASE_WARDROBE_PATH_RE.test(uri)) return true;
+  return isPublicHttpsGarmentUrl(uri);
+}
+
+function sanitizeGarmentId(rawId: unknown, slot: TryOnGarmentSlot, index: number): string {
+  const fallback = `item-${slot}-${index}`;
+  if (rawId === undefined || rawId === null) return fallback;
+  const cleaned = String(rawId)
+    .trim()
+    .replace(/[^a-zA-Z0-9._-]/g, '-')
+    .slice(0, 128);
+  return /^[a-zA-Z0-9._-]{1,128}$/.test(cleaned) ? cleaned : fallback;
+}
+
+function buildRenderKey(
+  userId: string | undefined,
+  bucketId: string,
+  fitIntent: TryOnFitIntent,
+  tuckPolicy: TryOnTuckPolicy,
+  items: Choice[]
+): string {
+  return JSON.stringify([
+    userId,
+    bucketId,
+    fitIntent,
+    tuckPolicy,
+    items.map((g) => [g.id, g.slot, g.source, g.imageUri]),
+  ]);
 }
 
 function basic(id: string, name: string, slot: DockSlot, preview: number): Choice {
@@ -108,19 +177,20 @@ function defaultBasicForSlot(slot: DockSlot): Choice | undefined {
   return STUDIO_SAMPLES.find((s) => s.id === DEFAULT_STUDIO_KIT_IDS[slot]);
 }
 
-function withDefaultComplements(verified: Choice[], hasUnverified: boolean): Choice[] {
+function withDefaultComplements(
+  verified: Choice[],
+  hasRouteItems: boolean,
+  hasUnverified: boolean
+): Choice[] {
   const passes = outfitPasses(verified);
-  if (hasUnverified) return passes;
+  if (hasRouteItems || hasUnverified) return passes;
   if (passes.some((p) => p.slot === 'dress')) return passes;
-  if (passes.length >= 2) return passes;
+  if (passes.length > 0) return passes;
 
-  const filledSlots = new Set(passes.map((p) => p.slot));
-  const next = [...passes];
+  const next: Choice[] = [];
   for (const slot of DOCK_SLOTS) {
-    if (!filledSlots.has(slot)) {
-      const fallback = defaultBasicForSlot(slot);
-      if (fallback) next.push(fallback);
-    }
+    const fallback = defaultBasicForSlot(slot);
+    if (fallback) next.push(fallback);
   }
   return outfitPasses(next);
 }
@@ -129,7 +199,10 @@ function resolveInitialItemImage(item: MannequinTryOnInputItem): string | number
   const candidates = [item.imageUrl, item.thumbnailUrl, item.image];
   for (const cand of candidates) {
     if (typeof cand === 'number') return cand;
-    if (typeof cand === 'string' && cand.trim().length > 0) return cand.trim();
+    if (typeof cand === 'string') {
+      const normalized = normalizeGarmentPreviewUri(cand);
+      if (normalized.length > 0) return normalized;
+    }
   }
   return undefined;
 }
@@ -137,20 +210,34 @@ function resolveInitialItemImage(item: MannequinTryOnInputItem): string | number
 function resolveSlotForInputItem(item: MannequinTryOnInputItem): TryOnGarmentSlot {
   if (item.slot) return item.slot;
   const candidateFields = [item.macroCategory, item.category, item.type, item.garmentType, item.subCategory];
-  const outerwearHintRe =
-    /\b(jacket|coat|blazer|cardigan|hoodie|trench|parka|overcoat|vest|gilet|outerwear)\b/i;
+  const combinedName = `${item.subCategory || ''} ${item.name || ''}`.toLowerCase();
 
   for (const rawField of candidateFields) {
     const token = typeof rawField === 'string' ? rawField.trim().toLowerCase() : '';
     if (!token || token === 'other') continue;
-    if (/^(shoes?|footwear|sneakers?|loafers?|boots?|heels?|sandals?)$/.test(token)) return 'shoes';
+    if (
+      /^(shoes?|footwear|sneakers?|loafers?|boots?|heels?|sandals?|derby|derbies|oxfords?|brogues?|monk|trainers?|moccasins?|espadrilles?|chelsea|chukka|boat\s+shoes?)$/.test(
+        token
+      )
+    ) {
+      if (/^oxfords?$/.test(token) && /\boxford\b.*\b(shirt|button|collar|polo)\b/.test(combinedName)) {
+        return 'top';
+      }
+      return 'shoes';
+    }
     if (/^(dress|dresses|gown|jumpsuit|romper)$/.test(token)) return 'dress';
     if (
-      /^(outerwear|layer|jacket|coat|blazer|cardigan|hoodie|trench|parka|overcoat|vest|gilet)$/.test(token)
+      /^(outerwear|layer|jacket|coat|blazer|cardigan|hoodie|trench|parka|overcoat|vest|gilet|overshirt|shacket|bomber|blouson|windbreaker|anorak|peacoat|chore|puffer|raincoat|harrington|mac|field|sport\s+coat|suit\s+jacket|zip[- ]?up)$/.test(
+        token
+      )
     ) {
       return 'layer';
     }
-    if (/^(bottom|bottoms|lower_body|pants|trousers|jeans|chinos|skirt|shorts|leggings)$/.test(token)) {
+    if (
+      /^(bottom|bottoms|lower_body|pants|trousers?|jeans|chinos?|skirt|shorts|leggings|denim|joggers|cargo|slacks|sweatpants|bermuda)$/.test(
+        token
+      )
+    ) {
       return 'bottom';
     }
     if (
@@ -161,13 +248,21 @@ function resolveSlotForInputItem(item: MannequinTryOnInputItem): TryOnGarmentSlo
       return 'accessory';
     }
     if (/^(top|tops|upper_body|shirt|t-shirt|tee|polo|sweater)$/.test(token)) {
-      return outerwearHintRe.test(`${item.subCategory || ''} ${item.name || ''}`) ? 'layer' : 'top';
+      return OUTERWEAR_HINT_RE.test(combinedName) ? 'layer' : 'top';
     }
   }
 
-  const combinedName = `${item.subCategory || ''} ${item.name || ''}`.toLowerCase();
   if (/\boxford\b.*\b(shirt|button|collar|polo)\b/.test(combinedName)) {
     return 'top';
+  }
+  if (OUTERWEAR_HINT_RE.test(combinedName)) {
+    return 'layer';
+  }
+  if (SHOE_HINT_RE.test(combinedName)) {
+    return 'shoes';
+  }
+  if (BOTTOM_HINT_RE.test(combinedName)) {
+    return 'bottom';
   }
   return mapCategoryToTryOnSlot(
     item.category || item.garmentType || item.type || item.macroCategory,
@@ -178,7 +273,8 @@ function resolveSlotForInputItem(item: MannequinTryOnInputItem): TryOnGarmentSlo
 
 function toVerifiedChoice(
   item: MannequinTryOnInputItem,
-  source?: 'user' | 'catalog'
+  source?: 'user' | 'catalog',
+  index = 0
 ): {
   choice?: Choice;
   unverified?: UnverifiedSlotPreview;
@@ -190,15 +286,15 @@ function toVerifiedChoice(
     const sample = STUDIO_SAMPLES.find((g) => g.preview === preview);
     return sample ? { choice: sample } : {};
   }
-  if (!preview || !item.id) return {};
-  if (preview.startsWith('asset://')) {
+  if (!preview) return {};
+  if (preview.startsWith('asset://basic_')) {
     const sample = STUDIO_SAMPLES.find((g) => g.imageUri === preview);
     return sample ? { choice: sample } : {};
   }
-  if (isVerifiedWardrobeUri(preview)) {
+  if (isSupportedGarmentUri(preview)) {
     return {
       choice: {
-        id: String(item.id),
+        id: sanitizeGarmentId(item.id, slot, index),
         name: item.name || item.subCategory || slot,
         slot,
         imageUri: preview,
@@ -214,26 +310,41 @@ function toVerifiedChoice(
   return {};
 }
 
+function pushVerifiedChoiceWithCollisionCheck(verified: Choice[], choice: Choice): void {
+  if (choice.slot === 'top') {
+    const existingTop = verified.find((c) => c.slot === 'top');
+    const hasLayer = verified.some((c) => c.slot === 'layer');
+    if (existingTop && !hasLayer) {
+      if (OUTERWEAR_HINT_RE.test(existingTop.name || '') && !OUTERWEAR_HINT_RE.test(choice.name || '')) {
+        existingTop.slot = 'layer';
+      } else {
+        choice.slot = 'layer';
+      }
+    }
+  }
+  verified.push(choice);
+}
+
 function parseRouteItems(params: RootStackParamList['MannequinTryOn']) {
   const verified: Choice[] = [];
   const unverifiedBySlot: Partial<Record<DockSlot, UnverifiedSlotPreview>> = {};
 
-  for (const g of params?.initialGarments ?? []) {
+  (params?.initialGarments ?? []).forEach((g, idx) => {
     const basicSample = STUDIO_SAMPLES.find((s) => s.imageUri === g.imageUri);
     if (basicSample) {
-      verified.push(basicSample);
-      continue;
+      pushVerifiedChoiceWithCollisionCheck(verified, { ...basicSample });
+      return;
     }
-    const res = toVerifiedChoice({ ...g, imageUrl: g.imageUri }, g.source);
-    if (res.choice) verified.push(res.choice);
+    const res = toVerifiedChoice({ ...g, imageUrl: g.imageUri }, g.source, idx);
+    if (res.choice) pushVerifiedChoiceWithCollisionCheck(verified, res.choice);
     if (res.unverified) unverifiedBySlot[res.unverified.slot] = res.unverified;
-  }
+  });
 
-  for (const item of params?.initialItems ?? []) {
-    const res = toVerifiedChoice(item);
-    if (res.choice) verified.push(res.choice);
+  (params?.initialItems ?? []).forEach((item, idx) => {
+    const res = toVerifiedChoice(item, undefined, idx);
+    if (res.choice) pushVerifiedChoiceWithCollisionCheck(verified, res.choice);
     if (res.unverified) unverifiedBySlot[res.unverified.slot] = res.unverified;
-  }
+  });
 
   return {
     verified,
@@ -294,12 +405,27 @@ export default function MannequinTryOnScreen() {
     [t]
   );
 
+  const initialPieces = useMemo(
+    () =>
+      withDefaultComplements(
+        routeParsed.verified,
+        routeParsed.hasRouteItems,
+        Object.keys(routeParsed.unverifiedBySlot).length > 0
+      ),
+    [routeParsed]
+  );
+  const routeKey = useMemo(
+    () =>
+      JSON.stringify(
+        routeParsed.verified.map((g) => [g.id, g.slot, g.source, g.imageUri])
+      ),
+    [routeParsed.verified]
+  );
+
   const [unverifiedBySlot, setUnverifiedBySlot] = useState<Partial<Record<DockSlot, UnverifiedSlotPreview>>>(
     () => routeParsed.unverifiedBySlot
   );
-  const [pieces, setPieces] = useState<Choice[]>(() =>
-    withDefaultComplements(routeParsed.verified, Object.keys(routeParsed.unverifiedBySlot).length > 0)
-  );
+  const [pieces, setPieces] = useState<Choice[]>(() => initialPieces);
   const [pickerSlot, setPickerSlot] = useState<DockSlot | null>(null);
   const [fitModalVisible, setFitModalVisible] = useState(false);
   const [sourceTab, setSourceTab] = useState<SourceTab>(() =>
@@ -321,22 +447,21 @@ export default function MannequinTryOnScreen() {
 
   const inProgress = useRef(false);
   const angleInProgress = useRef(false);
-  const autoDrapedRef = useRef(false);
+  const autoDrapedKeyRef = useRef<string | null>(null);
   const latestEdit = useRef(0);
   const latestKeyRef = useRef('');
   const consentResolver = useRef<((accepted: boolean) => void) | null>(null);
   const cachedShareFile = useRef<{ url: string; localUri: string } | null>(null);
 
   useEffect(() => {
-    const hasUnverified = Object.keys(routeParsed.unverifiedBySlot).length > 0;
     setUnverifiedBySlot(routeParsed.unverifiedBySlot);
-    setPieces(withDefaultComplements(routeParsed.verified, hasUnverified));
+    setPieces(initialPieces);
     setRender(undefined);
     setActiveAngle('front');
     setLoadingAngle(null);
     setError('');
-    autoDrapedRef.current = false;
-  }, [routeParsed, userId]);
+    autoDrapedKeyRef.current = null;
+  }, [routeParsed, initialPieces, userId]);
 
   useEffect(() => {
     if (closetChoices.length > 0 && routeParsed.verified.every((v) => v.source === 'user')) {
@@ -434,13 +559,7 @@ export default function MannequinTryOnScreen() {
     consentResolver.current = null;
   }, []);
 
-  const key = JSON.stringify([
-    userId,
-    spec.mannequinBucketId,
-    fitIntent,
-    tuckPolicy,
-    pieces.map((g) => [g.id, g.slot, g.source, g.imageUri]),
-  ]);
+  const key = buildRenderKey(userId, spec.mannequinBucketId, fitIntent, tuckPolicy, pieces);
   latestKeyRef.current = key;
   const resultsByAngle = render?.key === key ? render.resultsByAngle : undefined;
   const currentResultUrl = resultsByAngle?.[activeAngle] ?? resultsByAngle?.front ?? '';
@@ -449,10 +568,12 @@ export default function MannequinTryOnScreen() {
     async (overridePieces?: Choice[]) => {
       const targetPieces = overridePieces ?? pieces;
       if (inProgress.current || !targetPieces.length || !requireFeature('tryOns')) return;
+      const requestKey = buildRenderKey(userId, spec.mannequinBucketId, fitIntent, tuckPolicy, targetPieces);
       inProgress.current = true;
       try {
         const allowed = await ensureTryOnConsent();
         if (!allowed || useAuthStore.getState().user?.id !== userId) return;
+        autoDrapedKeyRef.current = routeKey;
         setIsBusy(true);
         setError('');
         const data = await renderMultiGarmentOutfit({
@@ -463,7 +584,7 @@ export default function MannequinTryOnScreen() {
           fitIntent,
           tuckPolicy,
         });
-        setRender({ key, resultsByAngle: { front: data.resultUrl } });
+        setRender({ key: requestKey, resultsByAngle: { front: data.resultUrl } });
         setActiveAngle('front');
         setSavedUrl('');
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
@@ -474,7 +595,7 @@ export default function MannequinTryOnScreen() {
         setIsBusy(false);
       }
     },
-    [pieces, requireFeature, ensureTryOnConsent, userId, spec, fitIntent, tuckPolicy, key, t]
+    [pieces, requireFeature, ensureTryOnConsent, userId, spec, fitIntent, tuckPolicy, t]
   );
 
   const handleSelectAngle = useCallback(
@@ -516,22 +637,32 @@ export default function MannequinTryOnScreen() {
 
   // Auto-drape on mount when opened with a multi-item look containing >= 1 runnable item and prior consent
   useEffect(() => {
-    if (autoDrapedRef.current || !routeParsed.hasRouteItems || routeParsed.verified.length === 0 || !userId) {
+    if (
+      autoDrapedKeyRef.current === routeKey ||
+      !routeParsed.hasRouteItems ||
+      initialPieces.length === 0 ||
+      !userId
+    ) {
       return;
     }
     let cancelled = false;
     void AsyncStorage.getItem(`tryon_consent_v1_${userId}`)
       .then((stored) => {
-        if (!cancelled && stored === 'true' && !autoDrapedRef.current && !inProgress.current) {
-          autoDrapedRef.current = true;
-          void drape();
+        if (
+          !cancelled &&
+          stored === 'true' &&
+          autoDrapedKeyRef.current !== routeKey &&
+          !inProgress.current
+        ) {
+          autoDrapedKeyRef.current = routeKey;
+          void drape(initialPieces);
         }
       })
       .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [routeParsed.hasRouteItems, routeParsed.verified.length, userId, drape]);
+  }, [routeKey, routeParsed.hasRouteItems, initialPieces, userId, drape]);
 
   const downloadResultToCache = useCallback(
     async (url: string): Promise<string> => {
@@ -724,7 +855,7 @@ export default function MannequinTryOnScreen() {
                   <>
                     <MediaImage
                       style={s.dockThumb}
-                      source={typeof item.preview === 'string' ? { uri: item.preview } : item.preview}
+                      source={typeof item.preview === 'string' ? productImageLoadSource(item.preview) : item.preview}
                       resizeMode="contain"
                     />
                     {!isBusy && (
@@ -753,7 +884,7 @@ export default function MannequinTryOnScreen() {
                         style={[s.dockThumb, s.dockThumbDimmed]}
                         source={
                           typeof unverified.preview === 'string'
-                            ? { uri: unverified.preview }
+                            ? productImageLoadSource(unverified.preview)
                             : unverified.preview
                         }
                         resizeMode="contain"
@@ -866,7 +997,7 @@ export default function MannequinTryOnScreen() {
                     >
                       <MediaImage
                         style={s.gridThumb}
-                        source={typeof item.preview === 'string' ? { uri: item.preview } : item.preview}
+                        source={typeof item.preview === 'string' ? productImageLoadSource(item.preview) : item.preview}
                         resizeMode="contain"
                       />
                       {selected && (

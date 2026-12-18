@@ -3655,12 +3655,44 @@ const AIOutfitGenerator = () => {
             activeOpacity={0.85}
             style={styles.mannequinTryOnAction}
             accessibilityRole="button"
-            onPress={() =>
+            onPress={() => {
+              const macroToSlot = {
+                outerwear: 'layer',
+                top: 'top',
+                bottom: 'bottom',
+                shoes: 'shoes',
+                dress: 'dress',
+                accessory: 'accessory',
+              } as const;
               navigation.navigate('MannequinTryOn', {
-                initialItems: outfit.items,
+                initialItems: outfit.items.map((item, idx) => {
+                  const rawMacro = String(item.macroCategory || item.type || '').trim().toLowerCase();
+                  const macro =
+                    rawMacro === 'accessory' || rawMacro === 'dress'
+                      ? rawMacro
+                      : canonicalizeMacroCategory(item.macroCategory || item.type || '');
+                  const slot = macroToSlot[macro as keyof typeof macroToSlot];
+                  const imageUrl =
+                    typeof (item as any).imageUrl === 'string' && (item as any).imageUrl
+                      ? (item as any).imageUrl
+                      : typeof item.image === 'string'
+                        ? item.image
+                        : undefined;
+                  return {
+                    id: item.id ? String(item.id) : `stylist-${index}-${idx}`,
+                    name: item.name,
+                    brand: item.brand,
+                    category: item.category,
+                    macroCategory: item.macroCategory,
+                    type: item.type,
+                    image: item.image,
+                    imageUrl,
+                    ...(slot ? { slot } : {}),
+                  };
+                }),
                 sourceScreen: 'AIOutfit',
-              })
-            }
+              });
+            }}
           >
             <Ionicons name="body-outline" size={17} color="#173A65" />
             <ScaledText style={styles.mannequinTryOnActionText} minScale={0.7}>

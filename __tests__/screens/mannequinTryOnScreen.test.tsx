@@ -273,10 +273,10 @@ describe('MannequinTryOnScreen', () => {
     ]);
   });
 
-  it('never sends unverified third-party shop URLs and offers 1-tap Match from Closet/Studio', async () => {
+  it('keeps invalid/non-HTTPS URLs (e.g. http://localhost/bad.jpg) in unverifiedBySlot, never sends them to renderMultiGarmentOutfit, and offers 1-tap Match', async () => {
     mockRouteParams = {
       initialItems: [
-        { id: 'shop-1', name: 'Brand Coat', imageUrl: 'https://shop.example.com/coat.jpg', category: 'outerwear' },
+        { id: 'bad-1', name: 'Bad Local Coat', imageUrl: 'http://localhost/bad.jpg', category: 'outerwear' },
       ],
       sourceScreen: 'HomeScreen',
     };
@@ -285,10 +285,233 @@ describe('MannequinTryOnScreen', () => {
     expect(ui.queryByTestId('shopRightsBanner')).toBeNull();
     expect(ui.getByText('Swap')).toBeTruthy();
     expect(ui.getByTestId('matchUnverifiedBtn')).toBeTruthy();
+    expect(mockedRender).not.toHaveBeenCalled();
 
     fireEvent.press(ui.getByTestId('matchUnverifiedBtn'));
     expect(ui.queryByTestId('matchUnverifiedBtn')).toBeNull();
     expect(ui.getByTestId('clearSlot-layer')).toBeTruthy();
+  });
+
+  it('loads all 4 exact HTTPS AI-generated shop items with repaired Inditex URLs, source user, no Swap/Studio Basics replacement, and sends all 4 to renderMultiGarmentOutfit', async () => {
+    await AsyncStorage.setItem('tryon_consent_v1_user-mannequin-1', 'true');
+    const dressedUrl =
+      'https://worker.test/v1/tryon/results/private/' + manualSpec().mannequinBucketId + '/' + 'a'.repeat(64) + '.webp';
+    mockedRender.mockResolvedValueOnce({
+      success: true,
+      resultUrl: dressedUrl,
+      resultImage: dressedUrl,
+      cacheHit: false,
+      telemetry: { requestId: 'req-shop-4', totalMs: 500, passes: [] },
+    });
+
+    mockRouteParams = {
+      sourceScreen: 'AIOutfit',
+      initialItems: [
+        {
+          id: 'md-blazer-1',
+          name: 'Massimo Dutti Wool Blazer',
+          brand: 'Massimo Dutti',
+          macroCategory: 'outerwear',
+          slot: 'layer',
+          imageUrl: 'https://static.massimodutti.net/assets/public/blazer.jpg',
+        },
+        {
+          id: 'cos-shirt-1',
+          name: 'COS Poplin Shirt',
+          brand: 'COS',
+          macroCategory: 'top',
+          slot: 'top',
+          imageUrl: 'https://lp2.hm.com/hmgoepprod/cos-shirt.jpg',
+        },
+        {
+          id: 'zara-trousers-1',
+          name: 'Zara Pleated Trousers',
+          brand: 'Zara',
+          macroCategory: 'bottom',
+          slot: 'bottom',
+          imageUrl: 'https://static.zara.net/assets/public/trousers.jpg&w=1024',
+        },
+        {
+          id: 'zara-loafers-1',
+          name: 'Zara Leather Loafers',
+          brand: 'Zara',
+          macroCategory: 'shoes',
+          slot: 'shoes',
+          imageUrl: 'https://static.zara.net/assets/public/loafers.png',
+        },
+      ],
+    };
+
+    const ui = render(<MannequinTryOnScreen />);
+    await ui.findByTestId('mannequinBare');
+
+    expect(ui.getByTestId('clearSlot-layer')).toBeTruthy();
+    expect(ui.getByTestId('clearSlot-top')).toBeTruthy();
+    expect(ui.getByTestId('clearSlot-bottom')).toBeTruthy();
+    expect(ui.getByTestId('clearSlot-shoes')).toBeTruthy();
+    expect(ui.queryByText('Swap')).toBeNull();
+    expect(ui.queryByTestId('matchUnverifiedBtn')).toBeNull();
+
+    await waitFor(() => expect(mockedRender).toHaveBeenCalledTimes(1));
+    const sentGarments = mockedRender.mock.calls[0][0].garments;
+    expect(sentGarments).toHaveLength(4);
+    expect(sentGarments.map((g: { id: string; slot: string; source: string; imageUri: string }) => [g.slot, g.id, g.source, g.imageUri])).toEqual([
+      ['bottom', 'zara-trousers-1', 'user', 'https://static.zara.net/assets/public/trousers.jpg?w=1024'],
+      ['top', 'cos-shirt-1', 'user', 'https://lp2.hm.com/hmgoepprod/cos-shirt.jpg'],
+      ['layer', 'md-blazer-1', 'user', 'https://static.massimodutti.net/assets/public/blazer.jpg'],
+      ['shoes', 'zara-loafers-1', 'user', 'https://static.zara.net/assets/public/loafers.png'],
+    ]);
+  });
+
+  it('renders ONLY the 1 user-selected item for single-item route navigation without padding Studio Basics', async () => {
+    mockRouteParams = {
+      sourceScreen: 'AIOutfit',
+      initialItems: [
+        {
+          id: 'single-top-1',
+          name: 'Linen Overshirt',
+          macroCategory: 'top',
+          imageUrl: 'https://cdn.example.com/overshirt.jpg',
+        },
+      ],
+    };
+
+    const ui = render(<MannequinTryOnScreen />);
+    await ui.findByTestId('mannequinBare');
+
+    expect(ui.getByTestId('clearSlot-layer')).toBeTruthy();
+    expect(ui.queryByTestId('clearSlot-top')).toBeNull();
+    expect(ui.queryByTestId('clearSlot-bottom')).toBeNull();
+    expect(ui.queryByTestId('clearSlot-shoes')).toBeNull();
+
+    fireEvent.press(ui.getByTestId('mannequinRenderCompositeBtn'));
+    await ui.findByTestId('consentAgreeBtn');
+    fireEvent.press(ui.getByTestId('consentAgreeBtn'));
+
+    await waitFor(() => expect(mockedRender).toHaveBeenCalledTimes(1));
+    expect(mockedRender.mock.calls[0][0].garments.map((g: { id: string; slot: string }) => [g.slot, g.id])).toEqual([
+      ['layer', 'single-top-1'],
+    ]);
+  });
+
+  it('fills the 4-piece default Studio Basics kit when opened with params: undefined', async () => {
+    mockRouteParams = undefined;
+    const ui = render(<MannequinTryOnScreen />);
+    await ui.findByTestId('mannequinBare');
+
+    expect(ui.getByTestId('clearSlot-layer')).toBeTruthy();
+    expect(ui.getByTestId('clearSlot-top')).toBeTruthy();
+    expect(ui.getByTestId('clearSlot-bottom')).toBeTruthy();
+    expect(ui.getByTestId('clearSlot-shoes')).toBeTruthy();
+
+    fireEvent.press(ui.getByTestId('mannequinRenderCompositeBtn'));
+    await ui.findByTestId('consentAgreeBtn');
+    fireEvent.press(ui.getByTestId('consentAgreeBtn'));
+
+    await waitFor(() => expect(mockedRender).toHaveBeenCalledTimes(1));
+    expect(mockedRender.mock.calls[0][0].garments.map((g: { id: string; slot: string }) => [g.slot, g.id])).toEqual([
+      ['bottom', 'basic_brown_pants'],
+      ['top', 'basic_white_tshirt'],
+      ['layer', 'basic_navy_jacket'],
+      ['shoes', 'basic_brown_loafers'],
+    ]);
+  });
+
+  it('keeps all items when id is missing or when overshirt + shirt both arrive as top', async () => {
+    mockRouteParams = {
+      sourceScreen: 'AIOutfit',
+      initialItems: [
+        {
+          name: 'Cotton Overshirt',
+          macroCategory: 'top',
+          imageUrl: 'https://cdn.example.com/overshirt.jpg',
+        },
+        {
+          name: 'Poplin Shirt',
+          macroCategory: 'top',
+          imageUrl: 'https://cdn.example.com/shirt.jpg',
+        },
+        {
+          name: 'Cargo Trousers',
+          type: 'cargo',
+          imageUrl: 'https://cdn.example.com/cargo.jpg',
+        },
+        {
+          name: 'Leather Derbies',
+          type: 'derbies',
+          imageUrl: 'https://cdn.example.com/derbies.jpg',
+        },
+      ],
+    };
+
+    const ui = render(<MannequinTryOnScreen />);
+    await ui.findByTestId('mannequinBare');
+
+    expect(ui.getByTestId('clearSlot-layer')).toBeTruthy();
+    expect(ui.getByTestId('clearSlot-top')).toBeTruthy();
+    expect(ui.getByTestId('clearSlot-bottom')).toBeTruthy();
+    expect(ui.getByTestId('clearSlot-shoes')).toBeTruthy();
+
+    fireEvent.press(ui.getByTestId('mannequinRenderCompositeBtn'));
+    await ui.findByTestId('consentAgreeBtn');
+    fireEvent.press(ui.getByTestId('consentAgreeBtn'));
+
+    await waitFor(() => expect(mockedRender).toHaveBeenCalledTimes(1));
+    expect(mockedRender.mock.calls[0][0].garments.map((g: { id: string; slot: string }) => [g.slot, g.id])).toEqual([
+      ['bottom', 'item-bottom-2'],
+      ['top', 'item-top-1'],
+      ['layer', 'item-layer-0'],
+      ['shoes', 'item-shoes-3'],
+    ]);
+  });
+
+  it('updates pieces and auto-drapes the new outfit when re-rendered with a second outfit params', async () => {
+    await AsyncStorage.setItem('tryon_consent_v1_user-mannequin-1', 'true');
+    const bucketId = manualSpec().mannequinBucketId;
+    const look1Url = `https://worker.test/v1/tryon/results/private/${bucketId}/${'1'.repeat(64)}.webp`;
+    const look2Url = `https://worker.test/v1/tryon/results/private/${bucketId}/${'2'.repeat(64)}.webp`;
+
+    mockedRender
+      .mockResolvedValueOnce({
+        success: true,
+        resultUrl: look1Url,
+        resultImage: look1Url,
+        cacheHit: false,
+        telemetry: { requestId: 'req-look-1', totalMs: 300, passes: [] },
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        resultUrl: look2Url,
+        resultImage: look2Url,
+        cacheHit: false,
+        telemetry: { requestId: 'req-look-2', totalMs: 300, passes: [] },
+      });
+
+    mockRouteParams = {
+      sourceScreen: 'AIOutfit',
+      initialItems: [
+        { id: 'look1-top', name: 'Look 1 Shirt', slot: 'top', imageUrl: 'https://cdn.example.com/look1-top.jpg' },
+      ],
+    };
+
+    const ui = render(<MannequinTryOnScreen />);
+    await waitFor(() => expect(mockedRender).toHaveBeenCalledTimes(1));
+    expect(mockedRender.mock.calls[0][0].garments.map((g: { id: string }) => g.id)).toEqual(['look1-top']);
+
+    mockRouteParams = {
+      sourceScreen: 'AIOutfit',
+      initialItems: [
+        { id: 'look2-top', name: 'Look 2 Sweater', slot: 'top', imageUrl: 'https://cdn.example.com/look2-top.jpg' },
+        { id: 'look2-bottom', name: 'Look 2 Chinos', slot: 'bottom', imageUrl: 'https://cdn.example.com/look2-bottom.jpg' },
+      ],
+    };
+
+    ui.rerender(<MannequinTryOnScreen />);
+    await waitFor(() => expect(mockedRender).toHaveBeenCalledTimes(2));
+    expect(mockedRender.mock.calls[1][0].garments.map((g: { id: string }) => g.id)).toEqual([
+      'look2-bottom',
+      'look2-top',
+    ]);
   });
 
   it('auto-fills 4-piece Studio Basics kit when opened empty and auto-drapes when opened with prior consent', async () => {
