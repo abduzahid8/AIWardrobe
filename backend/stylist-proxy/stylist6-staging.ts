@@ -20,16 +20,20 @@
  */
 import { signStylistTransport, STYLIST_TRANSPORT_MAX_BODY_BYTES } from '../stylist-node/transport/signature.mjs';
 
-// Pinned Stylist 6 Fluid Compute staging deployment (branch ai_fashion_stylist).
-// Active READY Compute Preview gv1sx1dcv (dpl_NGKnHotVgXPszPM9hK8hdanTJxie; targeting sxzdnsondpdofvupohhd; maxDuration: 300; computeConfigured: true).
-// Previous rollback targets: 9gwqkmv1c (dpl_Csnzst8PsgKbG9N1JTfyU6ERBYA5; commit 7155977a), 5c925fhk2 (commit 822fd095), gibkm7rl5 (commit 3b2779d2), Render canary (stylist6-render-staging.ts).
+// Pinned Stylist 6 Fluid Compute staging deployment (branch save_generated_clothing_images / main).
+// Active READY Compute Preview m034nbg0q (dpl_HFEE8qwPkQ69Z18DbYnCNn1boSxA; targeting sxzdnsondpdofvupohhd; maxDuration: 300; computeConfigured: true).
+// Previous rollback targets: gv1sx1dcv (dpl_NGKnHotVgXPszPM9hK8hdanTJxie), jn8zjd24i, 9gwqkmv1c (dpl_Csnzst8PsgKbG9N1JTfyU6ERBYA5; commit 7155977a), 5c925fhk2 (commit 822fd095), gibkm7rl5 (commit 3b2779d2), Render canary (stylist6-render-staging.ts).
 // Runs Phase 11-13 Autonomous Visual Stylist (Act 1 Showroom + Act 2 Portfolio Editor +
 // Parallel Visual Swaps) with 75s default compute budget and zero Render sleep cold starts.
 // Production Stylist 5 remains untouched.
 // Keep the JWT + HMAC transport and quotas unchanged; no production routing.
 // Fail-closed idempotency + RLS migration included.
 // Repoint ONLY to another verified Stylist 6 staging Preview, never to production.
-const DEFAULT_NODE_ORIGIN = 'https://aiwardrobe-stylist-compute-gv1sx1dcv-abduzahid8s-projects.vercel.app';
+const DEFAULT_NODE_ORIGIN = 'https://aiwardrobe-stylist-compute-m034nbg0q-abduzahid8s-projects.vercel.app';
+const SUPERSEDED_ORIGINS = new Set([
+  'https://aiwardrobe-stylist-compute-jn8zjd24i-abduzahid8s-projects.vercel.app',
+  'https://aiwardrobe-stylist-compute-gv1sx1dcv-abduzahid8s-projects.vercel.app',
+]);
 const NODE_ROUTE = '/api/stylist6-generate-outfits';
 const MAX_COMPUTE_RESPONSE_BYTES = 2 * 1024 * 1024;
 const CORS = {
@@ -49,6 +53,7 @@ function resolveNodeOrigin(): string | null {
     if (u.protocol !== 'https:') return null;
     if (!u.hostname.toLowerCase().endsWith('.vercel.app')) return null;
     if (u.pathname && u.pathname !== '/') return null;
+    if (SUPERSEDED_ORIGINS.has(u.origin)) return DEFAULT_NODE_ORIGIN;
     return u.origin;
   } catch {
     return null;
