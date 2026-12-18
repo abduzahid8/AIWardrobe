@@ -32,3 +32,37 @@ Ship an **excellent, scalable personalized AI fashion stylist** that generates u
 `backend/stylist6/` (creative/editorial/ranking/critique), `backend/stylist-node/` (cloud compute), `supabase/functions/aiw-stylist6-node-staging/` (isolated staging proxy), `screens/AIOutfitmaker.tsx` and `src/services/stylist6Dev.ts` (client), `docs/reports/` (QA and acceptance).
 
 The north-star specification is authoritative for stylist quality priorities; do not silently remove or weaken its requirements.
+
+## Local iOS Simulator & Metro testing
+Reuse the pre-configured local Simulator (where Expo Go and the signed-in session already live) instead of booting a fresh device:
+
+- **Target Simulator**: `iPhone 17 Pro` (`iOS 26.5`), UDID `60B92CCE-C4AB-4067-8B12-E14A35322B27`, running Expo Go (`host.exp.Exponent`).
+- **Check / boot the Simulator**:
+  ```bash
+  xcrun simctl list devices booted
+  # If not booted:
+  xcrun simctl boot 60B92CCE-C4AB-4067-8B12-E14A35322B27 && open -a Simulator
+  ```
+- **Metro server (port `8084` from `/Users/v.zahid/AIWardrobe`)**:
+  - Health check: `curl -s http://127.0.0.1:8084/status` (expects `packager-status:running`).
+  - If not running, start as a daemon: `cd /Users/v.zahid/AIWardrobe && npx expo start --clear --port 8084`.
+  - **Worktree sync rule**: Metro serves `/Users/v.zahid/AIWardrobe` (`main`). When editing in a git worktree (e.g. `integrate_ai_wardrobe_features`), commit changes and fast-forward `main` before reloading:
+    `git -C /Users/v.zahid/AIWardrobe merge --ff-only <branch>`
+- **Open / reload the app in Expo Go**:
+  ```bash
+  xcrun simctl openurl 60B92CCE-C4AB-4067-8B12-E14A35322B27 exp://127.0.0.1:8084
+  ```
+- **Capture & inspect screenshots**:
+  ```bash
+  xcrun simctl io 60B92CCE-C4AB-4067-8B12-E14A35322B27 screenshot /tmp/sim_check.png
+  ```
+  Always inspect rendered PNGs visually; never commit temporary screenshots into the repo.
+- **Automated UI testing with Maestro** (`/Users/v.zahid/.maestro/bin/maestro`, v2.8+):
+  ```bash
+  /Users/v.zahid/.maestro/bin/maestro --device 60B92CCE-C4AB-4067-8B12-E14A35322B27 test --test-output-dir /tmp/maestro-out <flow.yaml>
+  ```
+  - Set `appId: host.exp.Exponent` and open via `openLink: exp://127.0.0.1:8084`.
+  - Keep `takeScreenshot:` names relative (e.g. `takeScreenshot: my_shot`); Maestro rejects absolute paths and writes PNGs under `<test-output-dir>/<timestamp>/<flow>/takeScreenshot/`.
+  - After `npx expo start --clear`, allow 30–40s (`timeout: 40000`) on the first assertion for cold iOS bundle compilation.
+  - Useful `testID`s: `inspoTab`, `stylistMannequinTryOn-0`, `bodyProfileBack`, `bodyProfileSave`, `bodyProfileTryOnBtn`, `outfitSlot-layer`, `outfitSlot-top`, `outfitSlot-bottom`, `outfitSlot-shoes`, `mannequinRenderCompositeBtn`.
+  - Auth sessions persist inside the Simulator's Expo Go container — never commit credentials or tokens to the repo.
