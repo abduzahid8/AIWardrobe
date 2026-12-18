@@ -47,6 +47,7 @@ import { baseProductId, devLookFeasibility } from './catalog_adapter.mjs';
 import { editorialDeckCopy, sanitizeStylistProse } from './deck_editorial_copy.mjs';
 import { isInferenceAuthorized } from '../../scripts/stylist6/image_access.mjs';
 import { currentVisual, confidentVisual } from '../../src/domain/visualFashion.ts';
+import { outfitVisualSignature, recentLookSimilarity } from '../../src/domain/outfitVisualSignature.ts';
 
 export const AUTONOMOUS_STYLIST_VERSION = 's6-autonomous-atelier-v1';
 
@@ -90,6 +91,50 @@ function subtypeOf(item) {
 function imageUrlOf(item) {
   const url = item?.imageUrl || item?.image_url || '';
   return typeof url === 'string' ? url.trim() : '';
+}
+
+const NON_ALPHANUMERIC_RE = (() => {
+  try {
+    return new RegExp('[^\\p{L}\\p{N}]+', 'gu');
+  } catch {
+    return /[^a-z0-9\u00c0-\u024f\u0370-\u03ff\u0400-\u052f\u4e00-\u9fff\uac00-\ud7af]+/gi;
+  }
+})();
+
+function unicodeFold(value) {
+  const str = typeof value === 'string' ? value : String(value ?? '');
+  try {
+    return typeof str.normalize === 'function' ? str.normalize('NFKC') : str;
+  } catch {
+    return str;
+  }
+}
+
+export function normalizeImageKey(urlOrItem) {
+  const raw = typeof urlOrItem === 'string'
+    ? urlOrItem
+    : (urlOrItem?.imageUrl || urlOrItem?.image_url || urlOrItem?.image || '');
+  const trimmed = String(raw || '').trim().toLowerCase();
+  if (!trimmed) return '';
+  return trimmed.split('#')[0].split('?')[0]
+    .replace(/^https?:\/\//, '').replace(/^\/\//, '').replace(/\/+$/, '')
+    .replace(/\/storage\/v1\/(?:render\/image|object)\/(?:public|sign|authenticated)\//, '/storage/v1/object/public/')
+    .replace(/\/cdn-cgi\/image\/[^/]+\//, '/')
+    .replace(/_(?:\d+x\d*|small|medium|large|grande|master)(?=\.[a-z]+$)/, '');
+}
+
+export function normalizeProductNameKey(item) {
+  const rawName = typeof item === 'string' ? item : (item?.name || '');
+  const folded = unicodeFold(rawName).toLowerCase();
+  return folded.replace(NON_ALPHANUMERIC_RE, ' ').replace(/\s+/g, ' ').trim();
+}
+
+export function normalizeBrandNameKey(brand, name) {
+  const b = normalizeProductNameKey(brand || '');
+  const n = normalizeProductNameKey(name || '');
+  if (!n) return '';
+  if (!b || n.startsWith(`${b} `) || n === b) return n;
+  return `${b} ${n}`;
 }
 
 function canonicalColorOf(item) {
@@ -196,6 +241,8 @@ export function filterAutonomousHardGates(catalog, {
   context = {},
   personalStyleDna = null,
   excludedIds = [],
+  excludedImageUrls = [],
+  excludedProductNames = [],
   requiredIds = [],
   priceToBudgetCurrency = null,
   authorizePhoto = isInferenceAuthorized,
@@ -214,8 +261,25 @@ export function filterAutonomousHardGates(catalog, {
       }, qualityMap).items;
 
   const pinnedSet = new Set(Array.from(requiredIds || [], String));
-  const blockedIds = new Set(Array.from(excludedIds || [], String));
-  const blockedBases = new Set(Array.from(excludedIds || [], (id) => baseProductId(String(id))));
+  const rawExcludedIds = Array.from(excludedIds || [], String).filter(Boolean);
+  const rawExcludedImages = Array.from(excludedImageUrls || [], (u) => normalizeImageKey(u)).filter(Boolean);
+  const rawExcludedNames = Array.from(excludedProductNames || [], (n) => normalizeProductNameKey(n)).filter(Boolean);
+  const buildRecencySets = (idsList, imgsList, namesList) => ({
+    idSet: new Set(idsList),
+    baseSet: new Set(idsList.map((id) => baseProductId(id))),
+    imgSet: new Set(imgsList),
+    nameSet: new Set(namesList),
+  });
+  const isRecencyExcluded = (item, sets) => {
+    const id = item?.id != null ? String(item.id) : '';
+    if (id && (sets.idSet.has(id) || sets.baseSet.has(baseProductId(id)))) return true;
+    const img = normalizeImageKey(item);
+    if (img && sets.imgSet.has(img)) return true;
+    const nm = normalizeProductNameKey(item);
+    const bnm = normalizeBrandNameKey(item?.brand, item?.name);
+    if ((nm && sets.nameSet.has(nm)) || (bnm && sets.nameSet.has(bnm))) return true;
+    return false;
+  };
   // Hard avoidColors strictly from explicit user preferences (never auto-derived from undertone)
   const avoidColors = new Set([
     ...normSet(context?.preferences?.avoidColors),
@@ -247,7 +311,7 @@ export function filterAutonomousHardGates(catalog, {
   const occasionStr = `${context?.occasion || ''} ${context?.brief || ''}`;
   const isSport = SPORT_OCCASION_RE.test(occasionStr);
 
-  const eligible = [];
+  const hardEligibleBySlot = { top: [], outerwear: [], bottom: [], shoes: [] };
   for (const item of baseList) {
     if (!item || typeof item !== 'object') continue;
     const slot = slotOf(item);
@@ -257,7 +321,6 @@ export function filterAutonomousHardGates(catalog, {
 
     if (!isPinned) {
       if (item.quarantined === true) continue;
-      if (id && (blockedIds.has(id) || blockedBases.has(baseProductId(id)))) continue;
       const color = canonicalColorOf(item);
       if (color && avoidColors.has(color)) continue;
       const brand = String(item.brand || '').trim().toLowerCase().replace(/[\s_]+/g, '-');
@@ -300,8 +363,50 @@ export function filterAutonomousHardGates(catalog, {
       if (conv > budgetAmount * 0.72 + 1e-6) continue;
     }
 
-    eligible.push(item);
+    hardEligibleBySlot[slot].push(item);
   }
+
+  // Slot-aware reverse-recency relaxation: if a canonical slot has < 5 eligible
+  // items after full exclusions, relax ONLY that thin slot by keeping the tail
+  // (last 12 = deck N-1) and dropping older exclusions; if still < 3, drop N-1
+  // for that thin slot and record softRecencyIds so curateShowroomSelection
+  // applies a -3.5 soft penalty.
+  const fullSets = buildRecencySets(rawExcludedIds, rawExcludedImages, rawExcludedNames);
+  const tailSets = buildRecencySets(
+    rawExcludedIds.slice(-12),
+    rawExcludedImages.slice(-12),
+    rawExcludedNames.slice(-12),
+  );
+  const eligible = [];
+  const softRecencyIds = [];
+  for (const slot of CANONICAL_SLOTS) {
+    const candidates = hardEligibleBySlot[slot];
+    const afterFull = candidates.filter((it) => (it.id != null && pinnedSet.has(String(it.id))) || !isRecencyExcluded(it, fullSets));
+    if (afterFull.length >= 5) {
+      eligible.push(...afterFull);
+      continue;
+    }
+    const afterTail = candidates.filter((it) => (it.id != null && pinnedSet.has(String(it.id))) || !isRecencyExcluded(it, tailSets));
+    if (afterTail.length >= 3) {
+      for (const it of afterTail) {
+        if (it.id != null && !pinnedSet.has(String(it.id)) && isRecencyExcluded(it, fullSets)) {
+          softRecencyIds.push(String(it.id));
+        }
+      }
+      eligible.push(...afterTail);
+      continue;
+    }
+    for (const it of candidates) {
+      if (it.id != null && !pinnedSet.has(String(it.id)) && isRecencyExcluded(it, fullSets)) {
+        softRecencyIds.push(String(it.id));
+      }
+    }
+    eligible.push(...candidates);
+  }
+  Object.defineProperty(eligible, 'softRecencyIds', {
+    value: [...new Set(softRecencyIds)],
+    enumerable: false,
+  });
   return eligible;
 }
 
@@ -413,6 +518,9 @@ export function curateShowroomSelection(eligibleItems, {
   context = {},
   personalStyleDna = null,
   requiredIds = [],
+  softExcludedIds = [],
+  softExcludedNames = [],
+  recentSignatures = [],
   maxPerSlot = 8,
   queuePerSlot = 18,
   variationSeed = '',
@@ -420,6 +528,13 @@ export function curateShowroomSelection(eligibleItems, {
   const displayCap = Math.max(3, Math.min(8, Number(maxPerSlot) || 8));
   const queueCap = Math.max(displayCap, Math.min(20, Number(queuePerSlot) || 18));
   const pinnedSet = new Set(Array.from(requiredIds || [], String));
+  const resolvedSoftIds = Array.isArray(softExcludedIds) && softExcludedIds.length > 0
+    ? softExcludedIds
+    : (Array.isArray(eligibleItems?.softRecencyIds) ? eligibleItems.softRecencyIds : []);
+  const softIdSet = new Set(Array.from(resolvedSoftIds, String));
+  const softBaseSet = new Set(Array.from(resolvedSoftIds, (id) => baseProductId(String(id))));
+  const softNameSet = new Set(Array.from(softExcludedNames || [], (n) => normalizeProductNameKey(n)).filter(Boolean));
+  const _recentSigs = Array.isArray(recentSignatures) ? recentSignatures : [];
   const favColors = new Set([
     ...normSet(context?.preferences?.favoriteColors),
     ...normSet(personalStyleDna?.preferences?.favoriteColors),
@@ -464,9 +579,19 @@ export function curateShowroomSelection(eligibleItems, {
           s -= 5.0;
         }
       }
+      const itemId = item?.id != null ? String(item.id) : '';
+      const itemNameKey = normalizeProductNameKey(item);
+      const itemBrandNameKey = normalizeBrandNameKey(item?.brand, item?.name);
+      if (
+        (itemId && (softIdSet.has(itemId) || softBaseSet.has(baseProductId(itemId)))) ||
+        (itemNameKey && softNameSet.has(itemNameKey)) ||
+        (itemBrandNameKey && softNameSet.has(itemBrandNameKey))
+      ) {
+        s -= 3.5;
+      }
       // Subtle tiebreaker removing alphabetical brand bias ("ARKET", "AllSaints")
       const jitter = (stableHashNum(`${seedBase}|${item.id}`) % 1000) / 1000;
-      return s + jitter * 1.4;
+      return s + jitter * 2.4;
     };
 
     const pinnedInSlot = [];
@@ -500,15 +625,19 @@ export function curateShowroomSelection(eligibleItems, {
     const selected = [];
     const seenKeys = new Set();
     const seenUrls = new Set();
+    const seenProductNames = new Set();
     const brandCounts = new Map();
     const colorCounts = new Map();
 
     const tryAdd = (item, { enforceDiversity = true } = {}) => {
       if (selected.length >= queueCap) return false;
       const key = item?.id != null ? baseProductId(String(item.id)) : '';
-      const url = imageUrlOf(item);
+      const url = normalizeImageKey(item) || imageUrlOf(item);
+      const nameKey = normalizeProductNameKey(item);
+      const brandNameKey = normalizeBrandNameKey(item?.brand, item?.name);
       if (key && seenKeys.has(key)) return false;
       if (url && seenUrls.has(url)) return false;
+      if ((nameKey && seenProductNames.has(nameKey)) || (brandNameKey && seenProductNames.has(brandNameKey))) return false;
       const brand = String(item.brand || '').trim().toLowerCase();
       const color = canonicalColorOf(item) || 'unknown';
       const inDisplayWindow = selected.length < displayCap;
@@ -519,6 +648,8 @@ export function curateShowroomSelection(eligibleItems, {
       }
       if (key) seenKeys.add(key);
       if (url) seenUrls.add(url);
+      if (nameKey) seenProductNames.add(nameKey);
+      if (brandNameKey) seenProductNames.add(brandNameKey);
       if (brand) brandCounts.set(brand, (brandCounts.get(brand) || 0) + 1);
       if (color !== 'unknown') colorCounts.set(color, (colorCounts.get(color) || 0) + 1);
       selected.push(item);
@@ -1093,14 +1224,21 @@ function selectSwapCandidates(eligibleItems, {
   context,
   priceToBudgetCurrency,
   maxCandidates = 6,
+  variationSeed = '',
+  excludedProductNames = [],
 }) {
   const usedIds = new Set();
   const usedBases = new Set();
+  const usedProductNames = new Set(Array.from(excludedProductNames || [], (n) => normalizeProductNameKey(n)).filter(Boolean));
   for (const l of allLooks) {
     for (const it of l.items || []) {
       const id = String(it.id || '');
       usedIds.add(id);
       usedBases.add(baseProductId(id));
+      const nm = normalizeProductNameKey(it);
+      const bnm = normalizeBrandNameKey(it?.brand, it?.name);
+      if (nm) usedProductNames.add(nm);
+      if (bnm) usedProductNames.add(bnm);
     }
   }
   const lockedItems = (look.items || []).filter((it) => slotOf(it) !== targetSlot);
@@ -1126,6 +1264,9 @@ function selectSwapCandidates(eligibleItems, {
     if (slotOf(it) !== targetSlot) return false;
     const id = String(it.id || '');
     if (usedIds.has(id) || usedBases.has(baseProductId(id))) return false;
+    const nm = normalizeProductNameKey(it);
+    const bnm = normalizeBrandNameKey(it?.brand, it?.name);
+    if ((nm && usedProductNames.has(nm)) || (bnm && usedProductNames.has(bnm))) return false;
     if (hasBudget && it.isShopItem !== false) {
       const p = convertedItemPrice(it, budgetCurrency, context, priceToBudgetCurrency);
       if (p === null || p > remainingBudget + 1e-6) return false;
@@ -1147,20 +1288,26 @@ function selectSwapCandidates(eligibleItems, {
     if (targetSlot === 'outerwear' && ['fine_knit', 'turtleneck'].includes(lockedTopArch) && arch === 'cardigan') score -= 8;
     if (targetSlot === 'outerwear' && isWorkDaytime && /\bvelvet\b/i.test(name)) score -= 8;
     if (targetSlot === 'bottom' && isElevated && LOUNGE_TROUSER_RE.test(name)) score -= 9;
-    return score + (stableHashNum(`swap|${look.id}|${it.id}`) % 100) / 100;
+    return score + (stableHashNum(`swap|${variationSeed}|${look.id}|${it.id}`) % 100) / 100;
   };
   pool.sort((a, b) => rankCand(b) - rankCand(a));
 
   const picked = [];
   const seenUrls = new Set();
+  const seenProductNames = new Set();
   const seenColors = new Map();
   for (const cand of pool) {
     if (picked.length >= maxCandidates) break;
-    const u = imageUrlOf(cand);
+    const u = normalizeImageKey(cand) || imageUrlOf(cand);
+    const nm = normalizeProductNameKey(cand);
+    const bnm = normalizeBrandNameKey(cand?.brand, cand?.name);
     if (u && seenUrls.has(u)) continue;
+    if ((nm && seenProductNames.has(nm)) || (bnm && seenProductNames.has(bnm))) continue;
     const c = canonicalColorOf(cand) || 'unknown';
     if (c !== 'unknown' && (seenColors.get(c) || 0) >= 2 && pool.length > maxCandidates) continue;
     if (u) seenUrls.add(u);
+    if (nm) seenProductNames.add(nm);
+    if (bnm) seenProductNames.add(bnm);
     if (c !== 'unknown') seenColors.set(c, (seenColors.get(c) || 0) + 1);
     picked.push(cand);
   }
@@ -1237,6 +1384,10 @@ export async function runAutonomousVisualStylist({
   const sharedCache = photoCache || createPhotoByteCache({ maxEntries: 128, maxBytes: 32 * 1024 * 1024 });
   const requiredIds = Array.isArray(request.requiredIds) ? request.requiredIds.map(String).filter(Boolean) : [];
   const excludedIds = Array.isArray(request.excludedIds) ? request.excludedIds.map(String).filter(Boolean) : [];
+  const excludedImageUrls = Array.isArray(request.excludedImageUrls) ? request.excludedImageUrls.map(String).filter(Boolean) : [];
+  const excludedProductNames = Array.isArray(request.excludedProductNames) ? request.excludedProductNames.map(String).filter(Boolean) : [];
+  const recentSignatures = Array.isArray(request.recentSignatures) ? request.recentSignatures.filter((s) => typeof s === 'string' && s.trim()) : [];
+  const recentSignatureSet = new Set(recentSignatures);
   const context = {
     style: request.style || '',
     occasion: request.occasion || '',
@@ -1256,6 +1407,8 @@ export async function runAutonomousVisualStylist({
     context,
     personalStyleDna,
     excludedIds,
+    excludedImageUrls,
+    excludedProductNames,
     requiredIds,
     priceToBudgetCurrency,
     authorizePhoto,
@@ -1268,6 +1421,8 @@ export async function runAutonomousVisualStylist({
     context,
     personalStyleDna,
     requiredIds,
+    softExcludedIds: eligible.softRecencyIds || [],
+    recentSignatures,
     maxPerSlot: 8,
     queuePerSlot: 18,
     variationSeed,
@@ -1285,7 +1440,7 @@ export async function runAutonomousVisualStylist({
     maxQueuePerSlot: 18,
     minPerSlot: 3,
     requireMinPerSlot: true,
-    deadlineMs: Math.min(11_000, Math.max(2_500, Math.floor(remainingMs() * 0.30))),
+    deadlineMs: Math.min(8_500, Math.max(2_500, Math.floor(remainingMs() * 0.22))),
     signal,
     photoCache: sharedCache,
     resolvePhoto,
@@ -1322,6 +1477,8 @@ export async function runAutonomousVisualStylist({
   });
 
   const act1Route = choosePrimaryVisionRoute(router, preferredModel);
+  const act1HasFallbacks = (act1Route.fallbacks?.length || 0) > 0;
+  const act1TotalBudget = Math.min(28_000, Math.max(8_000, remainingMs() - 14_000));
   const act1Started = Date.now();
   let act1Res;
   try {
@@ -1336,8 +1493,9 @@ export async function runAutonomousVisualStylist({
       temperature: 0.3,
       max_tokens: 1500,
       response_format: buildAct1Schema(showroomBoard.tokensBySlot, 3),
-      timeoutMs: Math.min(18_000, Math.max(3_000, remainingMs() - 8_000)),
-      providerTimeoutMs: Math.min(15_000, Math.max(3_000, remainingMs() - 8_000)),
+      timeoutMs: act1TotalBudget,
+      ...(act1HasFallbacks ? { primaryTimeoutMs: Math.min(11_000, Math.max(4_000, Math.floor(act1TotalBudget * 0.45))) } : {}),
+      providerTimeoutMs: Math.min(12_000, Math.max(4_000, Math.floor(act1TotalBudget * 0.50))),
       signal,
       parseJson: true,
       maxTransientRetries: 0,
@@ -1523,8 +1681,18 @@ export async function runAutonomousVisualStylist({
   for (let i = 0; i < workingLooks.length; i++) {
     if (remainingMs() < 6_500 || signal?.aborted) break;
     const rev = reviewsByIndex.get(i) || null;
+    const lookSig = recentSignatureSet.size > 0 ? outfitVisualSignature(workingLooks[i].items) : '';
+    const isExactSigRepeat = Boolean(lookSig && (recentSignatureSet.has(lookSig) || recentLookSimilarity(workingLooks[i].items, recentSignatures) >= 0.99));
+    if (isExactSigRepeat) {
+      workingLooks[i].exactSignatureRepeat = true;
+      if (rev) {
+        rev.score = Math.max(0, rev.score - 1.5);
+        rev.distinctFromOthers = false;
+      }
+    }
     const physicalDefect = detectLayeringOrOccasionDefect(workingLooks[i].items, context, pinnedSet);
-    const duplicateRescueSlot = workingLooks[i].needsDuplicateSlotSwap || null;
+    const duplicateRescueSlot = workingLooks[i].needsDuplicateSlotSwap
+      || (isExactSigRepeat ? (CANONICAL_SLOTS.find((s) => !pinnedSet.has(String(workingLooks[i].items.find((x) => slotOf(x) === s)?.id || ''))) || null) : null);
     if (!needsRefinement(rev) && !physicalDefect && !duplicateRescueSlot) continue;
 
     const effectiveCap = duplicateRescueSlot && remainingMs() >= 22_000
@@ -1553,6 +1721,8 @@ export async function runAutonomousVisualStylist({
       context,
       priceToBudgetCurrency,
       maxCandidates: 18,
+      variationSeed,
+      excludedProductNames,
     }).filter((cand) => {
       const cid = String(cand?.id || '');
       const cbk = baseProductId(cid);
@@ -1971,6 +2141,7 @@ export async function runAutonomousVisualStylist({
     totalVlmCalls: visualEvents.filter((e) => e.dispatched).length,
     surgicalSwapsAttempted,
     surgicalSwapsAccepted,
+    exactSignatureRepeats: finalEntries.filter(({ look }) => look.exactSignatureRepeat === true).length,
     editorScores: finalEntries.map(({ rev }) => (rev ? rev.score : null)),
     ...(rejected.length > 0 ? { act1RejectedReasons: rejected } : {}),
     latencyMs: Date.now() - startedAt,

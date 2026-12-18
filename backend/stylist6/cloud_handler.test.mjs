@@ -2973,3 +2973,102 @@ test('Phase 11 deployed cloud parity: handleStylist6CloudGenerate runs Autonomou
   assert.equal(autonomousCalledUnderKillSwitch, 0, 'STYLIST6_AUTONOMOUS_VISUAL_ENABLED=false must skip Autonomous Visual Stylist');
   assert.equal(res2.status, 200);
 });
+
+test('normalizeStylist6CloudPayload extracts excludeImageUrls, excludeProductNames, and recency-ordered excludeItemIds (cap 64)', async () => {
+  const { normalizeStylist6CloudPayload } = await import('./cloud_handler.mjs');
+  const olderIds = Array.from({ length: 70 }, (_, i) => `id:old-${i}`);
+  const normalized = normalizeStylist6CloudPayload({
+    stylePreferences: 'classic',
+    occasion: 'Work',
+    olderRecentProductKeys: [
+      ...olderIds,
+      'i:HTTPS://CDN.EXAMPLE.COM/Older.jpg ',
+      'n:Older  Shirt ',
+    ],
+    previousDeckProductKeys: [
+      'id:prev-1',
+      'i:HTTPS://CDN.EXAMPLE.COM/Prev.jpg',
+      'n:Geox Bexford Leather Oxfords - Black',
+    ],
+    excludeImageUrls: [' HTTPS://CDN.EXAMPLE.COM/Direct.JPG '],
+    excludeProductNames: ['  Direct   Product  '],
+  }, {});
+
+  assert.equal(normalized.excludeItemIds.length, 64);
+  assert.equal(normalized.excludeItemIds.at(-1), 'prev-1', 'previousDeckProductKeys must sit at the recency tail');
+  assert.ok(!normalized.excludeItemIds.includes('old-0'), 'oldest entries beyond 64 must be trimmed');
+  assert.deepEqual(normalized.excludeImageUrls, [
+    'https://cdn.example.com/older.jpg',
+    'https://cdn.example.com/direct.jpg',
+    'https://cdn.example.com/prev.jpg',
+  ]);
+  assert.deepEqual(normalized.excludeProductNames, [
+    'older shirt',
+    'direct product',
+    'geox bexford leather oxfords - black',
+  ]);
+});
+
+test('handleStylist6CloudGenerate forwards seed/exclusions to autonomousStylist and logs safe fallback event', async (t) => {
+  const { handleStylist6CloudGenerate } = await import('./cloud_handler.mjs');
+  const img = (id) => `https://media.frgroup.uz/images/${id}.jpg`;
+  const shopRows = [
+    { ...shopRow('fb-t1', 'top', 450000), name: 'Test top 0', fashion_slot: 'top', fashion_subtype: 'dress-shirt', color: 'white', brand: 'Canali', image_url: img('fb-t1') },
+    { ...shopRow('fb-t2', 'top', 420000), name: 'Test top 1', fashion_slot: 'top', fashion_subtype: 'dress-shirt', color: 'blue', brand: 'ARKET', image_url: img('fb-t2') },
+    { ...shopRow('fb-t3', 'top', 410000), name: 'Test top 2', fashion_slot: 'top', fashion_subtype: 'knit-polo', color: 'navy', brand: 'Aurelien', image_url: img('fb-t3') },
+    { ...shopRow('fb-o1', 'outerwear', 950000), name: 'Test blazer 1', fashion_slot: 'outerwear', fashion_subtype: 'blazer', color: 'navy', brand: 'Canali', image_url: img('fb-o1') },
+    { ...shopRow('fb-o2', 'outerwear', 920000), name: 'Test jacket 2', fashion_slot: 'outerwear', fashion_subtype: 'jacket', color: 'brown', brand: 'Aurelien', image_url: img('fb-o2') },
+    { ...shopRow('fb-o3', 'outerwear', 780000), name: 'Test cardigan 3', fashion_slot: 'outerwear', fashion_subtype: 'cardigan', color: 'charcoal', brand: 'Massimo Dutti', image_url: img('fb-o3') },
+    { ...shopRow('fb-b1', 'bottom', 540000), name: 'Test trouser 1', fashion_slot: 'bottom', fashion_subtype: 'tailored-trouser', color: 'charcoal', brand: 'Canali', image_url: img('fb-b1') },
+    { ...shopRow('fb-b2', 'bottom', 490000), name: 'Test trouser 2', fashion_slot: 'bottom', fashion_subtype: 'tailored-trouser', color: 'navy', brand: 'Massimo Dutti', image_url: img('fb-b2') },
+    { ...shopRow('fb-b3', 'bottom', 510000), name: 'Test trouser 3', fashion_slot: 'bottom', fashion_subtype: 'tailored-trouser', color: 'beige', brand: 'Aurelien', image_url: img('fb-b3') },
+    { ...shopRow('fb-s1', 'shoes', 640000), name: 'Test shoe 1', fashion_slot: 'shoes', fashion_subtype: 'loafer', color: 'brown', brand: 'Aurelien', image_url: img('fb-s1') },
+    { ...shopRow('fb-s2', 'shoes', 680000), name: 'Test shoe 2', fashion_slot: 'shoes', fashion_subtype: 'chelsea', color: 'black', brand: 'Beckett Simonon', image_url: img('fb-s2') },
+    { ...shopRow('fb-s3', 'shoes', 690000), name: 'Test shoe 3', fashion_slot: 'shoes', fashion_subtype: 'derby', color: 'burgundy', brand: 'TLB Mallorca', image_url: img('fb-s3') },
+  ];
+  const capturedInputs = [];
+  const infoLogs = [];
+  t.mock.method(console, 'info', (...args) => { infoLogs.push(args); });
+
+  const body = JSON.stringify({
+    stylePreferences: 'classic',
+    occasion: 'Work',
+    enableVisual: true,
+    sourceMode: 'catalog',
+    generationRequestId: 'gen-req-seed-1',
+    previousDeckProductKeys: ['id:fb-t1', `i:${img('fb-t1')}`, 'n:Test top 0'],
+  });
+  const sig = await signStylistTransport({ secret: SECRET, body, authorization: `Bearer ${JWT}` });
+  const { io } = makeIo({ shopRows });
+  const res = await handleStylist6CloudGenerate({
+    method: 'POST',
+    headers: { authorization: `Bearer ${JWT}`, ...sig },
+    bodyText: body,
+    env: {
+      ...env,
+      OPENROUTER_API_KEY: 'sk-or-v1-test-0123456789abcdef',
+      STYLIST6_CREATIVE_DIRECTOR_ENABLED: 'true',
+    },
+    io: {
+      ...io,
+      autonomousStylist: async (opts) => {
+        capturedInputs.push(opts.request);
+        return { status: 'fallback', reason: 'unit_test_fallback' };
+      },
+    },
+    fetchImpl: async () => new Response(JSON.stringify({ error: 'offline' }), { status: 503 }),
+    timeoutMs: 75_000,
+  });
+
+  assert.equal(capturedInputs.length, 1);
+  assert.equal(capturedInputs[0].generationRequestId, 'gen-req-seed-1');
+  assert.ok(capturedInputs[0].seed, 'seed must be populated');
+  assert.deepEqual(capturedInputs[0].excludedImageUrls, [img('fb-t1')]);
+  assert.deepEqual(capturedInputs[0].excludedProductNames, ['test top 0']);
+  const fbLog = infoLogs.find((args) => args[0] === 'stylist6_autonomous_fallback');
+  assert.ok(fbLog, 'must log stylist6_autonomous_fallback on fallback');
+  assert.equal(fbLog[1].reason, 'unit_test_fallback');
+  assert.equal(typeof fbLog[1].elapsedMs, 'number');
+  assert.equal(typeof fbLog[1].remainingMs, 'number');
+  assert.ok(res.status === 200 || res.status === 502);
+});

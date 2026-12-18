@@ -3,7 +3,7 @@ import {outfitDescription,outfitConceptDisplayTitle,distinctStylingTips,resolveO
 import { submitStylistLookFeedback, canRecordLookFeedback, type FeedbackTargetSlot } from '../src/services/stylistFeedback';
 import { prepareStylistResponse } from '../features/outfit-generator/utils/stylistResponse';
 import {StylistRuntimeDiagnostic} from '../src/components/StylistRuntimeDiagnostic';
-import {STYLIST6_DEV_ENABLED, STYLIST6_CLOUD_ENABLED, STYLIST6_DEFAULT_VISUAL_ENABLED, defaultStylist6DevEngine, extractStylist6EditorialFields, invokeStylist6Bridge, invokeStylist6Cloud, recoverStylist6CloudResult, buildStylist6BridgeBody, acceptStylist6DevDeck, acceptStylist6CloudDeck, applyStylist6CloudBudgetFx, isStylist6CloudVersion, isStylist6DevVersion, stylist6CloudCompletion, stylist6Language, stylist6VisualDiagnostic, stylist6CloudRecentExclusions, requestStylist6SlotSwap, normalizeStylist6Preferences, deriveStylist6Presentation, summarizeOwnedWardrobeForStylist6, type DevEngine, type Stylist6SwapSlot, type Stylist6CloudRequest} from '../src/services/stylist6Dev';
+import {STYLIST6_DEV_ENABLED, STYLIST6_CLOUD_ENABLED, STYLIST6_DEFAULT_VISUAL_ENABLED, defaultStylist6DevEngine, extractStylist6EditorialFields, invokeStylist6Bridge, invokeStylist6Cloud, recoverStylist6CloudResult, buildStylist6BridgeBody, acceptStylist6DevDeck, acceptStylist6CloudDeck, applyStylist6CloudBudgetFx, isStylist6CloudVersion, isStylist6DevVersion, stylist6CloudCompletion, stylist6Language, stylist6VisualDiagnostic, stylist6CloudRecentExclusions, stylist6CloudRecentImageUrls, stylist6CloudRecentProductNames, requestStylist6SlotSwap, normalizeStylist6Preferences, deriveStylist6Presentation, summarizeOwnedWardrobeForStylist6, type DevEngine, type Stylist6SwapSlot, type Stylist6CloudRequest} from '../src/services/stylist6Dev';
 import {loadStylistCatalogInventory} from '../src/services/stylistCatalogInventory';
 import {displayedRotation} from '../src/domain/outfitRotation';
 import {outfitCoherence} from '../src/domain/outfitCoherence';
@@ -57,6 +57,7 @@ import {
     canonicalProductKey,
     diversitySlotOf,
     productIdentityKeys,
+    productIdentityOf,
     type DiversitySlot,
 } from '../features/outfit-generator/utils/outfitDiversity';
 import { isShortsBottom, isFormalLayer, fabricFamily, isSameLayerBaseCategory, PLACEHOLDER_PANTS, PLACEHOLDER_SHOES, getBackendMacroCategory, isCompleteNormalizedOutfit, isFourSlotLook, REAL_IMAGE_RE, createSlotNormalizer, ensureSlotFloors } from '../features/outfit-generator/utils/normalizeSlots';
@@ -2693,6 +2694,16 @@ const AIOutfitGenerator = () => {
       // are never replaced with a Stylist 5 deck.
       const s6Active = STYLIST6_DEV_ENABLED && devEngine === 'stylist6';
       let s6CloudActive = STYLIST6_CLOUD_ENABLED && devEngine === 'stylist6cloud';
+      const anchorGuardSource = baseItem || (baseItemId
+        ? useWardrobeStore.getState().items.find((it: any) => String(it?.id) === String(baseItemId))
+        : undefined);
+      const anchorIdentity = anchorGuardSource ? productIdentityOf(anchorGuardSource) : null;
+      const anchorImageGuard = anchorIdentity?.imageKey.startsWith('i:')
+        ? anchorIdentity.imageKey.slice(2)
+        : undefined;
+      const anchorNameGuard = anchorIdentity?.nameKey.startsWith('n:')
+        ? anchorIdentity.nameKey.slice(2)
+        : undefined;
       let data: any;
       let invokeError: any;
       if (s6CloudActive) {
@@ -2714,9 +2725,12 @@ const AIOutfitGenerator = () => {
             recentSignatures: history.recentLookSignatures,
             // Never hard-ban the full historic cross-style catalog in S6:
             // after a few requests it exhausted all good athletic shoes.
-            // Exclude just the LAST displayed deck; older whole-look
-            // signatures remain a soft novelty penalty on the backend.
+            // Exclude the last 4 displayed decks (bounded to 48 entries);
+            // older whole-look signatures remain a soft novelty penalty on
+            // the backend.
             excludeItemIds: stylist6CloudRecentExclusions(history, baseItemId),
+            excludeImageUrls: stylist6CloudRecentImageUrls(history, anchorImageGuard),
+            excludeProductNames: stylist6CloudRecentProductNames(history, anchorNameGuard),
             requiredIds: baseItemId ? [baseItemId] : [],
             // baseItemId is always an owned piece (locked from the closet).
             // A locked owned anchor with catalog clothing mirrors the S5
@@ -2825,6 +2839,8 @@ const AIOutfitGenerator = () => {
             ...s6Personalization,
             recentSignatures: history.recentLookSignatures,
             excludeItemIds: stylist6CloudRecentExclusions(history, baseItemId),
+            excludeImageUrls: stylist6CloudRecentImageUrls(history, anchorImageGuard),
+            excludeProductNames: stylist6CloudRecentProductNames(history, anchorNameGuard),
             requiredIds: baseItemId ? [baseItemId] : undefined,
             sourceMode: s6SourceMode,
             enableVisual: nvidiaVisual === true,

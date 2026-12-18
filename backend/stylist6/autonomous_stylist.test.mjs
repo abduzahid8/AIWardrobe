@@ -719,3 +719,79 @@ test('Phase 13 parallel swaps keep candidates disjoint and recover single-slot d
   assert.equal(res.diagnostics.surgicalSwapsAccepted, 3);
   assert.equal(new Set(res.deck.outfits.flatMap((o) => o.items.map((it) => it.id))).size, 12, 'parallel swaps must maintain 12 distinct SKUs');
 });
+
+test('normalizeImageKey, normalizeProductNameKey, and normalizeBrandNameKey collapse sibling SKUs and image transforms', async () => {
+  const { normalizeImageKey, normalizeProductNameKey, normalizeBrandNameKey } = await import('./autonomous_stylist.mjs');
+  assert.equal(
+    normalizeImageKey('https://cdn.example.com/storage/v1/render/image/public/bucket/shoe_800x800.jpg?width=400#top'),
+    'cdn.example.com/storage/v1/object/public/bucket/shoe.jpg',
+  );
+  assert.equal(
+    normalizeProductNameKey({ name: 'Geox Bexford Leather Oxfords - Black' }),
+    normalizeProductNameKey('  geox  bexford leather oxfords – black '),
+  );
+  assert.equal(
+    normalizeBrandNameKey('Geox', 'Bexford Leather Oxfords - Black'),
+    normalizeBrandNameKey('Geox', 'Geox Bexford Leather Oxfords - Black'),
+  );
+  assert.equal(
+    normalizeProductNameKey({ name: 'Коричневые кожаные лоферы' }),
+    'коричневые кожаные лоферы',
+  );
+});
+
+test('filterAutonomousHardGates excludes by image/name and applies slot-aware reverse-recency relaxation with softRecencyIds', async () => {
+  const { filterAutonomousHardGates, curateShowroomSelection } = await import('./autonomous_stylist.mjs');
+  const mk = (id, slot, name, img = `https://media.frgroup.uz/${id}.jpg`, brand = 'ARKET') => ({
+    id,
+    name,
+    brand,
+    macroCategory: slot,
+    category: slot,
+    color: 'navy',
+    price: 100,
+    currency: 'USD',
+    isShopItem: true,
+    imageUrl: img,
+    shopUrl: `https://frgroup.uz/p/${id}`,
+  });
+
+  // Rich tops (6 items, 1 excluded -> 5 left, no relaxation), thin shoes (4 items, 2 excluded -> < 5, relaxes older only)
+  const catalog = [
+    mk('t1', 'top', 'Shirt 1'), mk('t2', 'top', 'Shirt 2'), mk('t3', 'top', 'Shirt 3'),
+    mk('t4', 'top', 'Shirt 4'), mk('t5', 'top', 'Shirt 5'), mk('t6', 'top', 'Shirt 6'),
+    mk('l1', 'outerwear', 'Blazer 1'), mk('l2', 'outerwear', 'Blazer 2'), mk('l3', 'outerwear', 'Blazer 3'),
+    mk('l4', 'outerwear', 'Blazer 4'), mk('l5', 'outerwear', 'Blazer 5'),
+    mk('b1', 'bottom', 'Trouser 1'), mk('b2', 'bottom', 'Trouser 2'), mk('b3', 'bottom', 'Trouser 3'),
+    mk('b4', 'bottom', 'Trouser 4'), mk('b5', 'bottom', 'Trouser 5'),
+    mk('s-old', 'shoes', 'Geox Bexford Leather Oxfords - Black', 'https://media.frgroup.uz/s-old.jpg', 'Geox'),
+    mk('s-sib', 'shoes', 'Geox Bexford Leather Oxfords - Black', 'https://media.frgroup.uz/s-sib.jpg', 'Geox'),
+    mk('s-n1', 'shoes', 'Recent Loafers', 'https://media.frgroup.uz/s-n1.jpg', 'Meermin'),
+    mk('s-fresh1', 'shoes', 'Fresh Derby', 'https://media.frgroup.uz/s-fresh1.jpg', 'Carmina'),
+    mk('s-fresh2', 'shoes', 'Fresh Brogue', 'https://media.frgroup.uz/s-fresh2.jpg', 'Crockett'),
+  ];
+
+  // Older exclusion at index 0, followed by 12 tail exclusions (N-1)
+  const excludedIds = ['t1', 's-old', ...Array.from({ length: 11 }, (_, i) => `pad-${i}`), 's-n1'];
+  const eligible = filterAutonomousHardGates(catalog, {
+    context: { style: 'classic', occasion: 'Work' },
+    excludedIds,
+    excludedImageUrls: ['https://media.frgroup.uz/t1.jpg'],
+    excludedProductNames: [],
+  });
+
+  // Top had 5 left after full exclusion -> t1 stays excluded
+  assert.ok(!eligible.some((it) => it.id === 't1'));
+  // Shoes had only 3 left after full exclusion (< 5) -> relaxed older ('s-old', 's-sib') while keeping tail ('s-n1') excluded
+  assert.ok(!eligible.some((it) => it.id === 's-n1'), 'tail N-1 shoe must remain excluded when >= 3 remain');
+  assert.ok(eligible.some((it) => it.id === 's-old'), 'older shoe must be relaxed into eligible when slot < 5');
+  assert.ok(eligible.softRecencyIds.includes('s-old'), 'relaxed older item must be recorded in softRecencyIds');
+
+  // Sibling SKUs with identical (brand, name) must never both enter the same 8-slot showroom rack
+  const { slotPools } = curateShowroomSelection(eligible, {
+    context: { style: 'classic', occasion: 'Work' },
+    softExcludedIds: eligible.softRecencyIds,
+  });
+  const geoxShoes = slotPools.shoes.filter((it) => it.name === 'Geox Bexford Leather Oxfords - Black');
+  assert.equal(geoxShoes.length, 1, 'curateShowroomSelection must deduplicate sibling SKUs by normalized product name');
+});

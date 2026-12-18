@@ -1,0 +1,39 @@
+appId: host.exp.Exponent
+name: sim_personal_stylist_new_looks
+---
+- scrollUntilVisible:
+    element:
+      id: aiResultsNewLooks
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: aiResultsNewLooks
+- extendedWaitUntil:
+    notVisible:
+      id: stylistResult-0
+    timeout: 12000
+- extendedWaitUntil:
+    visible:
+      id: stylistResult-0
+    timeout: 95000
+- waitForAnimationToEnd:
+    timeout: 4000
+- takeScreenshot: "${SHOT_PREFIX}_card0"
+- swipe:
+    direction: UP
+    duration: 500
+- runFlow:
+    when:
+      visible:
+        id: stylistResult-1
+    commands:
+      - takeScreenshot: "${SHOT_PREFIX}_card1"
+- swipe:
+    direction: UP
+    duration: 500
+- runFlow:
+    when:
+      visible:
+        id: stylistResult-2
+    commands:
+      - takeScreenshot: "${SHOT_PREFIX}_card2"

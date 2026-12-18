@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { resolveImages, HOST_ALLOWLIST, KNOWN_BLOCKED, IMAGE_ACCESS_VERSION } from './image_access.mjs';
+import { resolveImages, HOST_ALLOWLIST, KNOWN_BLOCKED, IMAGE_ACCESS_VERSION, isInferenceAuthorized } from './image_access.mjs';
 
 test('unapproved hosts are blocked with zero network traffic', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'imgacc-'));
@@ -60,4 +60,10 @@ test('merchant media refuses credentials, private hosts, alternate ports and red
   } finally {
     globalThis.fetch = original;
   }
+});
+
+test('isInferenceAuthorized allows configured Cloudflare R2 host', () => {
+  assert.ok(HOST_ALLOWLIST.has('pub-3193c5f006904d36bbc20db7b8cc8a8b.r2.dev'));
+  assert.equal(isInferenceAuthorized('https://pub-3193c5f006904d36bbc20db7b8cc8a8b.r2.dev/products/shoe.jpg'), true);
+  assert.equal(isInferenceAuthorized('http://pub-3193c5f006904d36bbc20db7b8cc8a8b.r2.dev/products/shoe.jpg'), false);
 });

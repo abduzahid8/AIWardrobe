@@ -1538,14 +1538,47 @@ export function normalizeStylist6CloudPayload(payload, env = {}) {
     .filter(Boolean)
     .map((entry) => (entry.startsWith('id:') ? entry.slice(3).trim() : (!entry.includes(':') ? entry : '')))
     .filter(Boolean);
-  const excludeItemIds = [...new Set([
-    ...extractExcludedIds(payload.excludeItemIds),
-    ...extractExcludedIds(payload.excludeProductKeys),
-    ...extractExcludedIds(payload.previousDeckProductKeys),
+  const extractPrefixed = (list, prefix) => (Array.isArray(list) ? list : [])
+    .map((entry) => String(entry || '').trim())
+    .filter((entry) => entry.startsWith(prefix))
+    .map((entry) => entry.slice(prefix.length).trim())
+    .filter(Boolean);
+  const dedupeKeepLatest = (items, limit = 64) => {
+    const out = [];
+    const seen = new Set();
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      const val = items[i];
+      if (!val || seen.has(val)) continue;
+      seen.add(val);
+      out.push(val);
+      if (out.length >= limit) break;
+    }
+    return out.reverse();
+  };
+  const excludeItemIds = dedupeKeepLatest([
     ...extractExcludedIds(payload.olderRecentProductKeys),
     ...extractExcludedIds(payload.recentShoeProductKeys),
+    ...extractExcludedIds(payload.excludeProductKeys),
+    ...extractExcludedIds(payload.excludeItemIds),
     ...extractExcludedIds(payload.previousShoeProductKeys),
-  ])];
+    ...extractExcludedIds(payload.previousDeckProductKeys),
+  ], 64);
+  const excludeImageUrls = dedupeKeepLatest([
+    ...extractPrefixed(payload.olderRecentProductKeys, 'i:'),
+    ...extractPrefixed(payload.recentShoeProductKeys, 'i:'),
+    ...extractPrefixed(payload.excludeProductKeys, 'i:'),
+    ...(Array.isArray(payload.excludeImageUrls) ? payload.excludeImageUrls : []),
+    ...extractPrefixed(payload.previousShoeProductKeys, 'i:'),
+    ...extractPrefixed(payload.previousDeckProductKeys, 'i:'),
+  ].map((u) => String(u || '').trim().toLowerCase()).filter(Boolean), 64);
+  const excludeProductNames = dedupeKeepLatest([
+    ...extractPrefixed(payload.olderRecentProductKeys, 'n:'),
+    ...extractPrefixed(payload.recentShoeProductKeys, 'n:'),
+    ...extractPrefixed(payload.excludeProductKeys, 'n:'),
+    ...(Array.isArray(payload.excludeProductNames) ? payload.excludeProductNames : []),
+    ...extractPrefixed(payload.previousShoeProductKeys, 'n:'),
+    ...extractPrefixed(payload.previousDeckProductKeys, 'n:'),
+  ].map((n) => String(n || '').toLowerCase().replace(/\s+/g, ' ').trim()).filter(Boolean), 64);
   const recentSignatures = Array.isArray(payload.recentSignatures)
     ? payload.recentSignatures
     : (Array.isArray(payload.recentLookSignatures) ? payload.recentLookSignatures : []);
@@ -1599,6 +1632,8 @@ export function normalizeStylist6CloudPayload(payload, env = {}) {
     ...(Array.isArray(payload.brandClicks) ? { brandClicks: payload.brandClicks } : {}),
     requiredIds,
     excludeItemIds,
+    excludeImageUrls,
+    excludeProductNames,
     recentSignatures,
     ...(payload.generationRequestId !== undefined ? { generationRequestId: payload.generationRequestId } : {}),
     ...(payload.language !== undefined ? { language: payload.language } : {}),
@@ -1796,6 +1831,14 @@ async function handleSwapSlotAction({ payload, userId, env, io, fetchImpl, timeo
     ...(Array.isArray(source.excludedIds) ? source.excludedIds : []),
     ...(Array.isArray(ctxReq.excludeItemIds) ? ctxReq.excludeItemIds : []),
   ].map((id) => String(id || '').trim()).filter(Boolean);
+  const excludedImageUrls = [...new Set([
+    ...(Array.isArray(source.excludedImageUrls) ? source.excludedImageUrls : []),
+    ...(Array.isArray(ctxReq.excludeImageUrls) ? ctxReq.excludeImageUrls : []),
+  ].map((u) => String(u || '').trim().toLowerCase()).filter(Boolean))].slice(-64);
+  const excludedProductNames = [...new Set([
+    ...(Array.isArray(source.excludedProductNames) ? source.excludedProductNames : []),
+    ...(Array.isArray(ctxReq.excludeProductNames) ? ctxReq.excludeProductNames : []),
+  ].map((n) => String(n || '').toLowerCase().replace(/\s+/g, ' ').trim()).filter(Boolean))].slice(-64);
 
   const swapAutonomousDisabled = /^(0|false)$/i.test(String(env?.STYLIST6_AUTONOMOUS_VISUAL_ENABLED || '').trim());
   const swapVisualDisabled = ['1', 'true'].includes(String(env?.STYLIST6_VISUAL_DISABLED || '').trim().toLowerCase());
@@ -1862,6 +1905,8 @@ async function handleSwapSlotAction({ payload, userId, env, io, fetchImpl, timeo
     ...(swapProviderRouter ? { providerRouter: swapProviderRouter } : {}),
     ...(swapVisualReplacementSelector || swapProviderRouter ? { photoCache: swapPhotoCache } : {}),
     excludedItemIds: excludedIds,
+    excludedImageUrls,
+    excludedProductNames,
     qualityMap,
     priceToBudgetCurrency,
     deadlineMs: Math.min(18_000, Math.max(1000, Number(timeoutMs) || 18_000)),
@@ -2002,7 +2047,11 @@ export async function handleStylist6CloudGenerate({ method, headers, bodyText, e
   const requiredIds = [...new Set((Array.isArray(request.requiredIds) ? request.requiredIds : [])
     .map((id) => String(id || '').trim()).filter(Boolean))].slice(0, 8);
   const excludedIds = [...new Set((Array.isArray(request.excludeItemIds) ? request.excludeItemIds : [])
-    .map((id) => String(id || '').trim()).filter(Boolean))].slice(0, 64);
+    .map((id) => String(id || '').trim()).filter(Boolean))].slice(-64);
+  const excludedImageUrls = [...new Set((Array.isArray(request.excludeImageUrls) ? request.excludeImageUrls : [])
+    .map((u) => String(u || '').trim().toLowerCase()).filter(Boolean))].slice(-64);
+  const excludedProductNames = [...new Set((Array.isArray(request.excludeProductNames) ? request.excludeProductNames : [])
+    .map((n) => String(n || '').toLowerCase().replace(/\s+/g, ' ').trim()).filter(Boolean))].slice(-64);
   const clientInventoryIgnored =
     (Array.isArray(payload?.catalogRows) && payload.catalogRows.length > 0) ||
     (Array.isArray(payload?.wardrobeItems) && payload.wardrobeItems.length > 0);
@@ -2451,11 +2500,15 @@ export async function handleStylist6CloudGenerate({ method, headers, bodyText, e
         && ref.styles.includes(style) && ref.occasions.includes(norm(occasion));
     }) || null;
     const input = {
+      generationRequestId: requestId,
+      seed: discoverySeed || requestId,
       brief: request.brief || '',
       weather,
       referenceId: reference?.referenceId,
       recentSignatures: Array.isArray(request.recentSignatures) ? request.recentSignatures.slice(-32) : [],
       excludedIds: resolvedExcludedIds,
+      excludedImageUrls,
+      excludedProductNames,
       requiredIds: resolvedRequiredIds,
       sourceMode,
       budget,
@@ -2602,13 +2655,19 @@ export async function handleStylist6CloudGenerate({ method, headers, bodyText, e
           || autonomousRes.diagnostics?.composerModel
           || visualCriticActiveModel;
         creativePlan = { status: 'autonomous_visual', briefs: [], providerCalls: 0 };
+      } else {
+        console.info('stylist6_autonomous_fallback', {
+          reason: autonomousRes?.reason || 'autonomous_fallback',
+          elapsedMs: Date.now() - started,
+          remainingMs: Math.max(0, Math.round(remainingMs())),
+        });
       }
     }
 
     if (!autonomousApplied) {
     const creativeDirectorEnabled =
       /^(1|true)$/i.test(String(env.STYLIST6_CREATIVE_DIRECTOR_ENABLED || '').trim()) &&
-      !isWorkoutOccasion(occasion) && remainingMs() >= 12000;
+      !isWorkoutOccasion(occasion) && remainingMs() >= 38_000;
     nextPhase('creative_architecture');
     creativePlan = creativeDirectorEnabled
       ? await designCreativeBriefsWithFallback({
@@ -2628,7 +2687,9 @@ export async function handleStylist6CloudGenerate({ method, headers, bodyText, e
           ...(fastVisualMode ? { fastMode: true } : {}),
           ...(fetchImpl ? { fetchImpl } : {}),
           signal: deadlineController.signal,
-          timeoutMs: Math.min(9500, Math.max(1000, remainingMs() - 7000)),
+          timeoutMs: canRunAutonomousVisual
+            ? Math.min(6_500, Math.max(1000, remainingMs() - 30_000))
+            : Math.min(9500, Math.max(1000, remainingMs() - 7000)),
           // Only 72s isolated staging: professional 120B creative director.
           // 50s preview and untouched production S5 keep original behavior.
           highTaste: budgetMs>=70000,
@@ -2702,7 +2763,7 @@ export async function handleStylist6CloudGenerate({ method, headers, bodyText, e
         referenceMediaConfigured: Boolean(String(env.STYLIST6_REFERENCE_BUCKET || '').trim() &&
           explicitLookbookPhotoRequested(request,reference)),
         referenceBlueprints: buildReferenceBlueprints(referenceIndex),
-        timeoutMs: Math.min(VISUAL_TIMEOUT_MS, Math.max(1000, remainingMs() - 1000)),
+        timeoutMs: Math.min(VISUAL_TIMEOUT_MS, Math.max(2_000, remainingMs() - 5_500)),
         providerTimeoutMs: (fastVisualMode && hasOpenrouterKey)
           ? Math.min(VISUAL_PROVIDER_TIMEOUT_MS, 14_000)
           : VISUAL_PROVIDER_TIMEOUT_MS,
@@ -2856,7 +2917,7 @@ export async function handleStylist6CloudGenerate({ method, headers, bodyText, e
           context,directions,layerRequired,allowLayer,outfitCount=3,
           feedbackTaste,parallel=false})=>{
           const left=remainingMs();
-          if(left<27000)return {status:'deadline',looks:[],providerCalls:0};
+          if(left<28_000)return {status:'deadline',looks:[],providerCalls:0};
           // Parallel creative call starts BEFORE the old 18-21s retrieval.
           // Do not switch the sequential phase timer while that retrieval
           // continues: this call overlaps it by design, without changing
@@ -2882,8 +2943,8 @@ export async function handleStylist6CloudGenerate({ method, headers, bodyText, e
             ...(fetchImpl?{fetchImpl}:{}),
             signal:deadlineController.signal,
             timeoutMs:parallel
-              ?Math.min(16000,Math.max(2000,left-24500))
-              :Math.min(3000,Math.max(500,left-24500)),
+              ?Math.min(12_000,Math.max(2_000,left-24_000))
+              :Math.min(3000,Math.max(500,left-24_000)),
           });
         }:null;
     const selectCatalogRescueCompositions=selectCatalogCompositions

@@ -70,6 +70,7 @@ export const HOST_ALLOWLIST = new Set([
   'images.onlyandsons.com',
   'www.johnstonmurphy.com',
   'imagena1.lacoste.com',
+  'pub-3193c5f006904d36bbc20db7b8cc8a8b.r2.dev',
 ]);
 
 // First-party storage: the project's own Supabase Storage host holds user

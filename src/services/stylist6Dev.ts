@@ -41,24 +41,69 @@ export const STYLIST6_RENDER_CANARY_ENABLED =
 
 /** Stylist 6 recency must not permanently exhaust a finite real catalog.
  * A professional stylist can reuse great shoes in NEW complete outfits
- * after a cooling-off deck. Reject exact products shown in the PREVIOUS
- * displayed deck; preserve older full-look signatures as a soft fashion
- * repetition penalty handled by the backend. Keep real user preferences,
- * explicitly forbidden colors/brands, exact budget and anchor hard.
+ * after a cooling-off window. Exclude products shown across the last 4
+ * displayed decks (bounded to 48 newest entries per key type); preserve
+ * older full-look signatures as a soft fashion repetition penalty handled
+ * by the backend. Keep real user preferences, explicitly forbidden
+ * colors/brands, exact budget and anchor hard.
  * Stylist 5 keeps its existing separate strict SKU-history logic.
  */
+export type Stylist6RotationHistory = {
+  previousDeckProductKeys?: readonly string[];
+  olderRecentProductKeys?: readonly string[];
+  rotationDecks?: readonly { productKeys?: readonly string[] }[];
+} | null | undefined;
+
+function collectRecentProductKeys(
+  history: Stylist6RotationHistory,
+  prefix: string,
+  excludeValue?: string | null,
+  maxItemLen = 200,
+): string[] {
+  if (!history) return [];
+  const decks = Array.isArray(history.rotationDecks) ? history.rotationDecks : [];
+  const rawKeys: readonly string[] = decks.length > 0
+    ? decks.slice(-4).flatMap((d) => (Array.isArray(d?.productKeys) ? d.productKeys : []))
+    : [
+        ...(Array.isArray(history.olderRecentProductKeys) ? history.olderRecentProductKeys.slice(-120) : []),
+        ...(Array.isArray(history.previousDeckProductKeys) ? history.previousDeckProductKeys : []),
+      ];
+  const excluded = typeof excludeValue === 'string' ? excludeValue.trim() : '';
+  const seen = new Set<string>();
+  const recentFirst: string[] = [];
+  for (let i = rawKeys.length - 1; i >= 0; i--) {
+    const key = rawKeys[i];
+    if (typeof key !== 'string' || !key.startsWith(prefix)) continue;
+    const value = key.slice(prefix.length).trim();
+    if (value.length === 0 || value.length > maxItemLen || value === excluded || seen.has(value)) continue;
+    seen.add(value);
+    recentFirst.push(value);
+    if (recentFirst.length >= 48) break;
+  }
+  return recentFirst.reverse();
+}
+
 export function stylist6CloudRecentExclusions(
-  history: {previousDeckProductKeys?: readonly string[]; olderRecentProductKeys?: readonly string[]} | null,
+  history: Stylist6RotationHistory,
   anchorId?: string | null,
 ): string[] {
-  const keys=Array.isArray(history?.previousDeckProductKeys)
-    ? history.previousDeckProductKeys : [];
-  const required=typeof anchorId==='string'?anchorId.trim():'';
-  const ids=[...new Set(keys
-    .filter((x): x is string => typeof x==='string' && x.startsWith('id:'))
-    .map(x=>x.slice(3).trim())
-    .filter(x=>x.length>0 && x.length<=200 && x!==required))];
-  return ids.slice(-12);
+  return collectRecentProductKeys(history, 'id:', anchorId, 200);
+}
+
+/** Extracts unique normalized image keys (`i:`) from the last 4 displayed decks. */
+export function stylist6CloudRecentImageUrls(
+  history: Stylist6RotationHistory,
+  anchorImageUrl?: string | null,
+): string[] {
+  return collectRecentProductKeys(history, 'i:', anchorImageUrl, 2048);
+}
+
+/** Extracts unique normalized product name keys (`n:`) from the last 4 displayed decks. */
+export function stylist6CloudRecentProductNames(
+  history: Stylist6RotationHistory,
+  anchorNameKey?: string | null,
+): string[] {
+  return collectRecentProductKeys(history, 'n:', anchorNameKey, 2048);
 }
 
 export type DevEngine = 'stylist5' | 'stylist6' | 'stylist6cloud';
@@ -106,6 +151,8 @@ export interface Stylist6BridgeRequest {
   dislikedPatterns?: string[];
   recentSignatures?: string[];
   excludeItemIds?: string[];
+  excludeImageUrls?: string[];
+  excludeProductNames?: string[];
   requiredIds?: string[];
   sourceMode?: 'wardrobe' | 'catalog' | 'mixed' | 'shop' | 'hybrid';
   language?: 'en' | 'ru' | 'uz';
@@ -443,6 +490,8 @@ function applyStylist6Personalization<T extends Partial<Stylist6BridgeRequest | 
   delete req.appearanceProfile;
   delete req.ownedWardrobeSummary;
   delete req.dislikedPatterns;
+  delete req.excludeImageUrls;
+  delete req.excludeProductNames;
 
   if (source.presentation && VALID_PRESENTATIONS.has(source.presentation)) {
     req.presentation = source.presentation;
@@ -458,6 +507,14 @@ function applyStylist6Personalization<T extends Partial<Stylist6BridgeRequest | 
 
   const cleanDislikedPatterns = sanitizeStringList(source.dislikedPatterns, 20, 40);
   if (cleanDislikedPatterns.length > 0) req.dislikedPatterns = cleanDislikedPatterns;
+
+  const preserveCase = (maxChars: number) => (raw: unknown): string | null =>
+    typeof raw === 'string' && raw.trim() ? raw.trim().slice(0, maxChars) : null;
+  const cleanExcludeImageUrls = sanitizeStringList(source.excludeImageUrls, 48, 2048, preserveCase(2048));
+  if (cleanExcludeImageUrls.length > 0) req.excludeImageUrls = cleanExcludeImageUrls;
+
+  const cleanExcludeProductNames = sanitizeStringList(source.excludeProductNames, 48, 2048, preserveCase(2048));
+  if (cleanExcludeProductNames.length > 0) req.excludeProductNames = cleanExcludeProductNames;
 
   return req;
 }
@@ -671,6 +728,8 @@ export interface Stylist6CloudRequest {
   dislikedPatterns?: string[];
   recentSignatures?: string[];
   excludeItemIds?: string[];
+  excludeImageUrls?: string[];
+  excludeProductNames?: string[];
   requiredIds?: string[];
   sourceMode?: 'wardrobe' | 'catalog' | 'mixed';
   /** Dev-only opt-in: run the hosted NVIDIA visual review on the backend. */

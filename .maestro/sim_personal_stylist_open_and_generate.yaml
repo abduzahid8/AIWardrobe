@@ -1,0 +1,116 @@
+appId: host.exp.Exponent
+name: sim_personal_stylist_open_and_generate
+---
+- stopApp: host.exp.Exponent
+- openLink: exp://127.0.0.1:8084
+- extendedWaitUntil:
+    visible: ".*(Создать образ|Create outfit|Create Outfit|Новый образ|New outfit).*"
+    timeout: 40000
+- runFlow:
+    when:
+      visible: ".*(Создать образ|Create outfit|Create Outfit).*"
+    commands:
+      - tapOn: ".*(Создать образ|Create outfit|Create Outfit).*"
+      - extendedWaitUntil:
+          visible: ".*(Новый образ|New outfit).*"
+          timeout: 20000
+- scrollUntilVisible:
+    element:
+      id: stylistSource-shop
+    direction: UP
+    timeout: 12000
+- tapOn:
+    id: stylistSource-shop
+- runFlow:
+    when:
+      true: "${typeof ALREADY_SELECTED_OCC === 'undefined' || ALREADY_SELECTED_OCC !== OCCASION}"
+    commands:
+      - runFlow:
+          when:
+            notVisible:
+              id: "stylistOccasion-${OCCASION}"
+            visible:
+              id: stylistMoreOccasions
+          commands:
+            - tapOn:
+                id: stylistMoreOccasions
+      - scrollUntilVisible:
+          element:
+            id: "stylistOccasion-${OCCASION}"
+          direction: DOWN
+          centerElement: true
+          timeout: 12000
+      - tapOn:
+          id: "stylistOccasion-${OCCASION}"
+- runFlow:
+    when:
+      notVisible:
+        id: "stylistStyle-${STYLE}"
+    commands:
+      - swipe:
+          start: "50%, 65%"
+          end: "50%, 30%"
+          duration: 400
+      - runFlow:
+          when:
+            visible:
+              id: stylistMoreStyles
+          commands:
+            - tapOn:
+                id: stylistMoreStyles
+            - swipe:
+                start: "50%, 65%"
+                end: "50%, 35%"
+                duration: 400
+      - scrollUntilVisible:
+          element:
+            id: "stylistStyle-${STYLE}"
+          direction: DOWN
+          centerElement: true
+          speed: 30
+          visibilityPercentage: 80
+          timeout: 20000
+- tapOn:
+    id: "stylistStyle-${STYLE}"
+- runFlow:
+    when:
+      true: "${typeof COMMENT !== 'undefined' && COMMENT !== ''}"
+    commands:
+      - scrollUntilVisible:
+          element:
+            id: stylistCommentInput
+          direction: DOWN
+          centerElement: true
+          timeout: 10000
+      - tapOn:
+          id: stylistCommentInput
+      - eraseText: 120
+      - inputText: "${COMMENT}"
+- takeScreenshot: "${SHOT_PREFIX}_setup"
+- tapOn:
+    id: stylistGenerate
+- extendedWaitUntil:
+    visible:
+      id: stylistResult-0
+    timeout: 95000
+- waitForAnimationToEnd:
+    timeout: 4000
+- takeScreenshot: "${SHOT_PREFIX}_card0"
+- swipe:
+    direction: UP
+    duration: 500
+- runFlow:
+    when:
+      visible:
+        id: stylistResult-1
+    commands:
+      - takeScreenshot: "${SHOT_PREFIX}_card1"
+- swipe:
+    direction: UP
+    duration: 500
+- runFlow:
+    when:
+      visible:
+        id: stylistResult-2
+    commands:
+      - takeScreenshot: "${SHOT_PREFIX}_card2"

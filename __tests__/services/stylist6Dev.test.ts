@@ -707,30 +707,82 @@ describe('stylist6 cloud staging client', () => {
 
 
 describe('Stylist 6 bounded catalog rotation without global SKU starvation',()=>{
-  test('only the immediately previous deck is hard-excluded; older looks remain eligible',()=>{
+  test('collects last 4 rotationDecks (or fallback older+previous), preserves recency, excludes anchor',()=>{
     const { stylist6CloudRecentExclusions }=loadDevModule();
     const h={
-      previousDeckProductKeys:['id:top-fresh','id:shoe-fresh','id:top-fresh',
-        'url:https://example.com/img.jpg','id:locked-anchor'],
-      olderRecentProductKeys:Array.from({length:150},(_,i)=>'id:older-'+i),
+      rotationDecks:[
+        {productKeys:['id:deck-0-dropped']},
+        {productKeys:['id:deck-1-kept','id:shared-id']},
+        {productKeys:['id:deck-2-kept']},
+        {productKeys:['id:deck-3-kept','id:locked-anchor']},
+        {productKeys:['id:deck-4-kept','id:shared-id','url:https://example.com/img.jpg']},
+      ],
+      previousDeckProductKeys:['id:legacy-prev'],
+      olderRecentProductKeys:['id:legacy-older'],
     };
     expect(stylist6CloudRecentExclusions(h,'locked-anchor'))
-      .toEqual(['top-fresh','shoe-fresh']);
+      .toEqual(['deck-1-kept','deck-2-kept','deck-3-kept','deck-4-kept','shared-id']);
+    // Fallback when rotationDecks is empty/absent: uses last 120 of olderRecentProductKeys + previousDeckProductKeys
     expect(stylist6CloudRecentExclusions({
-      previousDeckProductKeys:[],olderRecentProductKeys:h.olderRecentProductKeys,
-    })).toEqual([]);
+      previousDeckProductKeys:['id:top-fresh','id:shoe-fresh','id:locked-anchor'],
+      olderRecentProductKeys:Array.from({length:150},(_,i)=>'id:older-'+i).slice(0,2),
+    },'locked-anchor')).toEqual(['older-0','older-1','top-fresh','shoe-fresh']);
   });
-  test('bounded exclusions do not starve the next generation with 150 previous items',()=>{
+  test('bounded exclusions cap at 48 newest IDs across 4 decks without exhausting catalog',()=>{
     const {stylist6CloudRecentExclusions}=loadDevModule();
     const raw=Array.from({length:150},(_,i)=>'id:recent-'+i);
     const ids=stylist6CloudRecentExclusions({previousDeckProductKeys:raw});
-    expect(ids).toHaveLength(12);
-    expect(ids[0]).toBe('recent-138');
+    expect(ids).toHaveLength(48);
+    expect(ids[0]).toBe('recent-102');
     expect(ids.at(-1)).toBe('recent-149');
     expect(stylist6CloudRecentExclusions(null)).toEqual([]);
     expect(stylist6CloudRecentExclusions({
       previousDeckProductKeys:['id:', 'id:   ', 'garbage', 'id:'+ 'x'.repeat(220), 'id:good'],
     })).toEqual(['good']);
+  });
+  test('stylist6CloudRecentImageUrls and stylist6CloudRecentProductNames extract i:/n: keys, exclude anchor, cap at 48',()=>{
+    const {
+      stylist6CloudRecentImageUrls,
+      stylist6CloudRecentProductNames,
+      buildStylist6BridgeBody,
+    }=loadDevModule();
+    const h={
+      rotationDecks:[
+        {productKeys:['i:https://cdn.example.com/old.jpg','n:old shirt']},
+        {productKeys:['i:https://cdn.example.com/a.jpg','n:linen shirt']},
+        {productKeys:['i:https://cdn.example.com/b.jpg','n:navy blazer']},
+        {productKeys:['i:https://cdn.example.com/anchor.jpg','n:anchor tee']},
+        {productKeys:['i:https://cdn.example.com/a.jpg','i:https://cdn.example.com/c.jpg','n:linen shirt','n:penny loafer']},
+      ],
+    };
+    expect(stylist6CloudRecentImageUrls(h,'https://cdn.example.com/anchor.jpg'))
+      .toEqual(['https://cdn.example.com/b.jpg','https://cdn.example.com/a.jpg','https://cdn.example.com/c.jpg']);
+    expect(stylist6CloudRecentProductNames(h,'anchor tee'))
+      .toEqual(['navy blazer','linen shirt','penny loafer']);
+
+    const many=Array.from({length:70},(_,i)=>`i:https://cdn.example.com/${i}.jpg`);
+    const manyNames=Array.from({length:70},(_,i)=>`n:product ${i}`);
+    const imgs=stylist6CloudRecentImageUrls({previousDeckProductKeys:many});
+    const names=stylist6CloudRecentProductNames({previousDeckProductKeys:manyNames});
+    expect(imgs).toHaveLength(48);
+    expect(imgs[0]).toBe('https://cdn.example.com/22.jpg');
+    expect(imgs.at(-1)).toBe('https://cdn.example.com/69.jpg');
+    expect(names).toHaveLength(48);
+    expect(names[0]).toBe('product 22');
+    expect(names.at(-1)).toBe('product 69');
+
+    const body=buildStylist6BridgeBody({
+      request:{
+        style:'classic',
+        occasion:'work',
+        brief:'clean look',
+        excludeImageUrls:['https://cdn.example.com/A.jpg'],
+        excludeProductNames:['Navy Blazer'],
+      },
+      catalogRows:[],
+    });
+    expect(body.request.excludeImageUrls).toEqual(['https://cdn.example.com/A.jpg']);
+    expect(body.request.excludeProductNames).toEqual(['Navy Blazer']);
   });
 });
 
