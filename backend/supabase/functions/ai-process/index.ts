@@ -46,14 +46,19 @@ const ALLOWED_OPERATIONS = new Set([
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024
 const MAX_MULTI_GARMENT_BATCH_BYTES = 24 * 1024 * 1024
 const MAX_MULTI_GARMENT_CROP_EDGE = 640
-const MAX_BATCH_CROP_CPU_MS = 1_100
+const MAX_BATCH_CROP_CPU_MS = 2_500
 const MAX_PROVIDER_OUTPUT_BYTES = 20 * 1024 * 1024
 const MAX_ENHANCE_PIXELS = 25_000_000
 const MAX_POSTPROCESS_PIXELS = 4_500_000
-const ENHANCE_GEMINI_TIMEOUT_MS = 45_000
-const ENHANCE_VERCEL_TIMEOUT_MS = 52_000
+const ENHANCE_TOTAL_BUDGET_MS = 82_000
+const ENHANCE_GEMINI_TIMEOUT_MS = 30_000
+const ENHANCE_VERCEL_TIMEOUT_MS = 25_000
 const MAX_VERCEL_BODY_BYTES = 4_200_000
-const ENHANCE_REPLICATE_TIMEOUT_MS = 58_000
+const ENHANCE_REPLICATE_TIMEOUT_MS = 27_000
+const VISION_TOTAL_BUDGET_MS = 45_000
+const VISION_CLOUDFLARE_TIMEOUT_MS = 14_000
+const VISION_NVIDIA_PRIMARY_TIMEOUT_MS = 15_000
+const VISION_FALLBACK_TIMEOUT_MS = 12_000
 const ENHANCE_REPLICATE_POLL_DELAY_MS = 750
 const ENHANCE_REPLICATE_MAX_POLLS = 6
 const REPLICATE_DOWNLOAD_TIMEOUT_MS = 15_000
@@ -798,10 +803,12 @@ async function callGeminiEnhance(
   inputMime: 'image/png' | 'image/jpeg',
   rawBase64: string,
   dewrinkle: boolean,
+  timeoutMs = ENHANCE_GEMINI_TIMEOUT_MS,
 ): Promise<Uint8Array | null> {
+  if (timeoutMs <= 0) return null
   const models = getGeminiEnhanceCandidateModels()
   const prompt = buildEnhanceStudioPrompt(dewrinkle)
-  const deadlineAt = Date.now() + ENHANCE_GEMINI_TIMEOUT_MS
+  const deadlineAt = Date.now() + timeoutMs
 
   for (const model of models) {
     const remainingMs = deadlineAt - Date.now()
@@ -928,7 +935,10 @@ function extractReplicateOutputUrl(output: unknown): string | null {
   return null
 }
 
-async function fetchReplicateImageBytes(outputUrl: string): Promise<Uint8Array | null> {
+async function fetchReplicateImageBytes(
+  outputUrl: string,
+  timeoutMs = REPLICATE_DOWNLOAD_TIMEOUT_MS,
+): Promise<Uint8Array | null> {
   if (outputUrl.startsWith('data:')) {
     const parsed = extractBase64FromImageInput(outputUrl)
     if (!parsed) return null
@@ -940,8 +950,9 @@ async function fetchReplicateImageBytes(outputUrl: string): Promise<Uint8Array |
     return null
   }
 
+  if (timeoutMs <= 0) return null
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), REPLICATE_DOWNLOAD_TIMEOUT_MS)
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
     const response = await fetch(outputUrl, { signal: controller.signal, redirect: 'follow' })
     const finalUrl = response.url ? response.url : outputUrl
@@ -967,14 +978,17 @@ async function fetchReplicateImageBytes(outputUrl: string): Promise<Uint8Array |
 async function callReplicateEnhance(
   replicateToken: string,
   inputDataUrl: string,
+  timeoutMs = ENHANCE_REPLICATE_TIMEOUT_MS,
 ): Promise<Uint8Array | null> {
+  if (timeoutMs <= 0) return null
   const modelSpec =
     (Deno.env.get('REPLICATE_BG_REMOVAL_MODEL') || '').trim() || 'bria/remove-background'
   const target = resolveReplicatePredictTarget(modelSpec)
   if (!target) return null
 
+  const deadlineAt = Date.now() + timeoutMs
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), ENHANCE_REPLICATE_TIMEOUT_MS)
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
 
   try {
     const body = target.version
@@ -1034,7 +1048,9 @@ async function callReplicateEnhance(
     const outputUrl = extractReplicateOutputUrl(prediction.output)
     if (!outputUrl) return null
 
-    return await fetchReplicateImageBytes(outputUrl)
+    const downloadBudgetMs = Math.min(REPLICATE_DOWNLOAD_TIMEOUT_MS, deadlineAt - Date.now())
+    if (downloadBudgetMs <= 0) return null
+    return await fetchReplicateImageBytes(outputUrl, downloadBudgetMs)
   } catch {
     console.warn('Replicate enhance request errored')
     return null
@@ -1286,7 +1302,9 @@ async function callVercelStudioEnhance(
   inputBytes: Uint8Array,
   dewrinkle: boolean,
   outputFormat: 'jpeg' | 'png',
+  timeoutMs = ENHANCE_VERCEL_TIMEOUT_MS,
 ): Promise<{ bytes: Uint8Array; pureWhite: boolean } | null> {
+  if (timeoutMs <= 0) return null
   if (!vercelUrl.startsWith('https://') || vercelSecret.length < 32) {
     return null
   }
@@ -1295,7 +1313,7 @@ async function callVercelStudioEnhance(
   }
 
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), ENHANCE_VERCEL_TIMEOUT_MS)
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
 
   try {
     const transportHeaders = await signVercelEnhanceTransport(vercelSecret, inputBytes)
@@ -1408,56 +1426,73 @@ async function handleEnhancePhoto(input: ValidatedEnhancePhotoInput): Promise<Re
   } | null = null
   let provider: 'gemini' | 'vercel_studio' | 'replicate' | null = null
 
+  const enhanceDeadlineAt = startedAt + ENHANCE_TOTAL_BUDGET_MS
+
   if (geminiKey) {
-    const geminiBytes = await callGeminiEnhance(
-      geminiKey,
-      input.inputMime,
-      input.rawBase64,
-      input.dewrinkle,
-    )
-    if (geminiBytes) {
-      output = postProcessStudioWhite(geminiBytes, input.outputFormat)
-      if (output) provider = 'gemini'
+    const geminiTimeoutMs = Math.min(ENHANCE_GEMINI_TIMEOUT_MS, enhanceDeadlineAt - Date.now())
+    if (geminiTimeoutMs > 0) {
+      const geminiBytes = await callGeminiEnhance(
+        geminiKey,
+        input.inputMime,
+        input.rawBase64,
+        input.dewrinkle,
+        geminiTimeoutMs,
+      )
+      if (geminiBytes) {
+        output = postProcessStudioWhite(geminiBytes, input.outputFormat)
+        if (output) provider = 'gemini'
+      }
     }
   }
 
   if (!output && hasVercelCompute) {
-    const inputBytes = Buffer.from(input.rawBase64, 'base64')
-    const vercelRes = await callVercelStudioEnhance(
-      vercelUrl,
-      vercelSecret,
-      input.inputMime,
-      inputBytes,
-      input.dewrinkle,
-      input.outputFormat,
-    )
-    if (vercelRes) {
-      const header = inspectProviderImageHeader(vercelRes.bytes)
-      if (header && vercelRes.bytes.length <= MAX_IMAGE_BYTES) {
-        if (
-          vercelRes.pureWhite &&
-          (header.mime === 'image/jpeg' || header.mime === 'image/png')
-        ) {
-          output = {
-            dataUrl: `data:${header.mime};base64,${Buffer.from(vercelRes.bytes).toString('base64')}`,
-            mimeType: header.mime,
-            width: header.width,
-            height: header.height,
+    const vercelTimeoutMs = Math.min(ENHANCE_VERCEL_TIMEOUT_MS, enhanceDeadlineAt - Date.now())
+    if (vercelTimeoutMs > 0) {
+      const inputBytes = Buffer.from(input.rawBase64, 'base64')
+      const vercelRes = await callVercelStudioEnhance(
+        vercelUrl,
+        vercelSecret,
+        input.inputMime,
+        inputBytes,
+        input.dewrinkle,
+        input.outputFormat,
+        vercelTimeoutMs,
+      )
+      if (vercelRes) {
+        const header = inspectProviderImageHeader(vercelRes.bytes)
+        if (header && vercelRes.bytes.length <= MAX_IMAGE_BYTES) {
+          if (
+            vercelRes.pureWhite &&
+            (header.mime === 'image/jpeg' || header.mime === 'image/png')
+          ) {
+            output = {
+              dataUrl: `data:${header.mime};base64,${Buffer.from(vercelRes.bytes).toString('base64')}`,
+              mimeType: header.mime,
+              width: header.width,
+              height: header.height,
+            }
+          } else {
+            output = postProcessStudioWhite(vercelRes.bytes, input.outputFormat)
           }
-        } else {
-          output = postProcessStudioWhite(vercelRes.bytes, input.outputFormat)
+          if (output) provider = 'vercel_studio'
         }
-        if (output) provider = 'vercel_studio'
       }
     }
   }
 
   if (!output && replicateToken) {
-    const inputDataUrl = `data:${input.inputMime};base64,${input.rawBase64}`
-    const replicateBytes = await callReplicateEnhance(replicateToken, inputDataUrl)
-    if (replicateBytes) {
-      output = postProcessStudioWhite(replicateBytes, input.outputFormat)
-      if (output) provider = 'replicate'
+    const replicateTimeoutMs = Math.min(ENHANCE_REPLICATE_TIMEOUT_MS, enhanceDeadlineAt - Date.now())
+    if (replicateTimeoutMs > 0) {
+      const inputDataUrl = `data:${input.inputMime};base64,${input.rawBase64}`
+      const replicateBytes = await callReplicateEnhance(
+        replicateToken,
+        inputDataUrl,
+        replicateTimeoutMs,
+      )
+      if (replicateBytes) {
+        output = postProcessStudioWhite(replicateBytes, input.outputFormat)
+        if (output) provider = 'replicate'
+      }
     }
   }
 
@@ -2497,11 +2532,34 @@ async function callNvidiaVisionJson(
   getFallbackKeys?: () => Promise<VisionFallbackKeys>,
   primaryProviderHint?: VisionFallbackKeys['primaryProvider'],
 ): Promise<Record<string, unknown>> {
-  const timeoutMs = 45_000
-  const deadlineAt = Date.now() + timeoutMs
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeoutMs)
-  const callOpenAiCompat = async (url: string, token: string, model: string, extraHeaders: Record<string, string> = {}) => {
+  const deadlineAt = Date.now() + VISION_TOTAL_BUDGET_MS
+  const remainingBudgetMs = () => deadlineAt - Date.now()
+
+  const runWithSubTimeout = async <T>(
+    subTimeoutMs: number,
+    fn: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T | null> => {
+    const remaining = remainingBudgetMs()
+    if (remaining <= 0) return null
+    const budgetMs = Math.min(subTimeoutMs, remaining)
+    const subController = new AbortController()
+    const subTimer = setTimeout(() => subController.abort(), budgetMs)
+    try {
+      return await fn(subController.signal)
+    } catch {
+      return null
+    } finally {
+      clearTimeout(subTimer)
+    }
+  }
+
+  const callOpenAiCompat = async (
+    url: string,
+    token: string,
+    model: string,
+    signal: AbortSignal,
+    extraHeaders: Record<string, string> = {},
+  ) => {
     const body = JSON.stringify({
       model,
       chat_template_kwargs: { enable_thinking: false },
@@ -2511,7 +2569,7 @@ async function callNvidiaVisionJson(
     })
     return fetch(url, {
       method: 'POST',
-      signal: controller.signal,
+      signal,
       headers: {
         Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',
@@ -2560,150 +2618,164 @@ async function callNvidiaVisionJson(
     const envPrimaryProvider = normalizePrimaryVisionProvider(
       Deno.env.get('VISION_PRIMARY_PROVIDER') || primaryProviderHint,
     )
-    if (envPrimaryProvider === 'cloudflare' && getFallbackKeys && !controller.signal.aborted && deadlineAt - Date.now() > 5_000) {
+    if (envPrimaryProvider === 'cloudflare' && getFallbackKeys && remainingBudgetMs() > 5_000) {
       const keys = await loadFallbackKeys()
       if (hasCloudflareProxyConfig(keys) || hasCloudflareDirectConfig(keys)) {
         attemptedCloudflarePrimary = true
-        const cfPrimaryResult = await callCloudflareVisionFallback(
-          keys,
-          messages,
-          maxTokens,
-          parseContent,
-          controller.signal,
-        ).catch(() => null)
+        const cfPrimaryResult = await runWithSubTimeout(VISION_CLOUDFLARE_TIMEOUT_MS, (signal) =>
+          callCloudflareVisionFallback(keys, messages, maxTokens, parseContent, signal),
+        )
         if (cfPrimaryResult) return cfPrimaryResult
       }
     }
 
-    if (nvidiaToken) {
+    if (nvidiaToken && remainingBudgetMs() > 0) {
       // Primary: NVIDIA Nemotron 3.5 Super VL 120B
       // (The previous Llama 3.2 endpoint returns provider HTTP 404.)
       for (let attempt = 0; attempt < 2; attempt++) {
-        const response = await callOpenAiCompat(
-          NVIDIA_API_URL,
-          nvidiaToken,
-          'nvidia/nemotron-3.5-super-vl-120b-a12b',
+        const remaining = remainingBudgetMs()
+        if (remaining <= 0) break
+        const subController = new AbortController()
+        const subTimer = setTimeout(
+          () => subController.abort(),
+          Math.min(VISION_NVIDIA_PRIMARY_TIMEOUT_MS, remaining),
         )
-        if (!response.ok) {
-          const isTransientGateway = response.status === 502 || response.status === 503 || response.status === 504
-          if (isTransientGateway || response.status === 404) {
-            canTrySecondaryNvidia = true
-          }
-          let errorSnippet = ''
-          if (typeof response.text === 'function') {
-            errorSnippet = (await response.text().catch(() => '')).replace(/\s+/g, ' ').trim().slice(0, 240)
-          } else {
-            await response.body?.cancel?.().catch(() => {})
-          }
-          if (response.status === 503 && /content safety screening is temporarily unavailable/i.test(errorSnippet)) {
-            sawScreeningOutage = true
-          }
+        let response: Response
+        try {
+          response = await callOpenAiCompat(
+            NVIDIA_API_URL,
+            nvidiaToken,
+            'nvidia/nemotron-3.5-super-vl-120b-a12b',
+            subController.signal,
+          )
+        } catch {
+          canTrySecondaryNvidia = true
           console.error(
             'NVIDIA classification request failed:',
-            response.status,
-            errorSnippet || undefined,
+            subController.signal.aborted ? 'timeout' : 'network_error',
           )
-          if (
-            attempt === 0 &&
-            isTransientGateway &&
-            !sawScreeningOutage &&
-            !controller.signal.aborted &&
-            deadlineAt - Date.now() > 5_000
-          ) {
-            await sleep(350)
-            if (controller.signal.aborted) break
-            continue
-          }
+          clearTimeout(subTimer)
           break
         }
-        const envelope = parseNvidiaResponseText(await response.text())
-        const content = extractAssistantContentText(envelope)
-        if (typeof content !== 'string') {
-          canTrySecondaryNvidia = true
-          break
-        }
-        const parsed = parseContent(content)
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          canTrySecondaryNvidia = true
-          break
-        }
-        return parsed as Record<string, unknown>
-      }
 
-      // Secondary NVIDIA model only when failure is gateway/404/parse error and not the shared screening outage
-      if (canTrySecondaryNvidia && !sawScreeningOutage && !controller.signal.aborted && deadlineAt - Date.now() > 8_000) {
-        for (const fallbackModel of NVIDIA_FALLBACK_VISION_MODELS) {
-          if (controller.signal.aborted) break
-          const response = await callOpenAiCompat(NVIDIA_API_URL, nvidiaToken, fallbackModel)
+        try {
           if (!response.ok) {
+            const isTransientGateway = response.status === 502 || response.status === 503 || response.status === 504
+            if (isTransientGateway || response.status === 404) {
+              canTrySecondaryNvidia = true
+            }
             let errorSnippet = ''
             if (typeof response.text === 'function') {
               errorSnippet = (await response.text().catch(() => '')).replace(/\s+/g, ' ').trim().slice(0, 240)
             } else {
               await response.body?.cancel?.().catch(() => {})
             }
-            console.error(`NVIDIA fallback (${fallbackModel}) failed:`, response.status, errorSnippet || undefined)
-            continue
+            if (response.status === 503 && /content safety screening is temporarily unavailable/i.test(errorSnippet)) {
+              sawScreeningOutage = true
+            }
+            console.error(
+              'NVIDIA classification request failed:',
+              response.status,
+              errorSnippet || undefined,
+            )
+            if (
+              attempt === 0 &&
+              isTransientGateway &&
+              !sawScreeningOutage &&
+              remainingBudgetMs() > 5_000
+            ) {
+              clearTimeout(subTimer)
+              await sleep(350)
+              if (remainingBudgetMs() <= 0) break
+              continue
+            }
+            break
           }
           const envelope = parseNvidiaResponseText(await response.text())
           const content = extractAssistantContentText(envelope)
-          if (typeof content === 'string') {
-            const parsed = parseContent(content)
-            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-              return parsed as Record<string, unknown>
-            }
+          if (typeof content !== 'string') {
+            canTrySecondaryNvidia = true
+            break
           }
+          const parsed = parseContent(content)
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            canTrySecondaryNvidia = true
+            break
+          }
+          return parsed as Record<string, unknown>
+        } catch {
+          canTrySecondaryNvidia = true
+          break
+        } finally {
+          clearTimeout(subTimer)
+        }
+      }
+
+      // Secondary NVIDIA model only when failure is gateway/404/parse/timeout error and not the shared screening outage
+      if (canTrySecondaryNvidia && !sawScreeningOutage && remainingBudgetMs() > 3_000) {
+        for (const fallbackModel of NVIDIA_FALLBACK_VISION_MODELS) {
+          if (remainingBudgetMs() <= 0) break
+          const parsedFallback = await runWithSubTimeout(VISION_FALLBACK_TIMEOUT_MS, async (signal) => {
+            const response = await callOpenAiCompat(NVIDIA_API_URL, nvidiaToken, fallbackModel, signal)
+            if (!response.ok) {
+              let errorSnippet = ''
+              if (typeof response.text === 'function') {
+                errorSnippet = (await response.text().catch(() => '')).replace(/\s+/g, ' ').trim().slice(0, 240)
+              } else {
+                await response.body?.cancel?.().catch(() => {})
+              }
+              console.error(`NVIDIA fallback (${fallbackModel}) failed:`, response.status, errorSnippet || undefined)
+              return null
+            }
+            const envelope = parseNvidiaResponseText(await response.text())
+            const content = extractAssistantContentText(envelope)
+            if (typeof content !== 'string') return null
+            const parsed = parseContent(content)
+            return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+              ? (parsed as Record<string, unknown>)
+              : null
+          })
+          if (parsedFallback) return parsedFallback
         }
       }
     }
 
     // Cross-provider vision fallback (Cloudflare Workers AI -> OpenRouter -> Google Gemini -> OpenAI)
-    if (getFallbackKeys && !controller.signal.aborted && deadlineAt - Date.now() > 5_000) {
+    if (getFallbackKeys && remainingBudgetMs() > 3_000) {
       const keys = await loadFallbackKeys()
       if (
         !attemptedCloudflarePrimary &&
         (hasCloudflareProxyConfig(keys) || hasCloudflareDirectConfig(keys)) &&
-        !controller.signal.aborted &&
-        deadlineAt - Date.now() > 3_000
+        remainingBudgetMs() > 3_000
       ) {
-        const result = await callCloudflareVisionFallback(
-          keys,
-          messages,
-          maxTokens,
-          parseContent,
-          controller.signal,
-        ).catch(() => null)
+        const result = await runWithSubTimeout(VISION_CLOUDFLARE_TIMEOUT_MS, (signal) =>
+          callCloudflareVisionFallback(keys, messages, maxTokens, parseContent, signal),
+        )
         if (result) return result
       }
-      if (keys.openrouterKey && !controller.signal.aborted && deadlineAt - Date.now() > 3_000) {
-        const result = await callOpenRouterVisionFallback(
-          keys.openrouterKey,
-          messages,
-          maxTokens,
-          parseContent,
-          controller.signal,
-          keys.openrouterModel,
-        ).catch(() => null)
+      if (keys.openrouterKey && remainingBudgetMs() > 3_000) {
+        const result = await runWithSubTimeout(VISION_FALLBACK_TIMEOUT_MS, (signal) =>
+          callOpenRouterVisionFallback(
+            keys.openrouterKey!,
+            messages,
+            maxTokens,
+            parseContent,
+            signal,
+            keys.openrouterModel,
+          ),
+        )
         if (result) return result
       }
-      if (keys.geminiKey && !controller.signal.aborted && deadlineAt - Date.now() > 3_000) {
-        const result = await callGeminiVisionFallback(
-          keys.geminiKey,
-          messages,
-          maxTokens,
-          parseContent,
-          controller.signal,
-        ).catch(() => null)
+      if (keys.geminiKey && remainingBudgetMs() > 3_000) {
+        const result = await runWithSubTimeout(VISION_FALLBACK_TIMEOUT_MS, (signal) =>
+          callGeminiVisionFallback(keys.geminiKey!, messages, maxTokens, parseContent, signal),
+        )
         if (result) return result
       }
-      if (keys.openaiKey && !controller.signal.aborted && deadlineAt - Date.now() > 3_000) {
-        const result = await callOpenAiVisionFallback(
-          keys.openaiKey,
-          messages,
-          maxTokens,
-          parseContent,
-          controller.signal,
-        ).catch(() => null)
+      if (keys.openaiKey && remainingBudgetMs() > 3_000) {
+        const result = await runWithSubTimeout(VISION_FALLBACK_TIMEOUT_MS, (signal) =>
+          callOpenAiVisionFallback(keys.openaiKey!, messages, maxTokens, parseContent, signal),
+        )
         if (result) return result
       }
     }
@@ -2711,8 +2783,6 @@ async function callNvidiaVisionJson(
     throw new ClassificationUnavailableError()
   } catch {
     throw new ClassificationUnavailableError()
-  } finally {
-    clearTimeout(timer)
   }
 }
 
@@ -3932,42 +4002,70 @@ serve(async (req) => {
     if (isMultiGarmentBatch) {
       const timestampsMs: number[] | undefined = body?.timestampsMs
       let totalCropCpuMs = 0
+      let cropBudgetExceeded = false
       const frameResults = await mapWithConcurrency(frames as string[], 3, async (frame, frameIndex) => {
         const normalizedFrame = frame.startsWith('data:')
           ? frame.replace(/^data:image\/jpg;/i, 'data:image/jpeg;')
           : `data:image/jpeg;base64,${frame}`
-        const detectedItems = await detectMultipleGarmentsWithNvidia(
-          NVIDIA_TOKEN,
-          normalizedFrame,
-          getVisionFallbackKeys,
-          VISION_PRIMARY_PROVIDER,
-        )
-        let decoded: DecodedImage | null = null
-        if (detectedItems.length > 0 && totalCropCpuMs < MAX_BATCH_CROP_CPU_MS) {
-          const decodeStart = Date.now()
-          try {
-            decoded = decodeImageDataUrl(normalizedFrame, { maxPixels: MAX_POSTPROCESS_PIXELS })
-          } catch (decodeError) {
-            console.warn('Frame image decode failed, falling back to full frame:', decodeError)
-          } finally {
-            totalCropCpuMs += Date.now() - decodeStart
+        let detectedItems: DetectedMultiGarmentItem[]
+        try {
+          detectedItems = await detectMultipleGarmentsWithNvidia(
+            NVIDIA_TOKEN,
+            normalizedFrame,
+            getVisionFallbackKeys,
+            VISION_PRIMARY_PROVIDER,
+          )
+        } catch {
+          return {
+            frameIndex,
+            ...(timestampsMs !== undefined ? { timestampMs: timestampsMs[frameIndex] } : {}),
+            items: [],
+            failed: true,
+            error: 'frame_analysis_failed',
           }
         }
-        const items = detectedItems.map((item) => {
-          let cropDataUrl = normalizedFrame
-          if (decoded && decoded.width > 0 && decoded.height > 0 && totalCropCpuMs < MAX_BATCH_CROP_CPU_MS) {
-            const cropStart = Date.now()
+        const sortedItems = [...detectedItems].sort((a, b) => b.confidence - a.confidence)
+        let decoded: DecodedImage | null = null
+        let frameCropBudgetExceeded = false
+        if (sortedItems.length > 0) {
+          if (totalCropCpuMs >= MAX_BATCH_CROP_CPU_MS) {
+            frameCropBudgetExceeded = true
+            cropBudgetExceeded = true
+          } else {
+            const decodeStart = Date.now()
             try {
-              cropDataUrl = cropDecodedImageToJpegDataUrl(decoded, item.bbox)
-            } catch (cropError) {
-              console.warn('Item crop encoding failed, falling back to full frame:', cropError)
+              decoded = decodeImageDataUrl(normalizedFrame, { maxPixels: MAX_POSTPROCESS_PIXELS })
+            } catch (decodeError) {
+              console.warn('Frame image decode failed, falling back to full frame:', decodeError)
             } finally {
-              totalCropCpuMs += Date.now() - cropStart
+              totalCropCpuMs += Date.now() - decodeStart
+            }
+          }
+        }
+        const items = sortedItems.map((item) => {
+          let cropDataUrl = normalizedFrame
+          let cropSkipped = frameCropBudgetExceeded
+          if (!cropSkipped && decoded && decoded.width > 0 && decoded.height > 0) {
+            if (totalCropCpuMs >= MAX_BATCH_CROP_CPU_MS) {
+              cropSkipped = true
+              cropBudgetExceeded = true
+            } else {
+              const cropStart = Date.now()
+              try {
+                cropDataUrl = cropDecodedImageToJpegDataUrl(decoded, item.bbox)
+              } catch (cropError) {
+                console.warn('Item crop encoding failed, falling back to full frame:', cropError)
+              } finally {
+                totalCropCpuMs += Date.now() - cropStart
+              }
             }
           }
           return {
             ...item,
             cropDataUrl,
+            ...(cropSkipped
+              ? { cropSkipped: true, cropFallbackReason: 'cpu_budget_exceeded' as const }
+              : {}),
           }
         })
         decoded = null
@@ -3978,9 +4076,24 @@ serve(async (req) => {
         }
       })
 
-      return new Response(JSON.stringify({ success: true, frames: frameResults }), {
-        status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      })
+      const failedFrames = frameResults.filter((f) => 'failed' in f && f.failed === true).length
+      if (failedFrames === frameResults.length) {
+        throw new ClassificationUnavailableError()
+      }
+
+      return new Response(
+        JSON.stringify({
+          success: true,
+          partial: failedFrames > 0,
+          failedFrames,
+          ...(cropBudgetExceeded ? { cropBudgetExceeded: true } : {}),
+          frames: frameResults,
+        }),
+        {
+          status: 200,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        },
+      )
     }
 
     const imageDataUrl = image.startsWith('data:') ? image : `data:image/jpeg;base64,${image}`

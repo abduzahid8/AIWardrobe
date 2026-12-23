@@ -222,7 +222,7 @@ serve(async (req: Request) => {
   }
 
   const action = typeof body.action === 'string' ? body.action.toLowerCase() : ''
-  if (action && !['resolve', 'render', 'legacy', 'derive'].includes(action)) {
+  if (action && !['resolve', 'render', 'start', 'poll', 'legacy', 'derive'].includes(action)) {
     return respond({ success: false, error: 'Invalid action' }, 400)
   }
 
@@ -235,9 +235,17 @@ serve(async (req: Request) => {
     }, 410)
   }
 
+  const isStart = action === 'start'
+  const isPoll = action === 'poll'
+  const readOnly = action === 'resolve'
+
   const useDirectWorker =
     Boolean(cloudflareTryonUrl && apiProxySecret) &&
-    (action === 'resolve' || action === 'render' || action === '')
+    (readOnly || isStart || isPoll || action === 'render' || action === '')
+
+  if (!useDirectWorker && (isStart || isPoll)) {
+    return respond({ success: false, error: 'Invalid action' }, 400)
+  }
 
   if (!useDirectWorker && !upstreamBase) {
     return respond({
@@ -246,10 +254,17 @@ serve(async (req: Request) => {
     }, 503)
   }
 
-  const readOnly = action === 'resolve'
+  if (isPoll && (typeof body.jobToken !== 'string' || !body.jobToken.trim())) {
+    return respond({ success: false, error: 'Invalid jobToken' }, 400)
+  }
+
+  const rateLimitConfig = readOnly
+    ? { feature: 'mannequin-resolve', limit: 60 }
+    : isPoll
+      ? { feature: 'mannequin-poll', limit: 60 }
+      : { feature: 'try-on', limit: 10 }
   const denied = await enforceRateLimit(req, {
-    feature: readOnly ? 'mannequin-resolve' : 'try-on',
-    limit: readOnly ? 60 : 10,
+    ...rateLimitConfig,
     meterPaidWork: false,
     headers: corsHeaders,
   })
@@ -257,15 +272,27 @@ serve(async (req: Request) => {
 
   const authHeader = req.headers.get('authorization') || ''
   if (useDirectWorker) {
-    const workerPath = readOnly ? '/v1/mannequin/resolve' : '/v1/tryon/render'
+    const workerPath = readOnly
+      ? '/v1/mannequin/resolve'
+      : isStart
+        ? '/v1/tryon/jobs'
+        : isPoll
+          ? '/v1/tryon/jobs/poll'
+          : '/v1/tryon/render'
     const proxyVerifiedAuth = readOnly ? undefined : await resolveProxyVerifiedAuth(authHeader)
     const workerPayload = readOnly
       ? { mannequinBucketId: body.mannequinBucketId }
-      : makeWorkerRenderPayload(body, req.headers.get('idempotency-key'), proxyVerifiedAuth)
+      : isPoll
+        ? {
+            jobToken: String(body.jobToken).trim(),
+            ...(proxyVerifiedAuth ? { proxyVerifiedAuth } : {}),
+          }
+        : makeWorkerRenderPayload(body, req.headers.get('idempotency-key'), proxyVerifiedAuth)
     const bodyText = JSON.stringify(workerPayload)
     const timestamp = String(Math.floor(Date.now() / 1000))
     const nonce = crypto.randomUUID()
     const signature = await signWorkerBody(apiProxySecret, timestamp, nonce, bodyText)
+    const timeoutMs = readOnly ? 15000 : isStart ? 30000 : isPoll ? 20000 : 145000
     try {
       const workerRes = await fetch(`${cloudflareTryonUrl}${workerPath}`, {
         method: 'POST',
@@ -278,10 +305,10 @@ serve(async (req: Request) => {
           'X-API-Signature': signature,
         },
         body: bodyText,
-        signal: AbortSignal.timeout(readOnly ? 15000 : 145000),
+        signal: AbortSignal.timeout(timeoutMs),
       })
       const text = await workerRes.text()
-      if (!readOnly && workerRes.ok) {
+      if (!readOnly && workerRes.status === 200) {
         try {
           const parsed = JSON.parse(text) as Record<string, unknown>
           if (parsed?.success && typeof parsed.resultUrl === 'string') {

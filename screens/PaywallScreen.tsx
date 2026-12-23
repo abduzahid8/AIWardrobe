@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, AppState, BackHandler, Linking, Platform, StatusBar, StyleSheet, TouchableOpacity, View } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -10,7 +10,8 @@ import { useTranslation } from 'react-i18next';
 
 import { ScaledText } from '../components/ui/ScaledText';
 import { navigationRef } from '../navigation/navigationRef';
-import { SUBSCRIPTION_PRICING } from '../store/subscriptionStore';
+import type { RootStackParamList } from '../navigation/types';
+import useSubscriptionStore, { SUBSCRIPTION_PRICING, type FeatureKey } from '../store/subscriptionStore';
 import useDailyUsageStore from '../store/dailyUsageStore';
 import { useStylePreferenceStore } from '../store/stylePreferenceStore';
 import useWardrobeStore from '../store/wardrobeStore';
@@ -36,14 +37,28 @@ type PlanCard = {
     accent: [string, string];
 };
 
+const PRO_REQUIRED_FEATURES: ReadonlySet<FeatureKey> = new Set<FeatureKey>([
+    'tryOns',
+    'tripPlanner',
+    'priorityModel',
+]);
+
+const defaultPlanForTrigger = (feature?: FeatureKey): SelectedPlan =>
+    feature && PRO_REQUIRED_FEATURES.has(feature) ? 'premium' : 'lite';
+
 const PaywallScreen = () => {
     const insets = useSafeAreaInsets();
     const navigation = useNavigation<any>();
+    const route = useRoute<RouteProp<RootStackParamList, 'Paywall'>>();
+    const triggerFeature = route.params?.triggerFeature;
+    const triggerReason = route.params?.reason;
+    const tier = useSubscriptionStore((s) => s.tier);
+    const isTrialExpired = useSubscriptionStore((s) => s.isTrialExpired);
     const { completeOnboarding } = useStylePreferenceStore();
     const { t } = useTranslation();
     const [isLoading, setIsLoading] = useState<string | null>(null);
     const [verificationPending, setVerificationPending] = useState(false);
-    const [selectedPlan, setSelectedPlan] = useState<SelectedPlan>('lite');
+    const [selectedPlan, setSelectedPlan] = useState<SelectedPlan>(() => defaultPlanForTrigger(triggerFeature));
     const [liveLitePrice, setLiveLitePrice] = useState<string | null>(null);
     const [liveProPrice, setLiveProPrice] = useState<string | null>(null);
     const [liveYearlyPrice, setLiveYearlyPrice] = useState<string | null>(null);
@@ -52,6 +67,68 @@ const PaywallScreen = () => {
     const [storeCheckoutPending, setStoreCheckoutPending] = useState(false);
 
     const wardrobeItemCount = useWardrobeStore((s) => s.items.length);
+
+    useEffect(() => {
+        if (triggerFeature) {
+            setSelectedPlan(defaultPlanForTrigger(triggerFeature));
+        }
+    }, [triggerFeature]);
+
+    const heroCopy = useMemo(() => {
+        switch (triggerFeature) {
+            case 'tryOns':
+                return {
+                    title: t('paywall.contextTryOnsTitle', 'Try every look on your mannequin.'),
+                    subtitle: t('paywall.contextTryOnsSubtitle', 'AI Mannequin Try-On is included in Pro & Pro Yearly — see fit and drape before you wear or buy.'),
+                };
+            case 'aiOutfits':
+                return {
+                    title: t('paywall.contextAiOutfitsTitle', 'Unlock unlimited AI Outfits.'),
+                    subtitle: t('paywall.contextAiOutfitsSubtitle', 'Generate weather-ready looks from your closet or shop catalog anytime with Lite or Pro.'),
+                };
+            case 'homeSwipes':
+                return {
+                    title: t('paywall.contextHomeSwipesTitle', 'You’ve used today’s 3 free swipes.'),
+                    subtitle: t('paywall.contextHomeSwipesSubtitle', 'Upgrade to Lite or Pro for unlimited daily outfit swipes and personalized recommendations.'),
+                };
+            case 'wardrobeItems':
+                return {
+                    title: t('paywall.contextWardrobeItemsTitle', 'Your free closet is full.'),
+                    subtitle: t('paywall.contextWardrobeItemsSubtitle', 'Free holds 20 items. Upgrade to Lite (100 items) or Pro (unlimited wardrobe).'),
+                };
+            case 'wardrobeScans':
+                return {
+                    title: t('paywall.contextWardrobeScansTitle', 'Daily scan limit reached.'),
+                    subtitle: t('paywall.contextWardrobeScansSubtitle', 'Upgrade to Lite (30 scans/day) or Pro (unlimited scans) to keep digitizing your closet.'),
+                };
+            case 'tripPlanner':
+                return {
+                    title: t('paywall.contextTripPlannerTitle', 'Pack smarter with AI Trip Planner.'),
+                    subtitle: t('paywall.contextTripPlannerSubtitle', 'Build multi-day travel capsules for your destination’s weather with Pro.'),
+                };
+            case 'fullCalendar':
+                return {
+                    title: t('paywall.contextFullCalendarTitle', 'Plan every day with Full Calendar.'),
+                    subtitle: t('paywall.contextFullCalendarSubtitle', 'Schedule outfits ahead and track wear history with Lite or Pro.'),
+                };
+            case 'priorityModel':
+                return {
+                    title: t('paywall.contextPriorityModelTitle', 'Upgrade to our Priority AI Stylist.'),
+                    subtitle: t('paywall.contextPriorityModelSubtitle', 'Faster responses, highest-accuracy styling, and ad-free experience in Pro.'),
+                };
+            default:
+                return {
+                    title: t('paywall.heroTitle'),
+                    subtitle: t('paywall.heroSubtitle'),
+                };
+        }
+    }, [triggerFeature, t]);
+
+    const showPostTrialAiBanner =
+        tier === 'free' &&
+        (isTrialExpired || triggerReason === 'trial_expired' || triggerFeature === 'aiOutfits');
+
+    const showTryOnLiteWarning = triggerFeature === 'tryOns' && selectedPlan === 'lite';
 
     // Exit handler — must work in every context Paywall is shown in:
     //  - Global paywall pushed over Main (canGoBack === true → goBack)
@@ -260,11 +337,9 @@ const PaywallScreen = () => {
     return (
         <View style={styles.screen}>
             <StatusBar barStyle="light-content" />
-            {/* PERF: basic_outfit_1.png is 2.8MB — decode scaled, no fade (avoids
-                full-res GPU upload jank on Paywall open). TODO: compress to
-                WebP <300KB via expo-optimize/sharp. */}
+            {/* Compressed WebP hero (<200KB), decoded scaled with no fade to avoid jank on Paywall open. */}
             <Image
-              source={require('../assets/images/basic_outfit_1.png')}
+              source={require('../assets/images/basic_outfit_1.webp')}
               style={styles.backgroundImage}
               resizeMode="cover"
               resizeMethod="scale"
@@ -294,10 +369,26 @@ const PaywallScreen = () => {
                 showsVerticalScrollIndicator={false}
             >
                 <Animated.View entering={FadeIn.duration(500)} style={styles.hero}>
-                    <ScaledText style={styles.title}>{t('paywall.heroTitle')}</ScaledText>
+                    <ScaledText style={styles.title}>{heroCopy.title}</ScaledText>
                     <ScaledText style={styles.subtitle}>
-                        {t('paywall.heroSubtitle')}
+                        {heroCopy.subtitle}
                     </ScaledText>
+                    {showPostTrialAiBanner ? (
+                        <View style={styles.postTrialBanner} testID="paywall-post-trial-banner">
+                            <View style={styles.postTrialBannerHeader}>
+                                <Ionicons name="information-circle-outline" size={16} color="#A7F3FF" />
+                                <ScaledText style={styles.postTrialBannerTitle}>
+                                    {t('paywall.postTrialBannerTitle', 'Your 7-day free trial has ended')}
+                                </ScaledText>
+                            </View>
+                            <ScaledText style={styles.postTrialBannerBody}>
+                                {t(
+                                    'paywall.postTrialBannerBody',
+                                    'On the Free plan, AI Outfit creation is locked (0/day). You still keep 3 daily Home swipes, 5 wardrobe scans/day, and up to 20 closet items. Upgrade to Lite or Pro to unlock unlimited AI Outfits.'
+                                )}
+                            </ScaledText>
+                        </View>
+                    ) : null}
                 </Animated.View>
 
                 <Animated.View entering={FadeInUp.duration(160)} style={styles.planGrid}>
@@ -356,6 +447,14 @@ const PaywallScreen = () => {
                 </Animated.View>
 
                 <Animated.View entering={FadeInUp.duration(160)} style={styles.selectedDetails}>
+                    {showTryOnLiteWarning ? (
+                        <View style={styles.planMismatchNote} testID="paywall-tryon-lite-warning">
+                            <Ionicons name="alert-circle-outline" size={15} color="#FFD36A" />
+                            <ScaledText style={styles.planMismatchText}>
+                                {t('paywall.proRequiredForTryOn', 'Pro includes unlimited AI Try-On (not included in Lite).')}
+                            </ScaledText>
+                        </View>
+                    ) : null}
                     <ScaledText style={styles.selectedDetailTitle}>{selected.bestFor}</ScaledText>
                     <View style={styles.featureGrid}>
                         {selected.features.map((feature) => (
@@ -469,6 +568,51 @@ const styles = StyleSheet.create({
         lineHeight: 22,
         marginTop: 10,
         fontWeight: '600',
+    },
+    postTrialBanner: {
+        marginTop: 14,
+        borderRadius: 14,
+        padding: 12,
+        backgroundColor: 'rgba(167,243,255,0.10)',
+        borderWidth: 1,
+        borderColor: 'rgba(167,243,255,0.28)',
+        gap: 6,
+    },
+    postTrialBannerHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+    },
+    postTrialBannerTitle: {
+        color: '#A7F3FF',
+        fontSize: 13,
+        fontWeight: '800',
+        flex: 1,
+    },
+    postTrialBannerBody: {
+        color: 'rgba(255,255,255,0.84)',
+        fontSize: 12,
+        lineHeight: 17,
+        fontWeight: '500',
+    },
+    planMismatchNote: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        marginBottom: 10,
+        paddingHorizontal: 10,
+        paddingVertical: 8,
+        borderRadius: 10,
+        backgroundColor: 'rgba(255,211,106,0.14)',
+        borderWidth: 1,
+        borderColor: 'rgba(255,211,106,0.34)',
+    },
+    planMismatchText: {
+        color: '#FFD36A',
+        fontSize: 12,
+        lineHeight: 16,
+        fontWeight: '700',
+        flex: 1,
     },
     planGrid: {
         flexDirection: 'row',

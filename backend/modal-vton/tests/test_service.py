@@ -430,3 +430,60 @@ def test_multiview_validation_and_m3_routing():
     assert "hood" not in calls[0]["prompt"].lower()
     assert [t["category"] for t in timings] == ["bottoms", "tops", "layer", "shoes"]
 
+
+def test_async_mode_flag_and_poll_timeout_sec_validation():
+    from app import PendingRender
+
+    data = payload()
+    data["asyncMode"] = True
+    raw = json.dumps(data, separators=(",", ":")).encode()
+    seen = []
+
+    def fake_async_start(validated):
+        seen.append(validated.get("asyncMode"))
+        raise PendingRender("fc-async-123")
+
+    with pytest.raises(PendingRender) as pending_exc:
+        process_signed_request(
+            raw,
+            signed_headers(raw),
+            "test-secret",
+            fake_async_start,
+            ReplayWindow(),
+            now=1_700_000_000,
+        )
+    assert pending_exc.value.call_id == "fc-async-123"
+    assert seen == [True]
+
+    poll_calls = []
+    poll_raw = b'{"callId":"fc-async-123","pollTimeoutSec":5}'
+
+    def poll_with_timeout(call_id, timeout_sec):
+        poll_calls.append((call_id, timeout_sec))
+        return Image.new("RGB", (32, 64)), [{"category": "tops", "elapsedMs": 10}], "req-async"
+
+    _, telemetry = process_signed_request(
+        poll_raw,
+        signed_headers(poll_raw),
+        "test-secret",
+        lambda _: pytest.fail("must not dispatch"),
+        ReplayWindow(),
+        now=1_700_000_000,
+        poll_fn=poll_with_timeout,
+    )
+    assert poll_calls == [("fc-async-123", 5.0)]
+    assert telemetry["requestId"] == "req-async"
+
+    for bad_body in [b'{"callId":"fc-async-123","pollTimeoutSec":0}', b'{"callId":"fc-async-123","pollTimeoutSec":121}', b'{"callId":"fc-async-123","pollTimeoutSec":true}']:
+        with pytest.raises(RequestError) as exc:
+            process_signed_request(
+                bad_body,
+                signed_headers(bad_body),
+                "test-secret",
+                lambda _: pytest.fail("must not dispatch"),
+                ReplayWindow(),
+                now=1_700_000_000,
+                poll_fn=poll_with_timeout,
+            )
+        assert exc.value.status_code == 400
+

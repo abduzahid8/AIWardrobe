@@ -24,9 +24,7 @@ test('AliceVision is an external service, not a deployable repository directory'
 });
 
 test('Stylist 5 runtime uses Supabase Edge Functions instead of legacy AliceVision clients', () => {
-  const outfitScreen = read('screens/OutfitAIScreen.tsx');
   const provider = read('src/services/aiProviderService.ts');
-  assert.match(outfitScreen, /generateOutfitsFromDB/);
   assert.match(provider, /aiVisionService/);
   for (const file of [
     'src/services/visionService.ts',

@@ -830,3 +830,178 @@ it('requires front render (409 FRONT_RENDER_REQUIRED) before multi-angle and for
   expect(modalPayloads[1].personPrewarped).toBe(true);
   expect(typeof modalPayloads[1].frontDressedImageBase64).toBe('string');
 });
+
+it('supports async POST /v1/tryon/jobs (202 pending) -> POST /v1/tryon/jobs/poll (200 completed) with HMAC jobToken ownership & idempotency', async () => {
+  const asyncUserId = '88888888-8888-4888-8888-888888888888';
+  const bucket = 'm_h1_sh1_wt1_b1';
+  const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+  const env = testEnv();
+  const { sha256Hex } = await import('../src/crypto');
+  await env.MANNEQUIN_BANK.put(`mannequins/v1/${bucket}/front_rgb.png`, png);
+  await env.MANNEQUIN_BANK.put(`mannequins/v1/${bucket}/dwpose.json`, JSON.stringify({ bucketId: bucket }));
+  const asyncTop = {
+    id: 'async-shirt-1',
+    category: 'tops',
+    source: 'catalog',
+    imageUrl: 'https://images.example.com/async-shirt.png',
+  };
+  await env.MANNEQUIN_BANK.put(
+    'catalog-tryon/approved/v1/async-shirt-1.json',
+    JSON.stringify({
+      skuId: 'async-shirt-1',
+      category: 'tops',
+      publicInferenceAllowed: true,
+      rightsBasis: 'test fixture',
+      imageUrl: asyncTop.imageUrl,
+      sourceImageSha256: await sha256Hex(png),
+    })
+  );
+
+  let modalCalls = 0;
+  let capturedReqId = '';
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith('/auth/v1/user')) return Response.json({ id: asyncUserId });
+      if (url.endsWith('/rest/v1/rpc/get_subscription_status')) return Response.json({ tier: 'premium' });
+      if (url.endsWith('/async-shirt.png')) return new Response(png, { headers: { 'content-type': 'image/png' } });
+      if (url.includes('modal.example.test')) {
+        modalCalls += 1;
+        const body = JSON.parse(new TextDecoder().decode(init?.body as Uint8Array)) as Record<string, unknown>;
+        if (modalCalls === 1) {
+          expect(body.asyncMode).toBe(true);
+          capturedReqId = String(body.requestId);
+          return Response.json({ callId: 'fc-async-job-1' }, { status: 202 });
+        }
+        if (modalCalls === 2) {
+          expect(body).toEqual({ callId: 'fc-async-job-1', pollTimeoutSec: 5 });
+          return Response.json({ callId: 'fc-async-job-1' }, { status: 202 });
+        }
+        expect(body).toEqual({ callId: 'fc-async-job-1', pollTimeoutSec: 5 });
+        return new Response('RIFF0000WEBP', {
+          status: 200,
+          headers: {
+            'content-type': 'image/webp',
+            'x-modal-telemetry': JSON.stringify({
+              requestId: capturedReqId,
+              totalMs: 4500,
+              passes: [{ category: 'tops', elapsedMs: 4500 }],
+            }),
+          },
+        });
+      }
+      return new Response('unexpected', { status: 500 });
+    })
+  );
+
+  const reqId = crypto.randomUUID();
+  const startRes = await worker.fetch(
+    await signedRequest('/v1/tryon/jobs', {
+      requestId: reqId,
+      mannequinBucketId: bucket,
+      photoProcessingConsent: true,
+      garments: [asyncTop],
+    }),
+    env
+  );
+  expect(startRes.status, await startRes.clone().text()).toBe(202);
+  const startBody = (await startRes.json()) as {
+    success: boolean;
+    status: string;
+    jobToken: string;
+    retryAfterMs: number;
+  };
+  expect(startBody).toMatchObject({ success: true, status: 'pending', retryAfterMs: 3000 });
+  expect(typeof startBody.jobToken).toBe('string');
+  expect((await getRequest(env.DB, reqId))?.status).toBe('reserved');
+
+  // Tampered jobToken rejected with 401
+  const badSigRes = await worker.fetch(
+    await signedRequest('/v1/tryon/jobs/poll', {
+      jobToken: startBody.jobToken.slice(0, -4) + 'dead',
+      proxyVerifiedAuth: { userId: asyncUserId, tier: 'premium' },
+    }),
+    env
+  );
+  expect(badSigRes.status).toBe(401);
+
+  // Wrong userId rejected with 403 JOB_FORBIDDEN
+  const wrongUserRes = await worker.fetch(
+    await signedRequest('/v1/tryon/jobs/poll', {
+      jobToken: startBody.jobToken,
+      proxyVerifiedAuth: { userId: '99999999-9999-4999-8999-999999999999', tier: 'premium' },
+    }),
+    env
+  );
+  expect(wrongUserRes.status).toBe(403);
+  expect(await wrongUserRes.json()).toMatchObject({ code: 'JOB_FORBIDDEN' });
+
+  // First poll -> still pending 202
+  const poll1 = await worker.fetch(
+    await signedRequest('/v1/tryon/jobs/poll', {
+      jobToken: startBody.jobToken,
+      proxyVerifiedAuth: { userId: asyncUserId, tier: 'premium' },
+    }),
+    env
+  );
+  expect(poll1.status).toBe(202);
+  expect(await poll1.json()).toMatchObject({ success: true, status: 'pending', retryAfterMs: 3000 });
+
+  // Second poll -> completed 200, writes R2 & settles D1 succeeded
+  const poll2 = await worker.fetch(
+    await signedRequest('/v1/tryon/jobs/poll', {
+      jobToken: startBody.jobToken,
+      proxyVerifiedAuth: { userId: asyncUserId, tier: 'premium' },
+    }),
+    env
+  );
+  expect(poll2.status, await poll2.clone().text()).toBe(200);
+  const poll2Body = (await poll2.json()) as {
+    success: boolean;
+    status: string;
+    resultUrl: string;
+    cacheHit: boolean;
+  };
+  expect(poll2Body.success).toBe(true);
+  expect(poll2Body.status).toBe('completed');
+  expect(poll2Body.cacheHit).toBe(false);
+  expect(poll2Body.resultUrl).toContain(`/v1/tryon/results/catalog/${bucket}/`);
+  expect((await getRequest(env.DB, reqId))?.status).toBe('succeeded');
+
+  // Idempotent re-poll after completion returns 200 without hitting Modal again
+  const poll3 = await worker.fetch(
+    await signedRequest('/v1/tryon/jobs/poll', {
+      jobToken: startBody.jobToken,
+      proxyVerifiedAuth: { userId: asyncUserId, tier: 'premium' },
+    }),
+    env
+  );
+  expect(poll3.status).toBe(200);
+  expect(await poll3.json()).toMatchObject({
+    success: true,
+    status: 'completed',
+    resultUrl: poll2Body.resultUrl,
+    cacheHit: true,
+  });
+  expect(modalCalls).toBe(3);
+
+  // Subsequent /v1/tryon/jobs for same outfit returns immediate 200 cacheHit
+  const cacheHitStart = await worker.fetch(
+    await signedRequest('/v1/tryon/jobs', {
+      requestId: crypto.randomUUID(),
+      mannequinBucketId: bucket,
+      photoProcessingConsent: true,
+      garments: [asyncTop],
+    }),
+    env
+  );
+  expect(cacheHitStart.status).toBe(200);
+  expect(await cacheHitStart.json()).toMatchObject({
+    success: true,
+    status: 'completed',
+    cacheHit: true,
+    resultUrl: poll2Body.resultUrl,
+  });
+  expect(modalCalls).toBe(3);
+});

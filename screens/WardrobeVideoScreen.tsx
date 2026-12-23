@@ -8,7 +8,7 @@
  */
 
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { View, TouchableOpacity, StyleSheet, ScrollView, Alert, Platform, Dimensions, ActivityIndicator } from 'react-native';
+import { View, TouchableOpacity, StyleSheet, ScrollView, Alert, Platform, Dimensions, ActivityIndicator, Modal, Pressable } from 'react-native';
 import { ScaledText } from '../components/ui/ScaledText';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -226,6 +226,17 @@ const WardrobeVideoScreen = () => {
     const [editedItems, setEditedItems] = useState<Record<number, Partial<DetectedItem>>>({});
     const [isSavingBatch, setIsSavingBatch] = useState(false);
     const [savingProgress, setSavingProgress] = useState<{ done: number; total: number } | null>(null);
+    const [postSaveSummary, setPostSaveSummary] = useState<{
+        count: number;
+        anchorItem: {
+            id: string;
+            imageUrl?: string;
+            name?: string;
+            type?: string;
+            macroCategory?: string;
+            color?: string;
+        } | null;
+    } | null>(null);
     const handledRouteMediaRef = useRef<string | null>(null);
 
     useEffect(() => {
@@ -546,6 +557,15 @@ const WardrobeVideoScreen = () => {
             }
 
             let savedCount = 0;
+            let bestAnchor: {
+                id: string;
+                imageUrl?: string;
+                name?: string;
+                type?: string;
+                macroCategory?: string;
+                color?: string;
+                confidence: number;
+            } | null = null;
             for (const { item } of selectedEntries) {
                 if (authEvents.getRevision() !== saveRevision) return;
                 const imgUrl = preferCutout
@@ -579,6 +599,23 @@ const WardrobeVideoScreen = () => {
                         : undefined
                 );
 
+                const storeItems = useWardrobeStore.getState().items;
+                const savedItem =
+                    (item.reviewItemId ? storeItems.find((existing) => existing.id === item.reviewItemId) : undefined) ||
+                    storeItems[0];
+                const confidence = item.confidence ?? 0.8;
+                if (savedItem && (!bestAnchor || confidence > bestAnchor.confidence)) {
+                    bestAnchor = {
+                        id: savedItem.id,
+                        imageUrl: savedItem.imageUrl,
+                        name: savedItem.name,
+                        type: savedItem.subCategory || savedItem.category,
+                        macroCategory: savedItem.category,
+                        color: savedItem.primaryColor,
+                        confidence,
+                    };
+                }
+
                 savedCount += 1;
                 setSavingProgress({ done: savedCount, total: selectedEntries.length });
                 if (item.reviewItemId) {
@@ -597,19 +634,20 @@ const WardrobeVideoScreen = () => {
                 }
             }
 
-            Alert.alert(
-                t('wardrobeVideo.savedLocally'),
-                t('wardrobeVideo.itemsSaved', { count: selectedEntries.length }),
-                [
-                    {
-                        text: t('wardrobeVideo.viewWardrobe'), onPress: () => {
-                            reset();
-                            navigation.navigate('Main', { screen: 'Closet' });
-                        }
-                    },
-                    { text: t('common.ok'), onPress: () => reset() },
-                ]
-            );
+            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+            setPostSaveSummary({
+                count: savedCount,
+                anchorItem: bestAnchor
+                    ? {
+                          id: bestAnchor.id,
+                          imageUrl: bestAnchor.imageUrl,
+                          name: bestAnchor.name,
+                          type: bestAnchor.type,
+                          macroCategory: bestAnchor.macroCategory,
+                          color: bestAnchor.color,
+                      }
+                    : null,
+            });
         } catch (error: any) {
             if (authEvents.getRevision() !== saveRevision) return;
             if (savedReviewItemIds.length > 0) {
@@ -624,7 +662,17 @@ const WardrobeVideoScreen = () => {
                     t('clothingEditor.freePlanLimit', {
                         defaultValue: 'Your current plan allows up to {{limit}} wardrobe items. Upgrade to save more.',
                         limit: error.limit ?? 20,
-                    })
+                    }),
+                    [
+                        { text: t('clothingEditor.maybeLater', { defaultValue: 'Maybe later' }), style: 'cancel' },
+                        {
+                            text: t('clothingEditor.upgrade', { defaultValue: 'Upgrade' }),
+                            onPress: () => navigation.navigate('Paywall', {
+                                triggerFeature: 'wardrobeItems',
+                                reason: 'quota_reached',
+                            }),
+                        },
+                    ]
                 );
             } else {
                 Alert.alert(t('common.error'), t('wardrobeVideo.saveFailed', { error: error?.message || '' }));
@@ -1207,6 +1255,123 @@ const WardrobeVideoScreen = () => {
                     )}
                 </ScrollView>
             </SafeAreaView>
+
+            {/* Post-save next-step sheet */}
+            <Modal
+                visible={postSaveSummary !== null}
+                transparent
+                animationType="fade"
+                onRequestClose={() => {
+                    setPostSaveSummary(null);
+                    reset();
+                }}
+            >
+                <View style={styles.postSaveOverlay}>
+                    <Pressable
+                        style={StyleSheet.absoluteFill}
+                        onPress={() => {
+                            setPostSaveSummary(null);
+                            reset();
+                        }}
+                    />
+                    <View style={styles.postSaveCard}>
+                        <View style={styles.postSaveHandle} />
+                        <View style={styles.postSaveHeader}>
+                            {postSaveSummary?.anchorItem?.imageUrl ? (
+                                <View style={styles.postSaveThumbWrap}>
+                                    <Image
+                                        source={{ uri: postSaveSummary.anchorItem.imageUrl }}
+                                        style={styles.postSaveThumb}
+                                        resizeMode="cover"
+                                    />
+                                    <View style={styles.postSaveCheckBadge}>
+                                        <Ionicons name="checkmark" size={13} color="#FFFFFF" />
+                                    </View>
+                                </View>
+                            ) : (
+                                <View style={styles.postSaveSuccessIcon}>
+                                    <Ionicons name="checkmark-circle" size={32} color="#22C55E" />
+                                </View>
+                            )}
+                            <View style={styles.postSaveHeaderText}>
+                                <ScaledText style={styles.postSaveTitle}>
+                                    {t('wardrobeVideo.postSaveTitle', { defaultValue: 'Saved to your closet!' })}
+                                </ScaledText>
+                                <ScaledText style={styles.postSaveSubtitle}>
+                                    {t('wardrobeVideo.postSaveSubtitle', {
+                                        defaultValue: '{{count}} item(s) added. Style your new piece into a complete outfit right away.',
+                                        count: postSaveSummary?.count ?? 1,
+                                    })}
+                                </ScaledText>
+                            </View>
+                        </View>
+
+                        <View style={styles.postSaveActions}>
+                            <TouchableOpacity
+                                testID="wardrobeVideoStyleNow"
+                                style={styles.postSavePrimaryBtn}
+                                activeOpacity={0.86}
+                                accessibilityRole="button"
+                                onPress={() => {
+                                    const anchor = postSaveSummary?.anchorItem;
+                                    setPostSaveSummary(null);
+                                    reset();
+                                    navigation.navigate('AIOutfit', anchor?.id ? {
+                                        source: 'wardrobe',
+                                        baseItemId: anchor.id,
+                                        baseItem: {
+                                            id: anchor.id,
+                                            imageUrl: anchor.imageUrl,
+                                            name: anchor.name,
+                                            type: anchor.type,
+                                            macroCategory: anchor.macroCategory,
+                                            color: anchor.color,
+                                        },
+                                    } : { source: 'wardrobe' });
+                                }}
+                            >
+                                <Ionicons name="sparkles" size={18} color="#FFFFFF" />
+                                <ScaledText style={styles.postSavePrimaryText}>
+                                    {t('wardrobeVideo.styleThisPiece', { defaultValue: 'Style this piece now' })}
+                                </ScaledText>
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                                testID="wardrobeVideoScanAnother"
+                                style={styles.postSaveSecondaryBtn}
+                                activeOpacity={0.82}
+                                accessibilityRole="button"
+                                onPress={() => {
+                                    setPostSaveSummary(null);
+                                    reset();
+                                    navigation.navigate('Camera', { initialMode: 'video' });
+                                }}
+                            >
+                                <Ionicons name="videocam-outline" size={18} color="#1C1C1E" />
+                                <ScaledText style={styles.postSaveSecondaryText}>
+                                    {t('wardrobeVideo.scanAnotherVideo', { defaultValue: 'Scan another video' })}
+                                </ScaledText>
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                                testID="wardrobeVideoViewWardrobe"
+                                style={styles.postSaveTertiaryBtn}
+                                activeOpacity={0.75}
+                                accessibilityRole="button"
+                                onPress={() => {
+                                    setPostSaveSummary(null);
+                                    reset();
+                                    navigation.navigate('Main', { screen: 'Closet' });
+                                }}
+                            >
+                                <ScaledText style={styles.postSaveTertiaryText}>
+                                    {t('wardrobeVideo.viewWardrobe', { defaultValue: 'View Wardrobe' })}
+                                </ScaledText>
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+                </View>
+            </Modal>
         </View>
     );
 };
@@ -1815,6 +1980,131 @@ const styles = StyleSheet.create({
         backgroundColor: 'rgba(255,255,255,0.15)',
         alignItems: 'center',
         justifyContent: 'center',
+    },
+
+    // Post-save next-step modal
+    postSaveOverlay: {
+        flex: 1,
+        justifyContent: 'flex-end',
+        backgroundColor: 'rgba(5, 7, 15, 0.56)',
+    },
+    postSaveCard: {
+        backgroundColor: '#FFFFFF',
+        borderTopLeftRadius: 28,
+        borderTopRightRadius: 28,
+        paddingHorizontal: 22,
+        paddingTop: 10,
+        paddingBottom: Platform.OS === 'ios' ? 34 : 24,
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: -8 },
+        shadowOpacity: 0.16,
+        shadowRadius: 24,
+        elevation: 18,
+    },
+    postSaveHandle: {
+        alignSelf: 'center',
+        width: 40,
+        height: 4,
+        borderRadius: 2,
+        backgroundColor: '#D1D1D6',
+        marginBottom: 16,
+    },
+    postSaveHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 14,
+        marginBottom: 20,
+    },
+    postSaveThumbWrap: {
+        width: 60,
+        height: 60,
+        borderRadius: 16,
+        backgroundColor: '#F2F2F7',
+        position: 'relative',
+    },
+    postSaveThumb: {
+        width: 60,
+        height: 60,
+        borderRadius: 16,
+    },
+    postSaveCheckBadge: {
+        position: 'absolute',
+        right: -4,
+        bottom: -4,
+        width: 22,
+        height: 22,
+        borderRadius: 11,
+        backgroundColor: '#22C55E',
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderWidth: 2,
+        borderColor: '#FFFFFF',
+    },
+    postSaveSuccessIcon: {
+        width: 52,
+        height: 52,
+        borderRadius: 26,
+        backgroundColor: 'rgba(34,197,94,0.12)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    postSaveHeaderText: {
+        flex: 1,
+        gap: 3,
+    },
+    postSaveTitle: {
+        fontSize: 19,
+        fontWeight: '800',
+        color: '#1C1C1E',
+        letterSpacing: -0.3,
+    },
+    postSaveSubtitle: {
+        fontSize: 13.5,
+        lineHeight: 19,
+        color: '#636366',
+    },
+    postSaveActions: {
+        gap: 10,
+    },
+    postSavePrimaryBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        backgroundColor: '#1C1C1E',
+        minHeight: 52,
+        borderRadius: 26,
+        paddingHorizontal: 18,
+    },
+    postSavePrimaryText: {
+        color: '#FFFFFF',
+        fontSize: 16,
+        fontWeight: '700',
+    },
+    postSaveSecondaryBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        backgroundColor: '#F2F2F7',
+        minHeight: 48,
+        borderRadius: 24,
+        paddingHorizontal: 18,
+    },
+    postSaveSecondaryText: {
+        color: '#1C1C1E',
+        fontSize: 15,
+        fontWeight: '600',
+    },
+    postSaveTertiaryBtn: {
+        alignItems: 'center',
+        justifyContent: 'center',
+        minHeight: 42,
+    },
+    postSaveTertiaryText: {
+        color: '#636366',
+        fontSize: 14,
+        fontWeight: '600',
     },
 });
 

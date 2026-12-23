@@ -35,6 +35,7 @@ import Config from '../src/config/env';
 // Core loop components
 
 import StreakBadge from '../components/StreakBadge';
+import WearLogButton from '../components/WearLogButton';
 import useWardrobeStore from '../store/wardrobeStore';
 import useSubscriptionStore, { FREE_HOME_SWIPES_PER_DAY } from '../store/subscriptionStore';
 import { useSubscriptionGate } from '../src/hooks/useSubscriptionGate';
@@ -726,6 +727,15 @@ const DailyOutfitSection = React.memo(({
           >
             <Ionicons name="body-outline" size={21} color={hasTopCard ? colors.text.primary : colors.text.tertiary} />
           </TouchableOpacity>
+          <WearLogButton
+            variant="compact"
+            testID="homeDailyWearLogBtn"
+            disabled={!hasTopCard}
+            itemIds={topCard ? (itemIdsByCardKey.get(topCard.key) ?? []) : []}
+            outfitId={topCard?.key}
+            occasion={deriveOccasion}
+            weather={weatherForAI ?? undefined}
+          />
         </View>
         <TouchableOpacity
           style={[buyButtonStyle, !hasTopCard && styles.createAvatarButtonDisabled]}

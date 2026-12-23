@@ -5,8 +5,17 @@ import {
   verifyApiProxy,
   verifyProxyAuthPayload,
 } from './auth';
+import { bytesToBase64, signHmac, verifyHmac } from './crypto';
 import { readBounded, resolveGarments } from './garments';
-import { callModal, ModalCallError } from './modalClient';
+import {
+  callModal,
+  ModalCallError,
+  pollModalRender,
+  startModalRender,
+  type ModalGarment,
+  type ModalRenderInput,
+  type ModalTelemetry,
+} from './modalClient';
 import {
   actualRenderCents,
   budgetConfiguration,
@@ -33,6 +42,121 @@ import {
 const MAX_API_BODY_BYTES = 10 * 1024 * 1024;
 const MAX_MANNEQUIN_IMAGE_BYTES = 8 * 1024 * 1024;
 const MAX_DWPOSE_BYTES = 256 * 1024;
+const JOB_TOKEN_PREFIX = 'tryon-job-v1.';
+const JOB_TOKEN_MAX_AGE_MS = 960_000;
+const ASYNC_RETRY_AFTER_MS = 3000;
+const MODAL_CALL_ID_RE = /^fc-[a-zA-Z0-9_-]{1,96}$/;
+const VALID_GARMENT_CATEGORIES = new Set<ModalGarment['category']>([
+  'bottoms',
+  'tops',
+  'layer',
+  'shoes',
+  'one-pieces',
+]);
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
+interface TryOnJobTokenPayload {
+  userId: string;
+  requestId: string;
+  callId: string;
+  bucketId: string;
+  visibility: 'catalog' | 'private';
+  hash: string;
+  garmentCategories: Array<ModalGarment['category']>;
+  reserveCents: number;
+  startedAt: number;
+}
+
+function toBase64Url(bytes: Uint8Array): string {
+  return bytesToBase64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function fromBase64Url(encoded: string): Uint8Array {
+  if (!/^[A-Za-z0-9_-]+$/.test(encoded)) {
+    throw new InputError('Invalid try-on job token', 400, 'INVALID_JOB_TOKEN');
+  }
+  const padded = encoded.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (encoded.length % 4)) % 4);
+  return Uint8Array.fromBase64(padded);
+}
+
+async function signJobToken(secret: string, payload: TryOnJobTokenPayload): Promise<string> {
+  const payloadB64 = toBase64Url(textEncoder.encode(JSON.stringify(payload)));
+  const sig = await signHmac(secret, textEncoder.encode(`${JOB_TOKEN_PREFIX}${payloadB64}`));
+  return `${payloadB64}.${sig}`;
+}
+
+async function verifyJobToken(
+  secret: string,
+  token: unknown,
+  expectedUserId: string
+): Promise<TryOnJobTokenPayload> {
+  if (typeof token !== 'string' || !token.includes('.') || token.length > 4096) {
+    throw new InputError('Invalid try-on job token', 400, 'INVALID_JOB_TOKEN');
+  }
+  const parts = token.split('.');
+  if (parts.length !== 2 || !parts[0] || !parts[1]) {
+    throw new InputError('Invalid try-on job token', 400, 'INVALID_JOB_TOKEN');
+  }
+  const [payloadB64, signature] = parts;
+  const valid = await verifyHmac(secret, textEncoder.encode(`${JOB_TOKEN_PREFIX}${payloadB64}`), signature);
+  if (!valid) {
+    throw new AuthError('Invalid try-on job token signature', 401, 'INVALID_JOB_TOKEN');
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(textDecoder.decode(fromBase64Url(payloadB64)));
+  } catch {
+    throw new InputError('Invalid try-on job token payload', 400, 'INVALID_JOB_TOKEN');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new InputError('Invalid try-on job token payload', 400, 'INVALID_JOB_TOKEN');
+  }
+  const p = parsed as Record<string, unknown>;
+  if (
+    typeof p.userId !== 'string' ||
+    typeof p.requestId !== 'string' ||
+    !RENDER_ID_RE.test(p.requestId) ||
+    typeof p.callId !== 'string' ||
+    !MODAL_CALL_ID_RE.test(p.callId) ||
+    typeof p.bucketId !== 'string' ||
+    !BUCKET_ID_RE.test(p.bucketId) ||
+    (p.visibility !== 'catalog' && p.visibility !== 'private') ||
+    typeof p.hash !== 'string' ||
+    !/^[0-9a-f]{64}$/.test(p.hash) ||
+    !Array.isArray(p.garmentCategories) ||
+    p.garmentCategories.length < 1 ||
+    p.garmentCategories.length > 4 ||
+    p.garmentCategories.some(
+      (cat) => typeof cat !== 'string' || !VALID_GARMENT_CATEGORIES.has(cat as ModalGarment['category'])
+    ) ||
+    typeof p.reserveCents !== 'number' ||
+    !Number.isInteger(p.reserveCents) ||
+    p.reserveCents < 1 ||
+    typeof p.startedAt !== 'number' ||
+    !Number.isFinite(p.startedAt) ||
+    p.startedAt <= 0
+  ) {
+    throw new InputError('Invalid try-on job token fields', 400, 'INVALID_JOB_TOKEN');
+  }
+  if (p.userId !== expectedUserId) {
+    throw new AuthError('Try-on job does not belong to caller', 403, 'JOB_FORBIDDEN');
+  }
+  if (Date.now() - p.startedAt > JOB_TOKEN_MAX_AGE_MS) {
+    throw new InputError('Try-on job has expired', 410, 'JOB_EXPIRED');
+  }
+  return {
+    userId: p.userId,
+    requestId: p.requestId,
+    callId: p.callId,
+    bucketId: p.bucketId,
+    visibility: p.visibility,
+    hash: p.hash,
+    garmentCategories: p.garmentCategories as Array<ModalGarment['category']>,
+    reserveCents: p.reserveCents,
+    startedAt: p.startedAt,
+  };
+}
 
 function jsonResponse(body: Record<string, unknown>, status = 200): Response {
   return Response.json(body, {
@@ -227,12 +351,78 @@ async function getTryOnResult(request: Request, env: Env, userId: string): Promi
   return new Response(object.body, { headers });
 }
 
-async function renderTryOn(
+async function finalizeCompletedTryOn(params: {
+  request: Request;
+  env: Env;
+  requestId: string;
+  visibility: 'catalog' | 'private';
+  resultBucket: string;
+  hash: string;
+  objectKey: string;
+  reserveCents: number;
+  config: ReturnType<typeof budgetConfiguration>;
+  modalResult: { bytes: Uint8Array; telemetry: ModalTelemetry };
+  includeStatus?: boolean;
+}): Promise<Response> {
+  const {
+    request,
+    env,
+    requestId,
+    visibility,
+    resultBucket,
+    hash,
+    objectKey,
+    reserveCents,
+    config,
+    modalResult,
+    includeStatus,
+  } = params;
+  const actualCents = actualRenderCents(
+    modalResult.telemetry.totalMs,
+    config.pricePerSecond,
+    config.startupReserveSeconds
+  );
+  if (modalResult.telemetry.totalMs > config.maxRenderSeconds * 1000 || actualCents > reserveCents) {
+    await settleRender(env.DB, requestId, 'uncertain', actualCents, Math.floor(Date.now() / 1000));
+    throw new QuotaError(
+      'Modal usage exceeded the reserved safety budget',
+      502,
+      'BUDGET_RESERVATION_EXCEEDED'
+    );
+  }
+  const telemetry = {
+    ...modalResult.telemetry,
+    cacheHit: false,
+    chargedCents: actualCents,
+    estimatedMaxCents: reserveCents,
+  };
+  await env.MANNEQUIN_BANK.put(objectKey, modalResult.bytes, {
+    httpMetadata: {
+      contentType: 'image/webp',
+      cacheControl: 'private, no-store',
+    },
+    customMetadata: {
+      model: MODEL_VERSION,
+    },
+  });
+  await settleRender(env.DB, requestId, 'succeeded', actualCents, Math.floor(Date.now() / 1000));
+  if (visibility === 'catalog') await warmCatalog(request, objectKey, new Uint8Array(modalResult.bytes));
+  return jsonResponse({
+    success: true,
+    ...(includeStatus ? { status: 'completed' } : {}),
+    resultUrl: resultUrl(request.url, visibility, resultBucket, hash),
+    cacheHit: false,
+    telemetry,
+  });
+}
+
+async function executeTryOn(
   request: Request,
   env: Env,
   userId: string,
   value: unknown,
-  existing: ExistingRequest | null
+  existing: ExistingRequest | null,
+  asyncMode: boolean
 ): Promise<Response> {
   const input = await parseTryOnInput(value);
   const angleRgbFile = `${input.angle}_rgb.png`;
@@ -294,6 +484,7 @@ async function renderTryOn(
     // Shared cache metadata must never return the original caller's request ID or debit.
     return jsonResponse({
       success: true,
+      ...(asyncMode ? { status: 'completed' } : {}),
       resultUrl: resultUrl(request.url, visibility, resultBucket, hash),
       cacheHit: true,
       telemetry: {
@@ -395,63 +586,78 @@ async function renderTryOn(
         (dwpose as Record<string, unknown>).bucketId = input.mannequinBucketId;
       }
     }
-    dispatchStarted = true;
-    const modalResult = await callModal(
-      env,
-      {
-        requestId: input.requestId,
-        mannequinBucketId: resultBucket,
-        mode: input.mode,
-        angle: input.angle,
-        fitIntent: input.fitIntent,
-        tuckPolicy: input.tuckPolicy,
-        personPrewarped,
-        personBytes,
-        personMaskBytes,
-        ...(frontDressedBytes ? { frontDressedBytes } : {}),
-        dwpose,
-        garments: garmentImages,
-        numTimesteps: input.numTimesteps,
-      },
-      config.maxRenderSeconds
-    );
-    const actualCents = actualRenderCents(
-      modalResult.telemetry.totalMs,
-      config.pricePerSecond,
-      config.startupReserveSeconds
-    );
-    if (modalResult.telemetry.totalMs > config.maxRenderSeconds * 1000 || actualCents > reserveCents) {
-      await settleRender(env.DB, input.requestId, 'uncertain', actualCents, Math.floor(Date.now() / 1000));
-      settled = true;
-      throw new QuotaError(
-        'Modal usage exceeded the reserved safety budget',
-        502,
-        'BUDGET_RESERVATION_EXCEEDED'
-      );
-    }
-    const telemetry = {
-      ...modalResult.telemetry,
-      cacheHit: false,
-      chargedCents: actualCents,
-      estimatedMaxCents: reserveCents,
+    const modalInput: ModalRenderInput = {
+      requestId: input.requestId,
+      mannequinBucketId: resultBucket,
+      mode: input.mode,
+      angle: input.angle,
+      fitIntent: input.fitIntent,
+      tuckPolicy: input.tuckPolicy,
+      personPrewarped,
+      personBytes,
+      personMaskBytes,
+      ...(frontDressedBytes ? { frontDressedBytes } : {}),
+      dwpose,
+      garments: garmentImages,
+      numTimesteps: input.numTimesteps,
     };
-    await env.MANNEQUIN_BANK.put(objectKey, modalResult.bytes, {
-      httpMetadata: {
-        contentType: 'image/webp',
-        cacheControl: 'private, no-store',
-      },
-      customMetadata: {
-        model: MODEL_VERSION,
-      },
-    });
-    await settleRender(env.DB, input.requestId, 'succeeded', actualCents, Math.floor(Date.now() / 1000));
+
+    dispatchStarted = true;
+    if (asyncMode) {
+      const startResult = await startModalRender(env, modalInput, 20_000);
+      if (startResult.status === 'pending') {
+        settled = true; // Keep D1 row 'reserved' until poll settles or reaper cleans up.
+        const jobToken = await signJobToken(env.API_PROXY_SHARED_SECRET, {
+          userId,
+          requestId: input.requestId,
+          callId: startResult.callId,
+          bucketId: resultBucket,
+          visibility,
+          hash,
+          garmentCategories: garmentImages.map((g) => g.category),
+          reserveCents,
+          startedAt: nowMs,
+        });
+        return jsonResponse(
+          {
+            success: true,
+            status: 'pending',
+            jobToken,
+            retryAfterMs: ASYNC_RETRY_AFTER_MS,
+          },
+          202
+        );
+      }
+      settled = true;
+      return await finalizeCompletedTryOn({
+        request,
+        env,
+        requestId: input.requestId,
+        visibility,
+        resultBucket,
+        hash,
+        objectKey,
+        reserveCents,
+        config,
+        modalResult: { bytes: startResult.bytes, telemetry: startResult.telemetry },
+        includeStatus: true,
+      });
+    }
+
+    const modalResult = await callModal(env, modalInput, config.maxRenderSeconds);
     settled = true;
-    if (visibility === 'catalog') await warmCatalog(request, objectKey, new Uint8Array(modalResult.bytes));
-    return jsonResponse({
-      success: true,
-      resultUrl: resultUrl(request.url, visibility, resultBucket, hash),
-      cacheHit: false,
-      telemetry,
+    return await finalizeCompletedTryOn({
+      request,
+      env,
+      requestId: input.requestId,
+      visibility,
+      resultBucket,
+      hash,
+      objectKey,
+      reserveCents,
+      config,
+      modalResult,
+      includeStatus: false,
     });
   } catch (error) {
     if (dispatchStarted && !settled) {
@@ -467,25 +673,138 @@ async function renderTryOn(
   }
 }
 
+async function pollTryOnJob(
+  request: Request,
+  env: Env,
+  userId: string,
+  value: unknown
+): Promise<Response> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new InputError('JSON request body must be an object');
+  }
+  const jobToken = (value as { jobToken?: unknown }).jobToken;
+  const job = await verifyJobToken(env.API_PROXY_SHARED_SECRET, jobToken, userId);
+  const objectKey = cacheObjectKey(job.visibility, job.bucketId, job.hash, userId);
+  const existing = await getRequest(env.DB, job.requestId);
+  if (!existing || existing.user_id !== userId) {
+    throw new AuthError('Try-on job does not belong to caller', 403, 'JOB_FORBIDDEN');
+  }
+  if (existing.status === 'succeeded') {
+    const cached = await env.MANNEQUIN_BANK.head(objectKey);
+    if (cached) {
+      return jsonResponse({
+        success: true,
+        status: 'completed',
+        resultUrl: resultUrl(request.url, job.visibility, job.bucketId, job.hash),
+        cacheHit: true,
+        telemetry: {
+          requestId: job.requestId,
+          cacheHit: true,
+          chargedCents: 0,
+          totalMs: Math.max(0, Date.now() - job.startedAt),
+          passes: [],
+        },
+      });
+    }
+    throw new InputError('Try-on result is unavailable', 404, 'RESULT_NOT_FOUND');
+  }
+  if (existing.status !== 'reserved') {
+    throw new QuotaError('Try-on job is no longer active', 409, 'JOB_ALREADY_SETTLED');
+  }
+
+  const config = budgetConfiguration(env);
+  if (!env.MODAL_RENDER_URL || !env.MODAL_SHARED_SECRET) {
+    throw new QuotaError('Modal inference is not configured', 503, 'PROVIDER_UNAVAILABLE');
+  }
+
+  let pollResult: Awaited<ReturnType<typeof pollModalRender>>;
+  try {
+    pollResult = await pollModalRender(env, {
+      callId: job.callId,
+      requestId: job.requestId,
+      garmentCategories: job.garmentCategories,
+      pollTimeoutSec: 5,
+      startedAtMs: job.startedAt,
+    });
+  } catch (error) {
+    if (error instanceof ModalCallError && error.statusCode !== null) {
+      await settleRender(env.DB, job.requestId, 'uncertain', 0, Math.floor(Date.now() / 1000)).catch(
+        () => undefined
+      );
+    }
+    throw error;
+  }
+
+  if (pollResult.status === 'pending') {
+    return jsonResponse(
+      {
+        success: true,
+        status: 'pending',
+        jobToken: jobToken as string,
+        retryAfterMs: ASYNC_RETRY_AFTER_MS,
+      },
+      202
+    );
+  }
+
+  return await finalizeCompletedTryOn({
+    request,
+    env,
+    requestId: job.requestId,
+    visibility: job.visibility,
+    resultBucket: job.bucketId,
+    hash: job.hash,
+    objectKey,
+    reserveCents: job.reserveCents,
+    config,
+    modalResult: { bytes: pollResult.bytes, telemetry: pollResult.telemetry },
+    includeStatus: true,
+  });
+}
+
+async function resolveProxyRequestUser(
+  request: Request,
+  env: Env,
+  bodyObj: { requestId?: unknown; proxyVerifiedAuth?: unknown }
+): Promise<{ userId: string; existing: ExistingRequest | null }> {
+  const id = bodyObj?.requestId;
+  const proxyAuth = verifyProxyAuthPayload(bodyObj?.proxyVerifiedAuth);
+  if (proxyAuth) {
+    const existing = typeof id === 'string' && RENDER_ID_RE.test(id) ? await getRequest(env.DB, id) : null;
+    return { userId: proxyAuth.id, existing };
+  }
+  const [user, , existing] = await Promise.all([
+    authenticateSupabase(request, env),
+    requirePremiumEntitlement(request, env),
+    typeof id === 'string' && RENDER_ID_RE.test(id) ? getRequest(env.DB, id) : null,
+  ]);
+  return { userId: user.id, existing };
+}
+
 async function fetchHandler(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   try {
-    if (request.method === 'POST' && url.pathname === '/v1/tryon/render') {
+    if (request.method === 'POST' && (url.pathname === '/v1/tryon/render' || url.pathname === '/v1/tryon/jobs')) {
       const { raw, value } = await readJsonBody(request);
       await verifyApiProxy(request, raw, env);
       const bodyObj = value as { requestId?: unknown; proxyVerifiedAuth?: unknown };
-      const id = bodyObj?.requestId;
+      const { userId, existing } = await resolveProxyRequestUser(request, env, bodyObj);
+      return await executeTryOn(request, env, userId, value, existing, url.pathname === '/v1/tryon/jobs');
+    }
+    if (request.method === 'POST' && url.pathname === '/v1/tryon/jobs/poll') {
+      const { raw, value } = await readJsonBody(request);
+      await verifyApiProxy(request, raw, env);
+      const bodyObj = value as { proxyVerifiedAuth?: unknown };
       const proxyAuth = verifyProxyAuthPayload(bodyObj?.proxyVerifiedAuth);
-      if (proxyAuth) {
-        const existing = typeof id === 'string' && RENDER_ID_RE.test(id) ? await getRequest(env.DB, id) : null;
-        return await renderTryOn(request, env, proxyAuth.id, value, existing);
-      }
-      const [user, , existing] = await Promise.all([
-        authenticateSupabase(request, env),
-        requirePremiumEntitlement(request, env),
-        typeof id === 'string' && RENDER_ID_RE.test(id) ? getRequest(env.DB, id) : null,
-      ]);
-      return await renderTryOn(request, env, user.id, value, existing);
+      const userId = proxyAuth
+        ? proxyAuth.id
+        : (
+            await Promise.all([
+              authenticateSupabase(request, env),
+              requirePremiumEntitlement(request, env),
+            ])
+          )[0].id;
+      return await pollTryOnJob(request, env, userId, value);
     }
     if (request.method === 'POST' && url.pathname === '/v1/mannequin/derive') {
       return jsonResponse({ error: 'Body derivation has been removed', code: 'FEATURE_REMOVED' }, 410);

@@ -75,7 +75,7 @@ test('all mannequin entry points target the registered signed-in fitting room', 
   assert.match(read('screens/MannequinTryOnScreen.tsx'), /export default function MannequinTryOnScreen/);
   const expected = new Map([
     ['screens/AIOutfitmaker.tsx', 1], ['screens/HomeScreen.tsx', 2],
-    ['screens/ProfileScreen.tsx', 1], ['screens/CreateAvatarScreen.tsx', 2],
+    ['screens/ProfileScreen.tsx', 1],
     ['screens/InspoScreen.tsx', 2], ['screens/PurchaseIntelligenceScreen.tsx', 1],
     ['screens/BodyProfileScreen.tsx', 1], ['features/outfit-generator/components/OutfitResultsView.tsx', 1],
   ]);

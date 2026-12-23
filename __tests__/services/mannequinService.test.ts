@@ -193,7 +193,60 @@ describe('mannequinService', () => {
     await renderMultiGarmentOutfit(request);
     const [[, one], [target, two]] = mockedAxios.post.mock.calls;
     expect(target).toBe('https://test.supabase.co/functions/v1/mannequin-tryon');
-    expect(two).toEqual({ ...(one as object), action: 'render' });
+    expect(two).toEqual({ ...(one as object), action: 'start' });
+  });
+
+  it('uses async start -> 202 poll loop and completes without hitting sync render', async () => {
+    jest.useFakeTimers();
+    try {
+      mockedAxios.post = jest
+        .fn()
+        // 404 on localhost Express -> fails over to Edge start
+        .mockRejectedValueOnce({ response: { status: 404 } })
+        .mockResolvedValueOnce({
+          status: 202,
+          data: { success: true, status: 'pending', jobToken: 'tok-1.abc', retryAfterMs: 1000 },
+        })
+        .mockResolvedValueOnce({
+          status: 202,
+          data: { success: true, status: 'pending', jobToken: 'tok-1.abc', retryAfterMs: 1000 },
+        })
+        .mockResolvedValueOnce({
+          status: 200,
+          data: { success: true, status: 'completed', resultUrl },
+        });
+
+      const pending = renderMultiGarmentOutfit(request);
+      await jest.advanceTimersByTimeAsync(2500);
+      const res = await pending;
+      expect(res.resultUrl).toBe(resultUrl);
+      expect(mockedAxios.post).toHaveBeenCalledTimes(4);
+      // Edge start uses <=30s timeout
+      expect(mockedAxios.post.mock.calls[1][2]).toMatchObject({ timeout: 30_000 });
+      expect(mockedAxios.post.mock.calls[1][1]).toMatchObject({ action: 'start' });
+      // Polls use action: 'poll' and <=25s timeout
+      expect(mockedAxios.post.mock.calls[2][1]).toEqual({ action: 'poll', jobToken: 'tok-1.abc' });
+      expect(mockedAxios.post.mock.calls[2][2]?.timeout).toBeLessThanOrEqual(25_000);
+      expect(mockedAxios.post.mock.calls[3][1]).toEqual({ action: 'poll', jobToken: 'tok-1.abc' });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('falls back to legacy render ONLY on 400 Invalid action (preserving requestId)', async () => {
+    mockedAxios.post = jest
+      .fn()
+      .mockRejectedValueOnce({ response: { status: 404 } })
+      .mockRejectedValueOnce({ response: { status: 400, data: { error: 'Invalid action' } } })
+      .mockRejectedValueOnce({ response: { status: 404 } })
+      .mockResolvedValueOnce({ data: { success: true, resultUrl } });
+
+    const res = await renderMultiGarmentOutfit(request);
+    expect(res.resultUrl).toBe(resultUrl);
+    const startReqId = (mockedAxios.post.mock.calls[1][1] as { requestId: string }).requestId;
+    const renderCall = mockedAxios.post.mock.calls[3][1] as { action: string; requestId: string };
+    expect(renderCall.action).toBe('render');
+    expect(renderCall.requestId).toBe(startReqId);
   });
 
   it('never retries a timeout that may already have consumed GPU credit', async () => {

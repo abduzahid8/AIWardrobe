@@ -6,7 +6,8 @@
   "outputDirectory": "public",
   "functions": {
     "api/enhance-photo.ts": {
-      "maxDuration": 60
+      "maxDuration": 60,
+      "includeFiles": "models/**"
     },
     "api/health.ts": {
       "maxDuration": 10

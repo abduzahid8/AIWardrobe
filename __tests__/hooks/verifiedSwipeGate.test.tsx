@@ -15,7 +15,7 @@ test('pending trial UI cannot bypass an explicitly verified daily allowance',asy
 });
 test('a server denial opens the paywall and returns false',async()=>{
  mockConsume.mockResolvedValue({allowed:false,used:3,remaining:0});const{result}=renderHook(()=>useSubscriptionGate());let allowed;
- await act(async()=>{allowed=await result.current.consumeOrPaywall('homeSwipes',{requireServer:true})});expect(allowed).toBe(false);expect(mockNavigate).toHaveBeenCalledWith('Paywall');
+ await act(async()=>{allowed=await result.current.consumeOrPaywall('homeSwipes',{requireServer:true})});expect(allowed).toBe(false);expect(mockNavigate).toHaveBeenCalledWith('Paywall',{triggerFeature:'homeSwipes',reason:'quota_reached'});
 });
 test('verification errors are not presented as a payment denial',async()=>{
  mockConsume.mockRejectedValue(Error('offline'));const{result}=renderHook(()=>useSubscriptionGate());let failed=false;

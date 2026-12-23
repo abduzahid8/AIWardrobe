@@ -38,7 +38,7 @@ const input = (rows, fetchImpl) => ({
 
 test('last_seen_at is hydrated from live catalog, but cannot assert stock or create a date', async () => {
   const s = sku('blue-shirt');
-  const observation = '2026-10-26T00:00:00Z';
+  const observation = new Date(Date.now() - 18 * 86400_000).toISOString();
   const requests = [];
   const rows = await hydrateCatalogObservations(input([s],
     mockGetFromCatalog([current(s, observation)], requests)));

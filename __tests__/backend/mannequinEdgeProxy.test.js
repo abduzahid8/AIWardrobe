@@ -188,3 +188,88 @@ test('Edge direct worker mode forwards optional angle, fitIntent, and tuckPolicy
     tuckPolicy: 'untucked',
   });
 });
+
+test('Edge direct worker mode supports async start (202 pending) and poll (mannequin-poll 60/min -> 200 completed)', async () => {
+  let handle;
+  const enforceRateLimit = jest.fn(async () => null);
+  const completedUrl = 'https://worker.test/v1/tryon/results/catalog/m_h1_sh1_wt1_b1/' + 'a'.repeat(64) + '.webp';
+  const upstream = jest
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json(
+        { success: true, status: 'pending', jobToken: 'tok-payload.sig', retryAfterMs: 3000 },
+        { status: 202 }
+      )
+    )
+    .mockResolvedValueOnce(
+      Response.json(
+        { success: true, status: 'completed', resultUrl: completedUrl, cacheHit: false },
+        { status: 200 }
+      )
+    );
+  const imports = (name) =>
+    name.endsWith('/server.ts') ? { serve: (fn) => { handle = fn; } } : { enforceRateLimit };
+  const envMap = {
+    CLOUDFLARE_TRYON_URL: 'https://worker.test/',
+    API_PROXY_SHARED_SECRET: 'test-shared-secret',
+  };
+  const deno = { env: { get: (key) => envMap[key] } };
+  new Function('require', 'exports', 'Deno', 'fetch', compiled)(imports, {}, deno, upstream);
+
+  const startRes = await handle(
+    new Request('https://project.example.test/functions/v1/mannequin-tryon', {
+      method: 'POST',
+      headers: { authorization: 'Bearer fixture', 'idempotency-key': 'req-async-1' },
+      body: JSON.stringify({
+        action: 'start',
+        mannequinBucketId: 'm_h1_sh1_wt1_b1',
+        photoProcessingConsent: true,
+        garments: [{ id: 'pants', slot: 'bottom', source: 'catalog', imageUri: 'asset://pants' }],
+      }),
+    })
+  );
+  expect(startRes.status).toBe(202);
+  expect(await startRes.json()).toEqual({
+    success: true,
+    status: 'pending',
+    jobToken: 'tok-payload.sig',
+    retryAfterMs: 3000,
+  });
+  expect(enforceRateLimit).toHaveBeenNthCalledWith(
+    1,
+    expect.any(Request),
+    expect.objectContaining({ feature: 'try-on', limit: 10 })
+  );
+  expect(upstream.mock.calls[0][0]).toBe('https://worker.test/v1/tryon/jobs');
+
+  const pollRes = await handle(
+    new Request('https://project.example.test/functions/v1/mannequin-tryon', {
+      method: 'POST',
+      headers: { authorization: 'Bearer fixture' },
+      body: JSON.stringify({ action: 'poll', jobToken: 'tok-payload.sig' }),
+    })
+  );
+  expect(pollRes.status).toBe(200);
+  expect(enforceRateLimit).toHaveBeenNthCalledWith(
+    2,
+    expect.any(Request),
+    expect.objectContaining({ feature: 'mannequin-poll', limit: 60 })
+  );
+  expect(upstream.mock.calls[1][0]).toBe('https://worker.test/v1/tryon/jobs/poll');
+  expect(JSON.parse(upstream.mock.calls[1][1].body)).toEqual({ jobToken: 'tok-payload.sig' });
+  expect(await pollRes.json()).toMatchObject({
+    success: true,
+    status: 'completed',
+    resultUrl: completedUrl,
+    resultImage: completedUrl,
+    image: completedUrl,
+  });
+});
+
+test('Edge rejects poll without jobToken and returns 400 Invalid action for start when direct worker is unconfigured', async () => {
+  const { handle, upstream } = setup(null);
+  const startNoWorker = await handle(request('start'));
+  expect(startNoWorker.status).toBe(400);
+  expect(await startNoWorker.json()).toMatchObject({ error: 'Invalid action' });
+  expect(upstream).not.toHaveBeenCalled();
+});

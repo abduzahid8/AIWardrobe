@@ -24,7 +24,7 @@
  * with size-variant support.
  */
 
-import type { MannequinSpec } from './mannequin';
+import type { MannequinSpec } from './mannequin.ts';
 
 /** Where a measurement came from. */
 export type BodyProfileSource =

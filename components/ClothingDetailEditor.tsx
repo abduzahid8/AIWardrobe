@@ -6,7 +6,7 @@
 import { acknowledgeScanReviewItem } from '../src/services/scanReviews';
 import { flushWardrobePersistence } from '../store/wardrobeStore';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { View, StyleSheet, TouchableOpacity, ScrollView, StatusBar, Alert, ActivityIndicator } from 'react-native';
+import { View, StyleSheet, TouchableOpacity, ScrollView, StatusBar, Alert, ActivityIndicator, Modal, Pressable } from 'react-native';
 import { ScaledText } from './ui/ScaledText';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -165,6 +165,14 @@ const ClothingDetailEditor: React.FC<ClothingDetailEditorProps> = ({
     const [useEnhanced, setUseEnhanced] = useState(false);
     const [isEnhancing, setIsEnhancing] = useState(false);
     const [enhanceError, setEnhanceError] = useState<string | null>(null);
+    const [postSaveItem, setPostSaveItem] = useState<{
+        id: string;
+        imageUrl?: string;
+        name?: string;
+        type?: string;
+        macroCategory?: string;
+        color?: string;
+    } | null>(null);
     const activeImageUri = useEnhanced && enhancedImageUri ? enhancedImageUri : originalImageUri;
 
     useEffect(() => {
@@ -490,11 +498,32 @@ const ClothingDetailEditor: React.FC<ClothingDetailEditorProps> = ({
             }
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
-            Alert.alert(
-                t('clothingEditor.saved'),
-                t('clothingEditor.itemAddedToWardrobe'),
-                [{ text: t('clothingEditor.ok'), onPress: () => navigation.goBack() }]
-            );
+            const storeState = useWardrobeStore.getState();
+            const expectedId =
+                route.params?.scanReviewItemId ||
+                (retainedCreate.current?.owner === user.id && retainedCreate.current.source === itemImageUri
+                    ? retainedCreate.current.id
+                    : undefined);
+            const savedItem =
+                (expectedId ? storeState.items?.find((item) => item.id === expectedId) : undefined) ||
+                storeState.items?.[0];
+
+            if (typeof setPostSaveItem === 'function') {
+                setPostSaveItem({
+                    id: savedItem?.id || expectedId || '',
+                    imageUrl: savedItem?.imageUrl || resolvedSaveImageUri || undefined,
+                    name: savedItem?.name || itemInput.name,
+                    type: savedItem?.subCategory || savedItem?.category || itemInput.subCategory || itemInput.category,
+                    macroCategory: savedItem?.category || itemInput.category,
+                    color: savedItem?.primaryColor || itemInput.primaryColor,
+                });
+            } else {
+                Alert.alert(
+                    t('clothingEditor.saved'),
+                    t('clothingEditor.itemAddedToWardrobe'),
+                    [{ text: t('clothingEditor.ok'), onPress: () => navigation.goBack() }]
+                );
+            }
         } catch (error: any) {
             if (saveRevision !== authEvents.getRevision()) return;
             if (error?.code === 'WARDROBE_LIMIT_REACHED') {
@@ -510,7 +539,10 @@ const ClothingDetailEditor: React.FC<ClothingDetailEditorProps> = ({
                         {
                             text: t('clothingEditor.upgrade'),
                             style: 'default',
-                            onPress: () => (navigation as any).navigate('Paywall'),
+                            onPress: () => (navigation as any).navigate('Paywall', {
+                                triggerFeature: 'wardrobeItems',
+                                reason: 'quota_reached',
+                            }),
                         },
                     ]
                 );
@@ -873,6 +905,123 @@ const ClothingDetailEditor: React.FC<ClothingDetailEditorProps> = ({
                     </TouchableOpacity>
                 </View>
             </SafeAreaView>
+
+            {/* Post-save next-step sheet */}
+            <Modal
+                visible={postSaveItem !== null}
+                transparent
+                animationType="fade"
+                onRequestClose={() => {
+                    setPostSaveItem(null);
+                    navigation.goBack();
+                }}
+            >
+                <View style={styles.postSaveOverlay}>
+                    <Pressable
+                        style={StyleSheet.absoluteFill}
+                        onPress={() => {
+                            setPostSaveItem(null);
+                            navigation.goBack();
+                        }}
+                    />
+                    <View style={styles.postSaveCard}>
+                        <View style={styles.postSaveHandle} />
+                        <View style={styles.postSaveHeader}>
+                            {postSaveItem?.imageUrl ? (
+                                <View style={styles.postSaveThumbWrap}>
+                                    <Image
+                                        source={{ uri: postSaveItem.imageUrl }}
+                                        style={styles.postSaveThumb}
+                                        resizeMode="cover"
+                                    />
+                                    <View style={styles.postSaveCheckBadge}>
+                                        <Ionicons name="checkmark" size={13} color="#FFFFFF" />
+                                    </View>
+                                </View>
+                            ) : (
+                                <View style={styles.postSaveSuccessIcon}>
+                                    <Ionicons name="checkmark-circle" size={32} color="#22C55E" />
+                                </View>
+                            )}
+                            <View style={styles.postSaveHeaderText}>
+                                <ScaledText style={styles.postSaveTitle}>
+                                    {t('clothingEditor.postSaveTitle', { defaultValue: 'Added to your closet!' })}
+                                </ScaledText>
+                                <ScaledText style={styles.postSaveSubtitle}>
+                                    {t('clothingEditor.postSaveSubtitle', {
+                                        defaultValue: 'Ready to see how this piece styles with your wardrobe?',
+                                    })}
+                                </ScaledText>
+                            </View>
+                        </View>
+
+                        <View style={styles.postSaveActions}>
+                            <TouchableOpacity
+                                testID="clothingEditorStyleNow"
+                                style={styles.postSavePrimaryBtn}
+                                activeOpacity={0.86}
+                                accessibilityRole="button"
+                                onPress={() => {
+                                    const saved = postSaveItem;
+                                    setPostSaveItem(null);
+                                    (navigation as any).navigate('AIOutfit', saved?.id ? {
+                                        source: 'wardrobe',
+                                        baseItemId: saved.id,
+                                        baseItem: {
+                                            id: saved.id,
+                                            imageUrl: saved.imageUrl,
+                                            name: saved.name,
+                                            type: saved.type,
+                                            macroCategory: saved.macroCategory,
+                                            color: saved.color,
+                                        },
+                                    } : { source: 'wardrobe' });
+                                }}
+                            >
+                                <Ionicons name="sparkles" size={18} color="#FFFFFF" />
+                                <ScaledText style={styles.postSavePrimaryText}>
+                                    {t('clothingEditor.styleThisPiece', { defaultValue: 'Style this piece now' })}
+                                </ScaledText>
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                                testID="clothingEditorAddAnother"
+                                style={styles.postSaveSecondaryBtn}
+                                activeOpacity={0.82}
+                                accessibilityRole="button"
+                                onPress={() => {
+                                    setPostSaveItem(null);
+                                    if (typeof (navigation as any).replace === 'function') {
+                                        (navigation as any).replace('Camera', { initialMode: 'photo' });
+                                    } else {
+                                        (navigation as any).navigate('Camera', { initialMode: 'photo' });
+                                    }
+                                }}
+                            >
+                                <Ionicons name="add-circle-outline" size={18} color="#1C1C1E" />
+                                <ScaledText style={styles.postSaveSecondaryText}>
+                                    {t('clothingEditor.addAnotherItem', { defaultValue: 'Add another item' })}
+                                </ScaledText>
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                                testID="clothingEditorBackToCloset"
+                                style={styles.postSaveTertiaryBtn}
+                                activeOpacity={0.75}
+                                accessibilityRole="button"
+                                onPress={() => {
+                                    setPostSaveItem(null);
+                                    navigation.goBack();
+                                }}
+                            >
+                                <ScaledText style={styles.postSaveTertiaryText}>
+                                    {t('clothingEditor.backToCloset', { defaultValue: 'Back to Closet' })}
+                                </ScaledText>
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+                </View>
+            </Modal>
         </View>
     );
 };
@@ -1211,6 +1360,130 @@ const styles = StyleSheet.create({
         fontSize: 15,
         fontWeight: '600',
         color: '#FF3B30',
+    },
+    // Post-save next-step modal
+    postSaveOverlay: {
+        flex: 1,
+        justifyContent: 'flex-end',
+        backgroundColor: 'rgba(5, 7, 15, 0.56)',
+    },
+    postSaveCard: {
+        backgroundColor: '#FFFFFF',
+        borderTopLeftRadius: 28,
+        borderTopRightRadius: 28,
+        paddingHorizontal: 22,
+        paddingTop: 10,
+        paddingBottom: 34,
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: -8 },
+        shadowOpacity: 0.16,
+        shadowRadius: 24,
+        elevation: 18,
+    },
+    postSaveHandle: {
+        alignSelf: 'center',
+        width: 40,
+        height: 4,
+        borderRadius: 2,
+        backgroundColor: '#D1D1D6',
+        marginBottom: 16,
+    },
+    postSaveHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 14,
+        marginBottom: 20,
+    },
+    postSaveThumbWrap: {
+        width: 60,
+        height: 60,
+        borderRadius: 16,
+        backgroundColor: '#F2F2F7',
+        position: 'relative',
+    },
+    postSaveThumb: {
+        width: 60,
+        height: 60,
+        borderRadius: 16,
+    },
+    postSaveCheckBadge: {
+        position: 'absolute',
+        right: -4,
+        bottom: -4,
+        width: 22,
+        height: 22,
+        borderRadius: 11,
+        backgroundColor: '#22C55E',
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderWidth: 2,
+        borderColor: '#FFFFFF',
+    },
+    postSaveSuccessIcon: {
+        width: 52,
+        height: 52,
+        borderRadius: 26,
+        backgroundColor: 'rgba(34,197,94,0.12)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    postSaveHeaderText: {
+        flex: 1,
+        gap: 3,
+    },
+    postSaveTitle: {
+        fontSize: 19,
+        fontWeight: '800',
+        color: '#1C1C1E',
+        letterSpacing: -0.3,
+    },
+    postSaveSubtitle: {
+        fontSize: 13.5,
+        lineHeight: 19,
+        color: '#636366',
+    },
+    postSaveActions: {
+        gap: 10,
+    },
+    postSavePrimaryBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        backgroundColor: '#1C1C1E',
+        minHeight: 52,
+        borderRadius: 26,
+        paddingHorizontal: 18,
+    },
+    postSavePrimaryText: {
+        color: '#FFFFFF',
+        fontSize: 16,
+        fontWeight: '700',
+    },
+    postSaveSecondaryBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        backgroundColor: '#F2F2F7',
+        minHeight: 48,
+        borderRadius: 24,
+        paddingHorizontal: 18,
+    },
+    postSaveSecondaryText: {
+        color: '#1C1C1E',
+        fontSize: 15,
+        fontWeight: '600',
+    },
+    postSaveTertiaryBtn: {
+        alignItems: 'center',
+        justifyContent: 'center',
+        minHeight: 42,
+    },
+    postSaveTertiaryText: {
+        color: '#636366',
+        fontSize: 14,
+        fontWeight: '600',
     },
 });
 

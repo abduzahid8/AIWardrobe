@@ -1350,19 +1350,115 @@ export async function readBoundedProductImage(response, maxBytes = MAX_PRODUCT_I
   }
 }
 
+export const WARM_PRODUCT_PHOTO_TTL_MS = 15 * 60 * 1000;
+export const WARM_PRODUCT_PHOTO_MAX_ENTRIES = 256;
+export const WARM_PRODUCT_PHOTO_MAX_BYTES = 48 * 1024 * 1024;
+export const WARM_PRODUCT_PHOTO_CACHE = new Map();
+let warmProductPhotoCacheBytes = 0;
+
+function canonicalWarmPhotoUrl(raw) {
+  try {
+    const parsed = new URL(String(raw || '').trim());
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port) return '';
+    return parsed.href;
+  } catch {
+    return '';
+  }
+}
+
+function evictWarmEntry(key) {
+  const existing = WARM_PRODUCT_PHOTO_CACHE.get(key);
+  if (!existing) return;
+  WARM_PRODUCT_PHOTO_CACHE.delete(key);
+  warmProductPhotoCacheBytes = Math.max(0, warmProductPhotoCacheBytes - (existing.bytes?.byteLength || 0));
+}
+
+function readWarmProductPhoto(rawUrl, now = Date.now()) {
+  const key = canonicalWarmPhotoUrl(rawUrl);
+  if (!key || !isInferenceAuthorized(key)) return null;
+  const entry = WARM_PRODUCT_PHOTO_CACHE.get(key);
+  if (!entry) return null;
+  if (!Buffer.isBuffer(entry.bytes) || typeof entry.sha256 !== 'string' || !Number.isFinite(entry.expiresAt) || entry.expiresAt <= now) {
+    evictWarmEntry(key);
+    return null;
+  }
+  // Refresh LRU recency on hit.
+  WARM_PRODUCT_PHOTO_CACHE.delete(key);
+  WARM_PRODUCT_PHOTO_CACHE.set(key, entry);
+  return { bytes: entry.bytes, sha256: entry.sha256 };
+}
+
+function writeWarmProductPhoto(rawUrl, asset, {
+  now = Date.now(),
+  ttlMs = WARM_PRODUCT_PHOTO_TTL_MS,
+  maxEntries = WARM_PRODUCT_PHOTO_MAX_ENTRIES,
+  maxBytes = WARM_PRODUCT_PHOTO_MAX_BYTES,
+} = {}) {
+  const key = canonicalWarmPhotoUrl(rawUrl);
+  if (!key || !isInferenceAuthorized(key)) return false;
+  if (!asset || !Buffer.isBuffer(asset.bytes) || !asset.bytes.byteLength || typeof asset.sha256 !== 'string') {
+    return false;
+  }
+  const size = asset.bytes.byteLength;
+  const safeMaxEntries = Math.max(1, Number.isFinite(maxEntries) ? Math.floor(maxEntries) : WARM_PRODUCT_PHOTO_MAX_ENTRIES);
+  const safeMaxBytes = Math.max(1024, Number.isFinite(maxBytes) ? Math.floor(maxBytes) : WARM_PRODUCT_PHOTO_MAX_BYTES);
+  const safeTtlMs = Math.max(1, Number.isFinite(ttlMs) ? Math.floor(ttlMs) : WARM_PRODUCT_PHOTO_TTL_MS);
+  if (size > safeMaxBytes) return false;
+
+  // Prune expired entries first.
+  for (const [entryKey, entryVal] of WARM_PRODUCT_PHOTO_CACHE.entries()) {
+    if (!Number.isFinite(entryVal?.expiresAt) || entryVal.expiresAt <= now) {
+      evictWarmEntry(entryKey);
+    }
+  }
+  if (WARM_PRODUCT_PHOTO_CACHE.has(key)) {
+    evictWarmEntry(key);
+  }
+  while (
+    WARM_PRODUCT_PHOTO_CACHE.size >= safeMaxEntries ||
+    warmProductPhotoCacheBytes + size > safeMaxBytes
+  ) {
+    const oldestKey = WARM_PRODUCT_PHOTO_CACHE.keys().next().value;
+    if (oldestKey === undefined) break;
+    evictWarmEntry(oldestKey);
+  }
+  WARM_PRODUCT_PHOTO_CACHE.set(key, {
+    bytes: asset.bytes,
+    sha256: asset.sha256,
+    expiresAt: now + safeTtlMs,
+  });
+  warmProductPhotoCacheBytes += size;
+  return true;
+}
+
+export function clearWarmProductPhotoCacheForTests() {
+  WARM_PRODUCT_PHOTO_CACHE.clear();
+  warmProductPhotoCacheBytes = 0;
+}
+
+export function warmProductPhotoCacheStats() {
+  return {
+    entries: WARM_PRODUCT_PHOTO_CACHE.size,
+    bytes: warmProductPhotoCacheBytes,
+    maxEntries: WARM_PRODUCT_PHOTO_MAX_ENTRIES,
+    maxBytes: WARM_PRODUCT_PHOTO_MAX_BYTES,
+    ttlMs: WARM_PRODUCT_PHOTO_TTL_MS,
+  };
+}
+
 /**
  * One request's in-flight and successful photo fetches are shared by URL.
  * Two concurrent looks using the same shoes no longer double-fetch the
  * merchant CDN; a failed response is shared too (no retry storm/429).
- * The cache is created INSIDE the generation handler, never persisted or
- * shared across users, requests or merchant price windows.
+ * Transient 5xx or timeout/network errors get at most 1 bounded retry
+ * without retrying 401/403/404/429 or media/decode failures.
  */
 export async function resolveProductAsset(imageUrl, cache, fetchFn) {
   const url = String(imageUrl || '');
   if (!HOST_ALLOWLIST.has(hostOf(url))) throw mediaFailure('host_not_allowlisted');
   if (!(cache instanceof Map)) throw new Error('request_image_cache_required');
   if (cache.has(url)) return cache.get(url);
-  const task = (async () => {
+  const fetchOnce = async () => {
     const get = fetchFn || fetchWithTimeout;
     let response;
     try {
@@ -1393,6 +1489,17 @@ export async function resolveProductAsset(imageUrl, cache, fetchFn) {
     const fitted = await prepareCloudVisualMedia(raw);
     if (!fitted) throw mediaFailure('decode_failed');
     return { bytes: fitted, sha256: createHash('sha256').update(fitted).digest('hex') };
+  };
+  const task = (async () => {
+    try {
+      return await fetchOnce();
+    } catch (firstError) {
+      // Bounded single retry for transient upstream 5xx or network/timeout errors only.
+      if (firstError?.mediaFailure === 'http_5xx' || firstError?.mediaFailure === 'fetch_failed') {
+        return await fetchOnce();
+      }
+      throw firstError;
+    }
   })();
   cache.set(url, task);
   return task;
@@ -1402,10 +1509,13 @@ export async function resolveProductAsset(imageUrl, cache, fetchFn) {
  * Unified ephemeral in-memory visual asset resolver shared across deployed
  * cloud (`cloud_handler.mjs`) and autonomous visual styling:
  *   1. Prefers source-hash-verified first-party `catalog_photo_cache_v1` rows
- *      when populated (`photoProvenance: 'licensed_cache'`).
- *   2. Otherwise fetches ephemeral in-memory bytes via `resolveProductAsset`
- *      (`HOST_ALLOWLIST` + SSRF + bounded streaming read + resize, zero
- *      third-party disk/bucket persistence; `photoProvenance: 'host_allowlisted_staging'`).
+ *      when populated (`photoProvenance: 'licensed_cache'` only when genuinely ready).
+ *   2. Checks the bounded warm-instance LRU cache (`WARM_PRODUCT_PHOTO_CACHE`,
+ *      TTL 15 min, maxEntries 256, maxBytes 48 MiB, zero third-party disk/bucket
+ *      persistence; only for `isInferenceAuthorized(url)` URLs).
+ *   3. Otherwise fetches ephemeral in-memory bytes via `resolveProductAsset`
+ *      (`HOST_ALLOWLIST` + SSRF + bounded streaming read + resize + single bounded
+ *      transient retry) and stores successful fetches into the warm-instance cache.
  */
 export function resolveCloudVisualAsset(product, {
   verifiedPhotoRows = null,
@@ -1414,17 +1524,29 @@ export function resolveCloudVisualAsset(product, {
   photoByteCache = null,
   supabaseOrigin = '',
   fetchImpl = null,
+  warmCacheOptions = null,
 } = {}) {
   const url = String(product?.imageUrl || product?.image_url || '');
   const reqCache = photoCache instanceof Map ? photoCache : new Map();
-  const originalResolver = () => resolveProductAsset(
-    url,
-    reqCache,
-    fetchImpl ? (prodUrl, options) => fetchImpl(prodUrl, options) : undefined,
-  ).then((asset) => {
-    if (asset?.bytes && url && photoByteCache) photoByteCache.set(url, asset.bytes);
-    return asset;
-  });
+  const now = Number.isFinite(warmCacheOptions?.now) ? warmCacheOptions.now : Date.now();
+  const originalResolver = () => {
+    const warmHit = readWarmProductPhoto(url, now);
+    if (warmHit) {
+      if (photoByteCache) photoByteCache.set(url, warmHit.bytes);
+      return Promise.resolve(warmHit);
+    }
+    return resolveProductAsset(
+      url,
+      reqCache,
+      fetchImpl ? (prodUrl, options) => fetchImpl(prodUrl, options) : undefined,
+    ).then((asset) => {
+      if (asset?.bytes && url) {
+        writeWarmProductPhoto(url, asset, { ...(warmCacheOptions || {}), now });
+        if (photoByteCache) photoByteCache.set(url, asset.bytes);
+      }
+      return asset;
+    });
+  };
   const record = verifiedPhotoRows instanceof Map ? verifiedPhotoRows.get(String(product?.id || '')) : null;
   if (!record || record.source_image_url !== url) return originalResolver();
   const taskKey = `${String(product.id)}|${url}`;

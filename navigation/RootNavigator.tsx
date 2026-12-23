@@ -38,21 +38,15 @@ const lazyScreen = (loader: () => Promise<{ default: React.ComponentType<any> }>
 const AIOutfitmaker = lazyScreen(() => import("../screens/AIOutfitmaker"));
 const WardrobeVideoScreen = lazyScreen(() => import("../screens/WardrobeVideoScreen"));
 const CameraScreen = lazyScreen(() => import("../screens/CameraScreen"));
-const ReviewScreen = lazyScreen(() => import("../screens/ReviewScreen"));
 const OutfitCalendarScreen = lazyScreen(() => import("../screens/OutfitCalendarScreen"));
 const PaywallScreen = lazyScreen(() => import("../screens/PaywallScreen"));
-const OutfitInspoScreen = lazyScreen(() => import("../screens/OutfitInspoScreen"));
-const CreateAvatarScreen = lazyScreen(() => import("../screens/CreateAvatarScreen"));
 const MannequinTryOnScreen = lazyScreen(() => import("../screens/MannequinTryOnScreen"));
 const MyClosetScreen = lazyScreen(() => import("../screens/MyClosetScreen"));
 const PrivacyPolicyScreen = lazyScreen(() => import("../screens/PrivacyPolicyScreen"));
 const TermsOfServiceScreen = lazyScreen(() => import("../screens/TermsOfServiceScreen"));
 const ClothingDetailEditor = lazyScreen(() => import("../components/ClothingDetailEditor"));
 const ClothingDetailScreen = lazyScreen(() => import("../screens/ClothingDetailScreen"));
-const TrialExpiredScreen = lazyScreen(() => import("../screens/TrialExpiredScreen"));
-const PromoCodeScreen = lazyScreen(() => import("../screens/PromoCodeScreen"));
 const AdminPanelScreen = lazyScreen(() => import("../screens/AdminPanelScreen"));
-const GuideScreen = lazyScreen(() => import("../screens/GuideScreen"));
 const StyleQuizScreen = lazyScreen(() => import("../screens/StyleQuizScreen"));
 const PurchaseIntelligenceScreen = lazyScreen(() => import("../screens/PurchaseIntelligenceScreen"));
 const BodyProfileScreen = lazyScreen(() => import("../screens/BodyProfileScreen"));
@@ -60,13 +54,9 @@ import useAuthStore, { cleanupAuthSubscription, identifyRestoredPurchases } from
 import useSubscriptionStore, { recoverSubscriptionAfterNetworkChange } from "../store/subscriptionStore";
 import useDailyUsageStore from "../store/dailyUsageStore";
 import useWardrobeStore from "../store/wardrobeStore";
-import { addNotificationListeners } from "../src/services/notificationService";
-import { notificationService } from "../src/services/notificationService";
 import { RootStackParamList } from "./types";
 import { navigationRef, navigateTo } from "./navigationRef";
 import { useSessionGuard } from "../src/hooks/useSessionGuard";
-import analyticsService from "../src/services/analyticsService";
-import { iapService } from "../src/services/iapService";
 import { LiquidPresets } from "./liquidTransitions";
 import { markAppReady } from "../src/lib/appReady";
 import usePromoCodeStore from "../store/promoCodeStore";
@@ -197,22 +187,31 @@ const RootNavigator = () => {
 
     initialize();
 
+    let cancelled = false;
     let removeListeners = () => {};
-    try {
-      removeListeners = addNotificationListeners(
-        undefined,
-        (response) => {
-          const screen = response.notification.request.content.data?.screen;
-          if (screen) {
-            navigateTo(screen as keyof RootStackParamList);
-          }
+    import('../src/services/notificationService')
+      .then(({ addNotificationListeners }) => {
+        if (cancelled) return;
+        try {
+          removeListeners = addNotificationListeners(
+            undefined,
+            (response) => {
+              const screen = response.notification.request.content.data?.screen;
+              if (screen) {
+                navigateTo(screen as keyof RootStackParamList);
+              }
+            }
+          );
+        } catch (e) {
+          console.warn('[RootNavigator] Failed to add notification listeners', e);
         }
-      );
-    } catch (e) {
-      console.warn('[RootNavigator] Failed to add notification listeners', e);
-    }
+      })
+      .catch((e) => {
+        console.warn('[RootNavigator] Failed to load notification listeners', e);
+      });
 
     return () => {
+      cancelled = true;
       try {
         removeListeners();
       } catch (e) {
@@ -232,18 +231,27 @@ const RootNavigator = () => {
     if (isAppReady && isInitialized && isLanguageInitialized) {
       const cancelIdleTasks: Array<() => void> = [];
       const backgroundTimer = setTimeout(() => {
-        analyticsService.initialize();
         const { isAuthenticated: authStatus, user: currentUser } = useAuthStore.getState();
         const deferToIdle = (fn: () => void, ms = 1000) => {
           cancelIdleTasks.push(scheduleIdleTask(fn, ms));
         };
+        import('../src/services/analyticsService')
+          .then(({ default: analyticsService }) => {
+            analyticsService.initialize();
+            if (authStatus && currentUser?.id) {
+              analyticsService.setUserId(currentUser.id);
+            }
+          })
+          .catch(() => {});
         deferToIdle(() => {
-          notificationService.initialize().catch(err =>
-            console.warn('[RootNavigator] notificationService failed', err));
+          import('../src/services/notificationService')
+            .then(({ notificationService }) => notificationService.initialize())
+            .catch(err => console.warn('[RootNavigator] notificationService failed', err));
         });
         deferToIdle(() => {
-          iapService.initialize().catch(err =>
-            console.warn('[RootNavigator] iapService failed', err));
+          import('../src/services/iapService')
+            .then(({ iapService }) => iapService.initialize())
+            .catch(err => console.warn('[RootNavigator] iapService failed', err));
         }, 1500);
         if (authStatus && currentUser?.id) {
           useWardrobeStore.getState().rehydrateFromCloud(false).catch(err => {
@@ -254,7 +262,6 @@ const RootNavigator = () => {
         initializeSubscription().catch(err =>
           console.warn('[RootNavigator] initializeSubscription failed', err));
         if (authStatus && currentUser?.id) {
-          analyticsService.setUserId(currentUser.id);
           deferToIdle(() => {
             if (useAuthStore.getState().user?.id !== currentUser.id) return;
             identifyRestoredPurchases(currentUser.id).catch(() => {});
@@ -298,7 +305,7 @@ const RootNavigator = () => {
     const { tabScreenPreloaders } = require('./TabNavigator');
     return scheduleScreenPreloads([
       ...tabScreenPreloaders, AIOutfitmaker.preload, OutfitCalendarScreen.preload,
-      ClothingDetailScreen.preload, GuideScreen.preload, PaywallScreen.preload,
+      ClothingDetailScreen.preload, PaywallScreen.preload,
       WardrobeVideoScreen.preload, CameraScreen.preload,
     ], 4000);
   }, [isAppReady, isAuthenticated, hasCompletedOnboarding]);
@@ -373,27 +380,8 @@ const RootNavigator = () => {
 
             {/* Important: name should match ParamList */}
             <Stack.Screen
-              name="ReviewScan"          // Route name (for navigation.navigate)
-              component={ReviewScreen}   // Component itself (from file)
-              options={{
-                headerShown: false,
-                ...LiquidPresets.rise,
-              }}
-            />
-
-            <Stack.Screen
               name="AIOutfit"
               component={AIOutfitmaker}
-              options={{ ...LiquidPresets.rise }}
-            />
-            <Stack.Screen
-              name="OutfitInspo"
-              component={OutfitInspoScreen}
-              options={{ ...LiquidPresets.rise }}
-            />
-            <Stack.Screen
-              name="CreateAvatar"
-              component={CreateAvatarScreen}
               options={{ ...LiquidPresets.rise }}
             />
             <Stack.Screen
@@ -474,30 +462,11 @@ const RootNavigator = () => {
               }}
             />
 
-            {/* Trial Expired (always available in stack for deep links / manual nav) */}
-            <Stack.Screen
-              name="TrialExpired"
-              component={TrialExpiredScreen}
-              options={{ ...LiquidPresets.fade }}
-            />
-            <Stack.Screen
-              name="PromoCode"
-              component={PromoCodeScreen}
-              options={{ ...LiquidPresets.fade, gestureEnabled: false }}
-            />
-
             {/* Admin Panel — shop catalog management for admin users */}
             <Stack.Screen
               name="AdminPanel"
               component={AdminPanelScreen}
               options={{ ...LiquidPresets.rise }}
-            />
-
-            {/* Guide — editable onboarding/guide page */}
-            <Stack.Screen
-              name="Guide"
-              component={GuideScreen}
-              options={{ ...LiquidPresets.slide }}
             />
             <Stack.Screen
               name="BodyProfile"

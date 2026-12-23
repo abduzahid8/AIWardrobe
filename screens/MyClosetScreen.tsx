@@ -8,6 +8,7 @@ import { OutfitCollagePreview } from '../components/ui/OutfitCollagePreview';
 
 import { WardrobeCapacityNotice } from '../components/WardrobeCapacityNotice';
 import { TrialCountdownBanner } from '../components/TrialCountdownBanner';
+import WearLogButton from '../components/WearLogButton';
 import GenerateOutfitButton from '../features/outfit-generator/components/GenerateOutfitButton';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -472,6 +473,7 @@ const MyClosetScreen = () => {
     // Tapping a collection card opens the full outfit instead of navigating
     // to the AI generator.
     const [selectedOutfit, setSelectedOutfit] = useState<Outfit | null>(null);
+    const [showUploadSheet, setShowUploadSheet] = useState(false);
 
     const selectedCollage = useMemo(() => {
         if (!selectedOutfit) return [];
@@ -926,31 +928,8 @@ const MyClosetScreen = () => {
     };
 
     const handleUploadChoice = () => {
-        Alert.alert(
-            t('myCloset.addToCloset'),
-            t('myCloset.uploadPhotoDescription'),
-            [
-                {
-                    text: t('myCloset.uploadPhoto', { defaultValue: 'Upload photo' }),
-                    onPress: () => pickImage(false),
-                },
-                {
-                    text: t('myCloset.takePhoto', { defaultValue: 'Take photo' }),
-                    onPress: () => pickImage(true),
-                },
-                {
-                    text: t('myCloset.uploadVideo', { defaultValue: 'Upload video' }),
-                    onPress: () => {
-                        void pickVideoFromGallery();
-                    },
-                },
-                {
-                    text: t('myCloset.recordVideo', { defaultValue: 'Record video' }),
-                    onPress: () => navigation.navigate('Camera', { initialMode: 'video' }),
-                },
-                { text: t('common.cancel'), style: "cancel" }
-            ]
-        );
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+        setShowUploadSheet(true);
     };
 
     const confirmDelete = (item: ClothingItem) => {
@@ -1509,6 +1488,13 @@ const MyClosetScreen = () => {
                                 ) : null}
 
                                 <View style={styles.previewActions}>
+                                    <WearLogButton
+                                        variant="compact"
+                                        testID="closetOutfitPreviewWearLog"
+                                        itemIds={selectedOutfit.itemIds}
+                                        outfitId={selectedOutfit.id}
+                                        occasion={selectedOutfit.occasion}
+                                    />
                                     <TouchableOpacity
                                         style={[styles.previewActionButton, styles.previewUnsaveButton]}
                                         onPress={handleUnsaveSelectedOutfit}
@@ -1534,6 +1520,157 @@ const MyClosetScreen = () => {
                     </View>
                 </Modal>
             ) : null}
+
+            {/* ── Add to Closet bottom sheet (prioritizes video scan) ──────── */}
+            <Modal
+                visible={showUploadSheet}
+                transparent
+                animationType="fade"
+                onRequestClose={() => setShowUploadSheet(false)}
+            >
+                <View style={styles.addSheetOverlay}>
+                    <Pressable
+                        style={StyleSheet.absoluteFill}
+                        onPress={() => setShowUploadSheet(false)}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('common.cancel')}
+                    />
+                    <Animated.View entering={FadeInUp.duration(200)} style={styles.addSheetCard}>
+                        <View style={styles.addSheetHandle} />
+                        <ScaledText style={styles.addSheetTitle}>
+                            {t('myCloset.addToCloset', { defaultValue: 'Add to Closet' })}
+                        </ScaledText>
+                        <ScaledText style={styles.addSheetSubtitle}>
+                            {t('myCloset.addSheetSubtitle', {
+                                defaultValue: 'Video scans multiple pieces at once — fastest way to fill your closet.',
+                            })}
+                        </ScaledText>
+
+                        <View style={styles.addSheetOptions}>
+                            <TouchableOpacity
+                                testID="closetAddRecordVideo"
+                                style={[styles.addSheetOption, styles.addSheetOptionPrimary]}
+                                activeOpacity={0.86}
+                                accessibilityRole="button"
+                                onPress={() => {
+                                    setShowUploadSheet(false);
+                                    navigation.navigate('Camera', { initialMode: 'video' });
+                                }}
+                            >
+                                <View style={[styles.addSheetIconWrap, styles.addSheetIconWrapPrimary]}>
+                                    <Ionicons name="videocam-outline" size={22} color="#FFFFFF" />
+                                </View>
+                                <View style={styles.addSheetTextWrap}>
+                                    <View style={styles.addSheetTitleRow}>
+                                        <ScaledText style={[styles.addSheetOptionTitle, styles.addSheetOptionTitlePrimary]}>
+                                            {t('myCloset.recordClosetVideo', { defaultValue: 'Record Closet Video' })}
+                                        </ScaledText>
+                                        <View style={styles.addSheetBadge}>
+                                            <ScaledText style={styles.addSheetBadgeText}>
+                                                {t('myCloset.recommendedBadge', { defaultValue: 'FASTEST' })}
+                                            </ScaledText>
+                                        </View>
+                                    </View>
+                                    <ScaledText style={[styles.addSheetOptionSub, styles.addSheetOptionSubPrimary]}>
+                                        {t('myCloset.recordClosetVideoSub', {
+                                            defaultValue: 'Pan across your hangers — AI detects multiple pieces in one scan',
+                                        })}
+                                    </ScaledText>
+                                </View>
+                                <Ionicons name="chevron-forward" size={18} color="rgba(255,255,255,0.75)" />
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                                testID="closetAddUploadVideo"
+                                style={styles.addSheetOption}
+                                activeOpacity={0.82}
+                                accessibilityRole="button"
+                                onPress={() => {
+                                    setShowUploadSheet(false);
+                                    void pickVideoFromGallery();
+                                }}
+                            >
+                                <View style={styles.addSheetIconWrap}>
+                                    <Ionicons name="film-outline" size={21} color="#0A1931" />
+                                </View>
+                                <View style={styles.addSheetTextWrap}>
+                                    <ScaledText style={styles.addSheetOptionTitle}>
+                                        {t('myCloset.uploadClosetVideo', { defaultValue: 'Upload Closet Video' })}
+                                    </ScaledText>
+                                    <ScaledText style={styles.addSheetOptionSub}>
+                                        {t('myCloset.uploadClosetVideoSub', {
+                                            defaultValue: 'Pick a short closet clip from your library',
+                                        })}
+                                    </ScaledText>
+                                </View>
+                                <Ionicons name="chevron-forward" size={18} color="rgba(10,25,49,0.35)" />
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                                testID="closetAddTakePhoto"
+                                style={styles.addSheetOption}
+                                activeOpacity={0.82}
+                                accessibilityRole="button"
+                                onPress={() => {
+                                    setShowUploadSheet(false);
+                                    void pickImage(true);
+                                }}
+                            >
+                                <View style={styles.addSheetIconWrap}>
+                                    <Ionicons name="camera-outline" size={21} color="#0A1931" />
+                                </View>
+                                <View style={styles.addSheetTextWrap}>
+                                    <ScaledText style={styles.addSheetOptionTitle}>
+                                        {t('myCloset.takePhoto', { defaultValue: 'Take Photo' })}
+                                    </ScaledText>
+                                    <ScaledText style={styles.addSheetOptionSub}>
+                                        {t('myCloset.takePhotoSub', {
+                                            defaultValue: 'Snap a single item with your camera',
+                                        })}
+                                    </ScaledText>
+                                </View>
+                                <Ionicons name="chevron-forward" size={18} color="rgba(10,25,49,0.35)" />
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                                testID="closetAddChoosePhoto"
+                                style={styles.addSheetOption}
+                                activeOpacity={0.82}
+                                accessibilityRole="button"
+                                onPress={() => {
+                                    setShowUploadSheet(false);
+                                    void pickImage(false);
+                                }}
+                            >
+                                <View style={styles.addSheetIconWrap}>
+                                    <Ionicons name="images-outline" size={21} color="#0A1931" />
+                                </View>
+                                <View style={styles.addSheetTextWrap}>
+                                    <ScaledText style={styles.addSheetOptionTitle}>
+                                        {t('myCloset.choosePhotoLibrary', { defaultValue: 'Choose Photo from Library' })}
+                                    </ScaledText>
+                                    <ScaledText style={styles.addSheetOptionSub}>
+                                        {t('myCloset.choosePhotoLibrarySub', {
+                                            defaultValue: 'Import one clothing photo from your device',
+                                        })}
+                                    </ScaledText>
+                                </View>
+                                <Ionicons name="chevron-forward" size={18} color="rgba(10,25,49,0.35)" />
+                            </TouchableOpacity>
+                        </View>
+
+                        <TouchableOpacity
+                            testID="closetAddCancel"
+                            style={styles.addSheetCancelButton}
+                            activeOpacity={0.8}
+                            accessibilityRole="button"
+                            onPress={() => setShowUploadSheet(false)}
+                        >
+                            <ScaledText style={styles.addSheetCancelText}>{t('common.cancel')}</ScaledText>
+                        </TouchableOpacity>
+                    </Animated.View>
+                </View>
+            </Modal>
 
             {/* Generation Progress Overlay — removed: now handled by AIOutfit screen */}
 
@@ -2210,6 +2347,127 @@ const styles = StyleSheet.create({
     previewCloseText: {
         fontSize: 14,
         fontWeight: '600',
+        color: '#0A1931',
+    },
+
+    // Add to Closet bottom sheet
+    addSheetOverlay: {
+        flex: 1,
+        justifyContent: 'flex-end',
+        backgroundColor: 'rgba(5, 7, 15, 0.56)',
+    },
+    addSheetCard: {
+        backgroundColor: '#FFFFFF',
+        borderTopLeftRadius: 28,
+        borderTopRightRadius: 28,
+        paddingHorizontal: 20,
+        paddingTop: 10,
+        paddingBottom: Platform.OS === 'ios' ? 34 : 24,
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: -8 },
+        shadowOpacity: 0.16,
+        shadowRadius: 24,
+        elevation: 18,
+    },
+    addSheetHandle: {
+        alignSelf: 'center',
+        width: 40,
+        height: 4,
+        borderRadius: 2,
+        backgroundColor: 'rgba(10,25,49,0.16)',
+        marginBottom: 14,
+    },
+    addSheetTitle: {
+        fontSize: 21,
+        fontWeight: '800',
+        color: '#0A1931',
+        letterSpacing: -0.4,
+    },
+    addSheetSubtitle: {
+        fontSize: 13.5,
+        lineHeight: 19,
+        color: 'rgba(10,25,49,0.62)',
+        marginTop: 4,
+        marginBottom: 16,
+    },
+    addSheetOptions: {
+        gap: 10,
+    },
+    addSheetOption: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        paddingHorizontal: 14,
+        paddingVertical: 13,
+        borderRadius: 18,
+        backgroundColor: '#F5F7FB',
+        borderWidth: 1,
+        borderColor: 'rgba(10,25,49,0.08)',
+    },
+    addSheetOptionPrimary: {
+        backgroundColor: '#0A1931',
+        borderColor: '#0A1931',
+    },
+    addSheetIconWrap: {
+        width: 42,
+        height: 42,
+        borderRadius: 13,
+        backgroundColor: '#FFFFFF',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    addSheetIconWrapPrimary: {
+        backgroundColor: 'rgba(255,255,255,0.16)',
+    },
+    addSheetTextWrap: {
+        flex: 1,
+        gap: 2,
+    },
+    addSheetTitleRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        flexWrap: 'wrap',
+    },
+    addSheetOptionTitle: {
+        fontSize: 15,
+        fontWeight: '700',
+        color: '#0A1931',
+    },
+    addSheetOptionTitlePrimary: {
+        color: '#FFFFFF',
+    },
+    addSheetOptionSub: {
+        fontSize: 12.5,
+        lineHeight: 17,
+        color: 'rgba(10,25,49,0.58)',
+    },
+    addSheetOptionSubPrimary: {
+        color: 'rgba(255,255,255,0.78)',
+    },
+    addSheetBadge: {
+        paddingHorizontal: 7,
+        paddingVertical: 2,
+        borderRadius: 999,
+        backgroundColor: '#3B82F6',
+    },
+    addSheetBadgeText: {
+        fontSize: 10,
+        fontWeight: '800',
+        color: '#FFFFFF',
+        letterSpacing: 0.4,
+    },
+    addSheetCancelButton: {
+        marginTop: 14,
+        minHeight: 48,
+        borderRadius: 999,
+        backgroundColor: 'rgba(10,25,49,0.06)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    addSheetCancelText: {
+        fontSize: 15,
+        fontWeight: '700',
         color: '#0A1931',
     },
 });

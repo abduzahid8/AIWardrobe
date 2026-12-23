@@ -2,6 +2,11 @@ import ort from 'onnxruntime-node';
 import sharp from 'sharp';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const BUNDLED_MODEL_DIR = path.resolve(__dirname, '../models');
+const MODEL_DOWNLOAD_TIMEOUT_MS = 20_000;
 
 sharp.cache(false);
 sharp.concurrency(1);
@@ -11,7 +16,7 @@ const MAX_INPUT_PIXELS = 25_000_000;
 const MAX_PROCESS_DIM = 2048;
 const MAX_OUTPUT_BYTES = 3_800_000;
 
-const MODELS = {
+export const MODELS = {
   rmbg: {
     filename: 'model_quantized.onnx',
     url: 'https://huggingface.co/briaai/RMBG-1.4/resolve/main/onnx/model_quantized.onnx',
@@ -39,21 +44,38 @@ let rmbgInitPromise = null;
 let segSession = null;
 let segInitPromise = null;
 
-async function ensureModelFile(modelDir, { filename, url, minBytes }) {
-  const target = path.join(modelDir, filename);
+async function findExistingModelFile(dir, filename, minBytes) {
+  const candidate = path.join(dir, filename);
   try {
-    const stat = await fs.promises.stat(target);
+    const stat = await fs.promises.stat(candidate);
     if (stat.isFile() && stat.size >= minBytes) {
-      return target;
+      return candidate;
     }
   } catch {
-    // Not cached locally yet.
+    // Not cached in this directory.
+  }
+  return null;
+}
+
+async function ensureModelFile(modelDir, { filename, url, minBytes }) {
+  const explicitDir = (process.env.ENHANCE_MODEL_DIR || '').trim();
+  const searchDirs = explicitDir
+    ? [modelDir, BUNDLED_MODEL_DIR]
+    : [BUNDLED_MODEL_DIR, modelDir];
+
+  for (const dir of new Set(searchDirs)) {
+    const existing = await findExistingModelFile(dir, filename, minBytes);
+    if (existing) return existing;
   }
 
+  const target = path.join(modelDir, filename);
   await fs.promises.mkdir(modelDir, { recursive: true });
   const tmpPath = `${target}.tmp-${process.pid}-${Date.now()}`;
   try {
-    const response = await fetch(url, { redirect: 'follow' });
+    const response = await fetch(url, {
+      redirect: 'follow',
+      signal: AbortSignal.timeout(MODEL_DOWNLOAD_TIMEOUT_MS),
+    });
     if (!response.ok) {
       throw new Error(`Model download failed (${filename}): HTTP ${response.status}`);
     }

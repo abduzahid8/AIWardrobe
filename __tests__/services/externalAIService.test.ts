@@ -234,13 +234,21 @@ describe('digitizeWardrobeFrames batch contract', () => {
     expect(internalSignal.aborted).toBe(true);
     expect(jest.getTimerCount()).toBe(0);
 
-    // Timeout deadline when transport stalls and ignores abort
+    // Timeout deadline when transport stalls and ignores abort (2 frames -> 60s min; 8 frames -> capped at 135s)
     mockedInvoke.mockImplementationOnce(() => new Promise(() => {}));
     const stalled = ExternalAIService.digitizeWardrobeFrames(['f0', 'f1']);
     const stalledRejection = expect(stalled).rejects.toMatchObject({ name: 'TimeoutError' });
     await Promise.resolve();
-    await jest.advanceTimersByTimeAsync(2 * 30_000 + 15_000);
+    await jest.advanceTimersByTimeAsync(60_000);
     await stalledRejection;
+    expect(jest.getTimerCount()).toBe(0);
+
+    mockedInvoke.mockImplementationOnce(() => new Promise(() => {}));
+    const stalled8 = ExternalAIService.digitizeWardrobeFrames(Array.from({ length: 8 }, (_, i) => `f${i}`));
+    const stalled8Rejection = expect(stalled8).rejects.toMatchObject({ name: 'TimeoutError' });
+    await Promise.resolve();
+    await jest.advanceTimersByTimeAsync(135_000);
+    await stalled8Rejection;
     expect(jest.getTimerCount()).toBe(0);
     jest.useRealTimers();
   });
@@ -374,13 +382,13 @@ describe('enhancePhoto contract', () => {
       signal: expect.anything(),
       body: {
         image: 'rawBase64Photo',
-        imageBase64: 'rawBase64Photo',
         operation: 'enhance_photo',
         dewrinkle: true,
         backgroundHex: '#FFFFFF',
         outputFormat: 'jpeg',
       },
     });
+    expect(mockedInvoke.mock.calls[0][1].body).not.toHaveProperty('imageBase64');
     expect(result).toEqual({
       success: true,
       enhancedImageDataUrl: 'data:image/jpeg;base64,/9j/enhanced==',
@@ -408,7 +416,6 @@ describe('enhancePhoto contract', () => {
       signal: expect.anything(),
       body: {
         image: 'photo',
-        imageBase64: 'photo',
         operation: 'enhance_photo',
         dewrinkle: false,
         backgroundHex: '#FFFFFF',

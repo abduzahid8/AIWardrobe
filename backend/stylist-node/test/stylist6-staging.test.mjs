@@ -44,14 +44,14 @@ test('isolated Stylist 6 staging rejects missing bearer before any upstream call
   }finally {globalThis.fetch=oldFetch;}
 });
 
-test('Stylist 6 staging forwards HMAC-signed JWT and nonce ONLY to pinned READY preview', async()=>{
+test('Stylist 6 gateway forwards HMAC-signed JWT and nonce to Production origin', async()=>{
   const oldFetch=globalThis.fetch;
   const authorization='Bearer synthetic-jwt-no-entitlement';
   const body=JSON.stringify({request:{style:'classic',occasion:'Work',requiredIds:['non-existent-anchor']}});
   let called=0;
   globalThis.fetch=async(url, init)=>{
     called++;
-    assert.equal(url,'https://aiwardrobe-stylist-compute-kw3jbokmp-abduzahid8s-projects.vercel.app/api/stylist6-generate-outfits');
+    assert.equal(url,'https://aiwardrobe-stylist-compute.vercel.app/api/stylist6-generate-outfits');
     assert.equal(init.method,'POST');
     assert.equal(init.redirect,'error');
     assert.equal(init.body,body);
@@ -119,6 +119,21 @@ test('staging proxy validates JSON payloads, rejects >2MB or truncated streams, 
     const badHost=await handler(req());
     assert.equal(badHost.status,503);
     assert.equal((await badHost.json()).code,'staging_transport_unconfigured');
+
+    for (const stalePreview of [
+      'https://aiwardrobe-stylist-compute-kw3jbokmp-abduzahid8s-projects.vercel.app',
+      'https://aiwardrobe-stylist-compute-n9cxp6xrw-abduzahid8s-projects.vercel.app',
+    ]) {
+      originOverride=stalePreview;
+      let forwardedUrl='';
+      globalThis.fetch=async(url)=>{
+        forwardedUrl=String(url);
+        return Response.json({success:true,outfits:[]},{status:200});
+      };
+      const upgraded=await handler(req());
+      assert.equal(upgraded.status,200);
+      assert.equal(forwardedUrl,'https://aiwardrobe-stylist-compute.vercel.app/api/stylist6-generate-outfits');
+    }
   }finally{originOverride=undefined;globalThis.fetch=oldFetch;}
 });
 test.after(()=>{globalThis.Deno=oldDeno;});

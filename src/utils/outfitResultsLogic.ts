@@ -5,7 +5,8 @@ import {
   fitsBudgetAmount,
   type BudgetFxSnapshot,
 } from '../domain/budgetFx';
-import { offerCaveatLabel } from '../services/stylingCopy';
+import { offerCaveatLabel, normalizeEditorialTitle } from '../services/stylingCopy';
+export { normalizeEditorialTitle };
 
 export const CANONICAL_SLOT_RANK: Record<string, number> = {
   top: 0,
@@ -350,25 +351,4 @@ export function resolvePartialDeckNotice(args: {
 export function hasAnyOfferCaveat(items: ReadonlyArray<any>): boolean {
   if (!Array.isArray(items) || items.length === 0) return false;
   return items.some((item) => offerCaveatLabel(item) !== null);
-}
-
-const EDITORIAL_TITLE_REWRITES: Record<string, string> = {
-  'Чистые комплекты': 'Лаконичный комплект',
-  'Мягкие комплекты': 'Мягкий комплект',
-  'Фактурные комплекты': 'Фактурный комплект',
-};
-
-/** Normalize legacy Russian separates titles while preserving all other titles. */
-export function normalizeEditorialTitle(title: string): string {
-  if (typeof title !== 'string') return '';
-  const trimmed = title.trim();
-  if (EDITORIAL_TITLE_REWRITES[trimmed]) {
-    return EDITORIAL_TITLE_REWRITES[trimmed];
-  }
-  for (const [legacy, replacement] of Object.entries(EDITORIAL_TITLE_REWRITES)) {
-    if (trimmed.startsWith(`${legacy} · `)) {
-      return `${replacement}${trimmed.slice(legacy.length)}`;
-    }
-  }
-  return title;
 }

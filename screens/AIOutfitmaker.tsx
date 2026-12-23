@@ -79,6 +79,7 @@ import { Image, ExpoImage } from '../src/components/MediaImage';
 import { ImageUnavailablePlaceholder, productImageLoadSource, usableProductImageUri, useProductImageRetry } from '../src/components/ProductImageFallback';
 import { OutfitItemDetailModal } from '../components/OutfitItemDetailModal';
 import { OutfitStylistNotes } from '../components/OutfitStylistNotes';
+import WearLogButton from '../components/WearLogButton';
 import {
   buildSwapExcludedIds,
   checkSwappedOutfitBudget,
@@ -2567,11 +2568,33 @@ const AIOutfitGenerator = () => {
         (STYLIST6_DEV_ENABLED && devEngine === 'stylist6') ||
         (STYLIST6_CLOUD_ENABLED && devEngine === 'stylist6cloud')
       ) && !mixedLimits;
-      if ((mixedLimits || (shopBudget && effectiveSource === 'shop')) && !s6SameCurrencyBudget) {
+      const needsBudgetRates = Boolean((mixedLimits || (shopBudget && effectiveSource === 'shop')) && !s6SameCurrencyBudget);
+      const scope = rotationScope(generationOwner, effectiveSource, styleToUse, occasionToUse || 'Any');
+      const [budgetRatesOutcome, sessionOutcome, rotationOutcome] = await Promise.all([
+        needsBudgetRates
+          ? getBudgetRates().then(
+              (rates) => ({ ok: true as const, rates }),
+              (err) => ({ ok: false as const, err }),
+            )
+          : Promise.resolve({ ok: true as const, rates: null }),
+        supabase.auth.getSession().then(
+          (res) => ({ ok: true as const, data: res.data }),
+          (err) => ({ ok: false as const, err }),
+        ),
+        getRotationHistory(scope).then(
+          (history) => ({ ok: true as const, history }),
+          (err) => ({ ok: false as const, err }),
+        ),
+      ]);
+      if (!isCurrentGeneration()) return;
+
+      if (needsBudgetRates) {
+        if (!budgetRatesOutcome.ok) {
+          throw new OutfitGenerationFailure('outfitMaker.budgetRatesUnavailable');
+        }
         let fx;
-        try { fx = budgetFxContext(await getBudgetRates()); }
+        try { fx = budgetFxContext(budgetRatesOutcome.rates!); }
         catch { throw new OutfitGenerationFailure('outfitMaker.budgetRatesUnavailable'); }
-        if (!isCurrentGeneration()) return;
         shopBudget = (() => {
           const parsed = parseBudgetFromText(promptText, fx);
           const selected = strictestOutfitBudget(selectedBudget, parsed, (budget, currency) =>
@@ -2583,26 +2606,27 @@ const AIOutfitGenerator = () => {
           budgetInCurrency(budget, currency));
         shopBudget = selected;
       }
-      try {
-        const { data: sess } = await supabase.auth.getSession();
-        if (!isCurrentGeneration()) return;
-        if (sess.session?.user.id !== generationOwner || !sess.session?.access_token) throw new Error('generation_session_unavailable');
-        generationAccessToken = sess.session.access_token;
-        recencyScope = generationOwner;
-        if (__DEV__) readinessLogger.debug(String('[AIOutfitmaker] edge payload:'), [{
-          effectiveSource,
-          wardrobeState: (wardrobeItems || []).length,
-          owned: (wardrobeItems || []).filter((i: any) => i.isWardrobe !== false).length,
-          liveShopMapped: (liveShopMapped || []).length,
-          payloadItems: (payloadItems || []).length,
-          weather: resolvedWeather,
-          hasSession: !!sess?.session,
-          useProvidedWardrobeOnly: effectiveSource === 'shop',
-        }]);
-      } catch (_) {
-        if (!isCurrentGeneration()) return;
+
+      if (!sessionOutcome.ok) {
         throw new Error('generation_session_unavailable');
       }
+      const sess = sessionOutcome.data;
+      if (sess.session?.user.id !== generationOwner || !sess.session?.access_token) {
+        throw new Error('generation_session_unavailable');
+      }
+      generationAccessToken = sess.session.access_token;
+      recencyScope = generationOwner;
+      if (__DEV__) readinessLogger.debug(String('[AIOutfitmaker] edge payload:'), [{
+        effectiveSource,
+        wardrobeState: (wardrobeItems || []).length,
+        owned: (wardrobeItems || []).filter((i: any) => i.isWardrobe !== false).length,
+        liveShopMapped: (liveShopMapped || []).length,
+        payloadItems: (payloadItems || []).length,
+        weather: resolvedWeather,
+        hasSession: !!sess?.session,
+        useProvidedWardrobeOnly: effectiveSource === 'shop',
+      }]);
+
       if (effectiveSource !== 'shop' && (payloadItems || []).length === 0) {
         if (isMounted.current) {
           setError(t('outfitMaker.noOutfitsError', { defaultValue: 'No clothing items found in your wardrobe. Add items first!' }));
@@ -2611,13 +2635,15 @@ const AIOutfitGenerator = () => {
         return;
       }
 
-      const scope = rotationScope(recencyScope, effectiveSource, styleToUse, occasionToUse || 'Any');
       const requestId = generationRequestId();
       displayedScope = scope;
       displayedRequestId = requestId;
+      if (!rotationOutcome.ok) {
+        throw rotationOutcome.err;
+      }
       // Hoisted for the catch-block fallback below: the closest-match
       // alternative must also prefer looks unlike recently shown ones.
-      fallbackHistory = await getRotationHistory(scope);
+      fallbackHistory = rotationOutcome.history;
       const history = fallbackHistory;
       const rotation = displayedRotation(history, baseItemId);
       if (__DEV__) void 0;
@@ -3222,7 +3248,7 @@ const AIOutfitGenerator = () => {
         setOutfits([]);
         setLoading(false);
         setError(t(err.translationKey));
-        navigation.navigate('Paywall');
+        navigation.navigate('Paywall', { triggerFeature: 'aiOutfits', reason: 'quota_reached' });
         return;
       }
       const noMatch = err instanceof OutfitGenerationFailure
@@ -3652,6 +3678,15 @@ const AIOutfitGenerator = () => {
                 color={isSaved ? '#FFFFFF' : '#111111'}
               />
             </TouchableOpacity>
+
+            <WearLogButton
+              variant="compact"
+              testID={`stylistWearLog-${index}`}
+              itemIds={outfit.items.map((item) => String(item.id || '')).filter(Boolean)}
+              outfitId={outfit.id}
+              occasion={outfit.stylingOccasion || selectedOccasion}
+              weather={outfit.weather ? { temp: outfit.weather.temp, condition: outfit.weather.condition } : undefined}
+            />
           </View>
         </View>
       );

@@ -4,7 +4,27 @@ import en from '../../i18n/locales/en.json';
 import { stylingExplanationKeys } from '../domain/stylingExplanation';
 import type { GarmentEvidence } from '../domain/garmentDescriptor';
 import type { StylingContext } from '../domain/stylingContext';
-import { normalizeEditorialTitle } from '../utils/outfitResultsLogic';
+
+const EDITORIAL_TITLE_REWRITES: Record<string, string> = {
+  'Чистые комплекты': 'Лаконичный комплект',
+  'Мягкие комплекты': 'Мягкий комплект',
+  'Фактурные комплекты': 'Фактурный комплект',
+};
+
+/** Normalize legacy Russian separates titles while preserving all other titles. */
+export function normalizeEditorialTitle(title: string): string {
+  if (typeof title !== 'string') return '';
+  const trimmed = title.trim();
+  if (EDITORIAL_TITLE_REWRITES[trimmed]) {
+    return EDITORIAL_TITLE_REWRITES[trimmed];
+  }
+  for (const [legacy, replacement] of Object.entries(EDITORIAL_TITLE_REWRITES)) {
+    if (trimmed.startsWith(`${legacy} · `)) {
+      return `${replacement}${trimmed.slice(legacy.length)}`;
+    }
+  }
+  return title;
+}
 
 function translate(key: string, values: Record<string, string> = {}): string {
   const fallback =

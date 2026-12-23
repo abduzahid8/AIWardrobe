@@ -70,13 +70,10 @@ export type RootStackParamList = {
     // Main (tab container)
     Main: NavigatorScreenParams<TabParamList>;
     StyleQuiz: undefined;
-    Paywall: undefined;
-    TrialExpired: undefined;
-    PromoCode: undefined;
+    Paywall: { triggerFeature?: import('../store/subscriptionStore').FeatureKey; reason?: 'trial_expired' | 'quota_reached' | 'upgrade' } | undefined;
 
     // Wardrobe & Scanning
     ScanWardrobe: undefined;
-    ReviewScan: { items: ScannedItem[] };
     WardrobeVideo: { videoUri?: string; imageUri?: string; durationMs?: number };
     Camera: { initialMode?: 'photo' | 'video' } | undefined;
     ClothingDetailEditor: { scanReviewId?: string; scanReviewItemId?: string; imageUri?: string; detectedType?: string; detectedColor?: string; detectedItem?: any; detectedStyle?: string; detectedMaterial?: string; aiConfidence?: number; detectedDescription?: string; existingItem?: any };
@@ -91,8 +88,6 @@ export type RootStackParamList = {
         /** Optional preview of the anchor item shown immediately while the AI loads. */
         baseItem?: { id: string; imageUrl?: string; name?: string; type?: string; macroCategory?: string; color?: string };
     } | undefined;
-    OutfitInspo: undefined;
-    CreateAvatar: undefined;
     MannequinTryOn: {
         initialItems?: MannequinTryOnInputItem[];
         initialGarments?: GarmentTryOnInput[];
@@ -108,7 +103,6 @@ export type RootStackParamList = {
     PrivacyPolicy: undefined;
     TermsOfService: undefined;
     AdminPanel: undefined;
-    Guide: undefined;
     /** Body-fit profile (Month 1 of body-fit plan). Editable in Profile tab. */
     BodyProfile: undefined;
     PurchaseIntelligence: {candidate?:import('../src/types/shop').ShopCatalogItem;candidateId?:string;input?:string;inputRevision?:number;intent?:'check'|'find'|'complete'|'budget'|'save'|'upgrade';outfitIds?:string[]} | undefined;

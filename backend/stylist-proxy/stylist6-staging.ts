@@ -1,13 +1,12 @@
 /**
- * ISOLATED Stylist 6 staging Edge function. Does NOT replace production
+ * ISOLATED Stylist 6 Edge gateway. Does NOT replace production
  * generate-outfits and does NOT touch the Stylist 5 staging proxy.
  *
- * Uses a pinned, single-deployment Vercel Preview URL serving the isolated
+ * Uses the Production Vercel Fluid Compute origin serving the isolated
  * `stylist6-generate-outfits` route (truthful `stylist-6-*` versions only).
- * The proxy signs each request with the STYLIST 6 STAGING shared HMAC
- * (function secret STYLIST6_NODE_SHARED_SECRET, a staging-only value that
- * matches the Preview branch env — never a production secret) and forwards
- * the original verified user JWT untouched.
+ * The proxy signs each request with the STYLIST 6 shared HMAC
+ * (function secret STYLIST6_NODE_SHARED_SECRET) and forwards the original
+ * verified user JWT untouched.
  *
  * Quota is enforced exactly once inside the compute route
  * (consume_edge_quota on the production outfit-generation bucket); this
@@ -15,25 +14,28 @@
  *
  * DEPLOY (owner action, isolated function only):
  *   supabase functions deploy aiw-stylist6-node-staging --project-ref sxzdnsondpdofvupohhd
- *   supabase secrets set STYLIST6_NODE_SHARED_SECRET='<staging-only-64-hex>' \
+ *   supabase secrets set STYLIST6_NODE_SHARED_SECRET='<64-hex>' \
  *     STYLIST_VERCEL_BYPASS_SECRET='<protection-bypass>' --project-ref sxzdnsondpdofvupohhd
  */
 import { signStylistTransport, STYLIST_TRANSPORT_MAX_BODY_BYTES } from '../stylist-node/transport/signature.mjs';
 
-// Pinned Stylist 6 Fluid Compute staging deployment (branch save_generated_clothing_images / main).
-// Active READY Compute Preview kw3jbokmp (dpl_3RLBb6H23BLwcdZjCvKrADc5EV65; targeting sxzdnsondpdofvupohhd; maxDuration: 300; computeConfigured: true; Issue #1 progressive best-match fallback + timeout & anchor hardening).
-// Previous rollback targets: m034nbg0q (dpl_HFEE8qwPkQ69Z18DbYnCNn1boSxA), gv1sx1dcv (dpl_NGKnHotVgXPszPM9hK8hdanTJxie), jn8zjd24i, 9gwqkmv1c (dpl_Csnzst8PsgKbG9N1JTfyU6ERBYA5; commit 7155977a), 5c925fhk2 (commit 822fd095), gibkm7rl5 (commit 3b2779d2), Render canary (stylist6-render-staging.ts).
+// Production Stylist 6 Fluid Compute deployment (aiwardrobe-stylist-compute Production origin;
+// targeting sxzdnsondpdofvupohhd; maxDuration: 300; computeConfigured: true).
 // Runs Phase 11-13 Autonomous Visual Stylist (Act 1 Showroom + Act 2 Portfolio Editor +
 // Parallel Visual Swaps) with 75s default compute budget and zero Render sleep cold starts.
-// Production Stylist 5 remains untouched.
-// Keep the JWT + HMAC transport and quotas unchanged; no production routing.
-// Fail-closed idempotency + RLS migration included.
-// Repoint ONLY to another verified Stylist 6 staging Preview, never to production.
-const DEFAULT_NODE_ORIGIN = 'https://aiwardrobe-stylist-compute-kw3jbokmp-abduzahid8s-projects.vercel.app';
+// Production Stylist 5 (generate-outfits) remains untouched as emergency rollback.
+// Keep the JWT + HMAC transport, fail-closed idempotency, RLS migration, and quotas unchanged.
+// Any stale STYLIST6_NODE_ORIGIN secret still pointing at a superseded Preview deployment
+// auto-upgrades to DEFAULT_NODE_ORIGIN.
+const DEFAULT_NODE_ORIGIN = 'https://aiwardrobe-stylist-compute.vercel.app';
 const SUPERSEDED_ORIGINS = new Set([
-  'https://aiwardrobe-stylist-compute-jn8zjd24i-abduzahid8s-projects.vercel.app',
-  'https://aiwardrobe-stylist-compute-gv1sx1dcv-abduzahid8s-projects.vercel.app',
+  'https://aiwardrobe-stylist-compute-kw3jbokmp-abduzahid8s-projects.vercel.app',
+  'https://aiwardrobe-stylist-compute-n9cxp6xrw-abduzahid8s-projects.vercel.app',
+  'https://aiwardrobe-stylist-compute-42hiupy69-abduzahid8s-projects.vercel.app',
+  'https://aiwardrobe-stylist-compute-mv8g9jer1-abduzahid8s-projects.vercel.app',
   'https://aiwardrobe-stylist-compute-m034nbg0q-abduzahid8s-projects.vercel.app',
+  'https://aiwardrobe-stylist-compute-gv1sx1dcv-abduzahid8s-projects.vercel.app',
+  'https://aiwardrobe-stylist-compute-jn8zjd24i-abduzahid8s-projects.vercel.app',
 ]);
 const NODE_ROUTE = '/api/stylist6-generate-outfits';
 const MAX_COMPUTE_RESPONSE_BYTES = 2 * 1024 * 1024;

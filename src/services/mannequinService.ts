@@ -326,11 +326,34 @@ export function clothingItemsToGarmentInputs(
   return result;
 }
 
-type Action = 'resolve' | 'render';
-const paths = {
+type Action = 'resolve' | 'render' | 'start' | 'poll';
+const paths: Record<'resolve' | 'render' | 'start', string> = {
   resolve: '/api/mannequin/resolve',
   render: '/api/tryon/render',
+  start: '/api/tryon/render',
 };
+
+const TRYON_START_TIMEOUT_MS = 30_000;
+const TRYON_POLL_TIMEOUT_MS = 25_000;
+const TRYON_ASYNC_TOTAL_DEADLINE_MS = 180_000;
+const DEFAULT_TRYON_POLL_INTERVAL_MS = 3_000;
+
+interface AsyncTryOnPollResponse extends Partial<MultiGarmentTryOnResult> {
+  status?: 'pending' | 'completed';
+  jobToken?: string;
+  retryAfterMs?: number;
+}
+
+function clampPollDelayMs(retryAfterMs: unknown): number {
+  if (typeof retryAfterMs === 'number' && Number.isFinite(retryAfterMs)) {
+    return Math.min(10_000, Math.max(500, Math.round(retryAfterMs)));
+  }
+  return DEFAULT_TRYON_POLL_INTERVAL_MS;
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 async function currentOwner() {
   const id = (await supabase.auth.getSession()).data.session?.user.id;
@@ -338,7 +361,12 @@ async function currentOwner() {
   return id;
 }
 
-async function post<T>(action: Action, payload: Record<string, unknown>, owner?: string): Promise<T> {
+async function post<T>(
+  action: Action,
+  payload: Record<string, unknown>,
+  owner?: string,
+  timeoutOverrideMs?: number
+): Promise<T> {
   const session = (await supabase.auth.getSession()).data.session;
   if (owner && owner !== session?.user.id)
     throw new MannequinServiceError('Account changed.', 401, 'account_changed');
@@ -347,8 +375,7 @@ async function post<T>(action: Action, payload: Record<string, unknown>, owner?:
     Authorization: 'Bearer ' + session.access_token,
     'Content-Type': 'application/json',
   };
-  if (action === 'render') headers['Idempotency-Key'] = String(payload.requestId);
-  const timeout = { resolve: 15000, render: 935000 }[action];
+  if (action === 'render' || action === 'start') headers['Idempotency-Key'] = String(payload.requestId);
   const express = normalizeBaseUrl(Config.api.url);
   const edge = normalizeBaseUrl(Config.supabase.url);
   const worker = normalizeBaseUrl(Config.api.tryonWorkerUrl);
@@ -356,14 +383,30 @@ async function post<T>(action: Action, payload: Record<string, unknown>, owner?:
   const isLocalExpress = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(express);
   // A timed-out POST might already have allocated GPU time. Only missing routes
   // can fail over. Both transports carry the same idempotency key.
-  const direct =
-    action === 'resolve' && worker ? worker + '/v1/mannequin/resolve' : express && express + paths[action];
-  const targets =
-    action === 'render' && !isLocalExpress && edgeEndpoint
-      ? [edgeEndpoint, ...(direct ? [direct] : [])]
-      : [...(direct ? [direct] : []), ...(edgeEndpoint ? [edgeEndpoint] : [])];
+  let targets: string[];
+  if (action === 'poll') {
+    targets = edgeEndpoint ? [edgeEndpoint] : [];
+  } else {
+    const direct =
+      action === 'resolve' && worker ? worker + '/v1/mannequin/resolve' : express && express + paths[action];
+    targets =
+      (action === 'render' || action === 'start') && !isLocalExpress && edgeEndpoint
+        ? [edgeEndpoint, ...(direct ? [direct] : [])]
+        : [...(direct ? [direct] : []), ...(edgeEndpoint ? [edgeEndpoint] : [])];
+  }
   for (const [index, endpoint] of targets.entries()) {
     const isEdge = endpoint === edgeEndpoint;
+    const timeout =
+      timeoutOverrideMs ??
+      (action === 'resolve'
+        ? 15000
+        : action === 'poll'
+          ? TRYON_POLL_TIMEOUT_MS
+          : action === 'start'
+            ? isEdge
+              ? TRYON_START_TIMEOUT_MS
+              : 935000
+            : 935000);
     try {
       const res = await axios.post<T>(endpoint, isEdge ? { action, ...payload } : payload, {
         headers: isEdge ? buildEdgeHeaders(headers) : headers,
@@ -545,20 +588,75 @@ export async function renderMultiGarmentOutfit(input: MultiGarmentTryOnRequest) 
     })
   );
   if (!garments.length) throw new MannequinServiceError('Choose a garment.', 400);
-  const result = await post<MultiGarmentTryOnResult>(
-    'render',
-    {
-      requestId: randomUUID(),
-      mannequinBucketId,
-      photoProcessingConsent: true,
-      garments,
-      numTimesteps: input.numTimesteps ?? 4,
-      ...(input.angle ? { angle: input.angle } : {}),
-      ...(input.fitIntent ? { fitIntent: input.fitIntent } : {}),
-      ...(input.tuckPolicy ? { tuckPolicy: input.tuckPolicy } : {}),
-    },
-    owner
-  );
+  const renderPayload: Record<string, unknown> = {
+    requestId: randomUUID(),
+    mannequinBucketId,
+    photoProcessingConsent: true,
+    garments,
+    numTimesteps: input.numTimesteps ?? 4,
+    ...(input.angle ? { angle: input.angle } : {}),
+    ...(input.fitIntent ? { fitIntent: input.fitIntent } : {}),
+    ...(input.tuckPolicy ? { tuckPolicy: input.tuckPolicy } : {}),
+  };
+
+  let result: MultiGarmentTryOnResult;
+  try {
+    const startRes = await post<AsyncTryOnPollResponse>('start', renderPayload, owner);
+    if (startRes?.status === 'pending' && typeof startRes.jobToken === 'string' && startRes.jobToken) {
+      const pollStartedAt = Date.now();
+      let currentToken = startRes.jobToken;
+      let retryAfterMs = clampPollDelayMs(startRes.retryAfterMs);
+      let completed: AsyncTryOnPollResponse | null = null;
+      while (!completed) {
+        const remainingBeforeSleep = TRYON_ASYNC_TOTAL_DEADLINE_MS - (Date.now() - pollStartedAt);
+        if (remainingBeforeSleep <= 0) {
+          throw new MannequinServiceError(
+            'The request timed out. Please check again later.',
+            504,
+            'timeout'
+          );
+        }
+        await sleepMs(Math.min(retryAfterMs, remainingBeforeSleep));
+        const remainingForPoll = TRYON_ASYNC_TOTAL_DEADLINE_MS - (Date.now() - pollStartedAt);
+        if (remainingForPoll <= 0) {
+          throw new MannequinServiceError(
+            'The request timed out. Please check again later.',
+            504,
+            'timeout'
+          );
+        }
+        const pollRes = await post<AsyncTryOnPollResponse>(
+          'poll',
+          { jobToken: currentToken },
+          owner,
+          Math.min(TRYON_POLL_TIMEOUT_MS, remainingForPoll)
+        );
+        if (pollRes?.status === 'pending') {
+          if (typeof pollRes.jobToken === 'string' && pollRes.jobToken) {
+            currentToken = pollRes.jobToken;
+          }
+          retryAfterMs = clampPollDelayMs(pollRes.retryAfterMs);
+          continue;
+        }
+        completed = pollRes;
+      }
+      result = completed as MultiGarmentTryOnResult;
+    } else {
+      result = startRes as MultiGarmentTryOnResult;
+    }
+  } catch (err) {
+    if (
+      err instanceof MannequinServiceError &&
+      err.status === 400 &&
+      !err.code &&
+      err.message.trim().toLowerCase() === 'invalid action'
+    ) {
+      result = await post<MultiGarmentTryOnResult>('render', renderPayload, owner);
+    } else {
+      throw err;
+    }
+  }
+
   const resultUrl = result?.resultUrl || result?.resultImage;
   if (!result?.success || typeof resultUrl !== 'string' || !isTryOnResult(resultUrl, mannequinBucketId)) {
     throw new MannequinServiceError('Invalid try-on result.', 502);

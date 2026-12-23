@@ -7,10 +7,8 @@ const fs = require('node:fs'),
 const paid = [
   'ai-chat',
   'ai-process',
-  'analyze-outfit',
   'create-trip-plan',
   'generate-outfits',
-  'try-on',
 ];
 test.each(paid)('%s cannot opt out of shared paid-work admission', (endpoint) => {
   const source = fs.readFileSync(

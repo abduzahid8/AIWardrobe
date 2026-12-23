@@ -592,7 +592,7 @@ export default function MannequinTryOnScreen() {
       } catch (e) {
         if (isTryOnLimitError(e)) {
           setError('');
-          nav.navigate('Paywall');
+          nav.navigate('Paywall', { triggerFeature: 'tryOns', reason: 'quota_reached' });
           return;
         }
         setError(tryOnMessage(e, t));
@@ -634,7 +634,7 @@ export default function MannequinTryOnScreen() {
       } catch (e) {
         if (isTryOnLimitError(e)) {
           setError('');
-          nav.navigate('Paywall');
+          nav.navigate('Paywall', { triggerFeature: 'tryOns', reason: 'quota_reached' });
           return;
         }
         setError(tryOnMessage(e, t));

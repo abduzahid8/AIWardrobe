@@ -1,13 +1,13 @@
-import { OutfitGenerationFailure } from './outfitGenerationFailure';
+import { OutfitGenerationFailure } from './outfitGenerationFailure.ts';
 import {
   normalizeStylistLanguage,
   type StylingPresentation,
   type StylingBodyProfile,
   type StylingAppearanceProfile,
   type OwnedWardrobeSummary,
-} from '../domain/stylingContext';
-import { budgetFxContext, validateBudgetFxSnapshot } from '../domain/budgetFx';
-import type { ParsedBudget } from '../utils/outfitBudget';
+} from '../domain/stylingContext.ts';
+import { budgetFxContext, validateBudgetFxSnapshot } from '../domain/budgetFx.ts';
+import type { ParsedBudget } from '../utils/outfitBudget.ts';
 
 /**
  * Development-only Stylist 6 path for the iOS simulator.

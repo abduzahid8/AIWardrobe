@@ -71,6 +71,13 @@ export const HOST_ALLOWLIST = new Set([
   'www.johnstonmurphy.com',
   'imagena1.lacoste.com',
   'pub-3193c5f006904d36bbc20db7b8cc8a8b.r2.dev',
+  // Verified reachable with neutral no-redirect GET (HTTP 200 + valid JPEG/WebP magic) on 2026-12-23:
+  'www.barbour.com',
+  'admin.etln.uz',
+  'assets.armani.com',
+  'brooksbrothers.bynder.com',
+  'www.rlmedia.io',
+  'image.uniqlo.com',
 ]);
 
 // First-party storage: the project's own Supabase Storage host holds user

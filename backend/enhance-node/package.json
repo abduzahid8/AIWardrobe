@@ -7,7 +7,7 @@
     "node": "22.x"
   },
   "scripts": {
-    "build": "node scripts/prune-onnx-binaries.mjs",
+    "build": "node scripts/prune-onnx-binaries.mjs && node scripts/prebake-models.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "node --test test/*.test.mjs"
   },

@@ -14,5 +14,6 @@ export {
   projectWardrobeItem,
   fitVisualBytesCloud,
   resolveCloudVisualAsset,
+  clearWarmProductPhotoCacheForTests,
   STYLIST6_CLOUD_VERSION,
 } from '../stylist6/cloud_handler.mjs';

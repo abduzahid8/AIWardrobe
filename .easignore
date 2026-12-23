@@ -177,3 +177,7 @@ wdio.conf.ts
 # CI
 .github/
 ios-backup/
+
+# Unshipped local marketing / reference media (never bundled in app)
+brand_photos/
+AIWardrobe-Final-30s.mp4

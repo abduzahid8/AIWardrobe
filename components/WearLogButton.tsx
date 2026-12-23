@@ -5,7 +5,7 @@
  * Logs the wear, increments streak, and provides haptic feedback.
  */
 
-import React, { useState, useCallback } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { TouchableOpacity, StyleSheet, View, ActivityIndicator } from 'react-native'
 import { ScaledText } from './ui/ScaledText';
 import { Ionicons } from '@expo/vector-icons';
@@ -30,6 +30,8 @@ interface WearLogButtonProps {
     occasion?: Occasion | string;
     weather?: { temp: number; condition: string };
     variant?: 'full' | 'compact';
+    disabled?: boolean;
+    testID?: string;
     onLogged?: () => void;
 }
 
@@ -39,6 +41,8 @@ const WearLogButton: React.FC<WearLogButtonProps> = ({
     occasion,
     weather,
     variant = 'full',
+    disabled = false,
+    testID,
     onLogged,
 }) => {
     const { t } = useTranslation();
@@ -49,8 +53,12 @@ const WearLogButton: React.FC<WearLogButtonProps> = ({
     const logWear = useWardrobeStore((state) => state.logWear);
     const streak = useWardrobeStore((state) => state.streak);
 
+    useEffect(() => {
+        setIsLogged(false);
+    }, [outfitId]);
+
     const handlePress = useCallback(() => {
-        if (isLogged || isLogging) return;
+        if (disabled || isLogged || isLogging) return;
 
         setIsLogging(true);
 
@@ -70,7 +78,7 @@ const WearLogButton: React.FC<WearLogButtonProps> = ({
         setIsLogging(false);
         setIsLogged(true);
         onLogged?.();
-    }, [itemIds, occasion, weather, isLogged, isLogging, logWear, onLogged, scale]);
+    }, [disabled, itemIds, occasion, weather, isLogged, isLogging, logWear, onLogged, scale]);
 
     const animatedStyle = useAnimatedStyle(() => ({
         transform: [{ scale: scale.value }],
@@ -80,15 +88,27 @@ const WearLogButton: React.FC<WearLogButtonProps> = ({
         return (
             <Animated.View style={animatedStyle}>
                 <TouchableOpacity
-                    style={[styles.compactButton, isLogged && styles.loggedButton]}
+                    testID={testID}
+                    style={[
+                        styles.compactButton,
+                        isLogged && styles.loggedButton,
+                        disabled && !isLogged && styles.disabledButton,
+                    ]}
                     onPress={handlePress}
-                    disabled={isLogged}
+                    disabled={disabled || isLogged}
                     activeOpacity={0.7}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                        isLogged
+                            ? t('wearLog.logged', { streak: Math.max(1, streak) })
+                            : t('wearLog.wearingToday')
+                    }
+                    accessibilityState={{ selected: isLogged, disabled: disabled || isLogged }}
                 >
                     <Ionicons
                         name={isLogged ? 'checkmark-circle' : 'shirt-outline'}
                         size={20}
-                        color={isLogged ? '#FFF' : colors.text.primary}
+                        color={isLogged ? '#FFF' : disabled ? colors.text.tertiary : colors.text.primary}
                     />
                 </TouchableOpacity>
             </Animated.View>
@@ -98,10 +118,18 @@ const WearLogButton: React.FC<WearLogButtonProps> = ({
     return (
         <Animated.View style={animatedStyle}>
             <TouchableOpacity
-                style={[styles.fullButton, isLogged && styles.loggedButton]}
+                testID={testID}
+                style={[styles.fullButton, isLogged && styles.loggedButton, disabled && !isLogged && styles.disabledButton]}
                 onPress={handlePress}
-                disabled={isLogged}
+                disabled={disabled || isLogged}
                 activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel={
+                    isLogged
+                        ? t('wearLog.logged', { streak: streak + 1 })
+                        : t('wearLog.wearingToday')
+                }
+                accessibilityState={{ selected: isLogged, disabled: disabled || isLogged }}
             >
                 {isLogging ? (
                     <ActivityIndicator size="small" color="#FFF" />
@@ -150,6 +178,9 @@ const styles = StyleSheet.create({
     loggedButton: {
         backgroundColor: '#22C55E',
         borderColor: '#22C55E',
+    },
+    disabledButton: {
+        opacity: 0.45,
     },
     buttonText: {
         ...typography.scale.labelLarge,

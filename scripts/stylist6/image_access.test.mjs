@@ -67,3 +67,17 @@ test('isInferenceAuthorized allows configured Cloudflare R2 host', () => {
   assert.equal(isInferenceAuthorized('https://pub-3193c5f006904d36bbc20db7b8cc8a8b.r2.dev/products/shoe.jpg'), true);
   assert.equal(isInferenceAuthorized('http://pub-3193c5f006904d36bbc20db7b8cc8a8b.r2.dev/products/shoe.jpg'), false);
 });
+
+test('HOST_ALLOWLIST includes verified active catalog hosts including www.barbour.com', () => {
+  for (const host of [
+    'www.barbour.com',
+    'admin.etln.uz',
+    'assets.armani.com',
+    'brooksbrothers.bynder.com',
+    'www.rlmedia.io',
+    'image.uniqlo.com',
+  ]) {
+    assert.ok(HOST_ALLOWLIST.has(host), `${host} must be allowlisted`);
+    assert.equal(isInferenceAuthorized(`https://${host}/item.jpg`), true);
+  }
+});

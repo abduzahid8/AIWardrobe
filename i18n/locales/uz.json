@@ -352,7 +352,12 @@
       "sunny": "Quyoshli",
       "snow": "Qor",
       "wind": "Shamol"
-    }
+    },
+    "postSaveTitle": "Shkafingizga qoʻshildi!",
+    "postSaveSubtitle": "Bu kiyim shkafingizdagi boshqa kiyimlar bilan qanday moslashishini koʻrasizmi?",
+    "styleThisPiece": "Shu kiyim bilan obraz tuzish",
+    "addAnotherItem": "Yana kiyim qoʻshish",
+    "backToCloset": "Shkafga qaytish"
   },
   "weather": {
     "unavailable": "Ob-havo ma'lumotlari mavjud emas",
@@ -409,7 +414,8 @@
     "selectItemsToLog": "Yozish uchun narsalarni tanlang",
     "iWoreThisToday": "Men bugun buni kiydim",
     "logItems": "{{count}} ta narsani yozish",
-    "wearingToday": "Wearing today"
+    "wearingToday": "Wearing today",
+    "logged": "Belgilandi! {{streak}} kunlik seriya"
   },
   "network": {
     "noInternetConnection": "Internet aloqasi yo'q"
@@ -1318,7 +1324,28 @@
     "proFeature6": "Ustuvor AI model · reklamasiz",
     "proFeature7": "Erta kirish va ustuvor qo'llab-quvvatlash",
     "purchasePending": "Xarid hali ham ko'rib chiqilmoqda",
-    "purchasePendingBody": "App Store bu xaridni hali tasdiqlamadi. Agar App Store so'rovi ochiq bo'lsa, uni yakunlang yoki bekor qiling. So'ng qayta xarid qilishdan oldin xaridlarni tiklashni tekshiring."
+    "purchasePendingBody": "App Store bu xaridni hali tasdiqlamadi. Agar App Store so'rovi ochiq bo'lsa, uni yakunlang yoki bekor qiling. So'ng qayta xarid qilishdan oldin xaridlarni tiklashni tekshiring.",
+    "continueFree": "Bepul davom etish",
+    "closeHint": "Obuna oynasini yopib, bepul versiyada davom etish",
+    "proRequiredForTryOn": "Pro cheksiz AI kiyib koʻrishni oʻz ichiga oladi (Lite rejasiga kirmaydi).",
+    "postTrialBannerTitle": "7 kunlik bepul sinov davringiz tugadi",
+    "postTrialBannerBody": "Bepul rejada AI obraz yaratish yopiq (kuniga 0). Sizda hali ham Bosh sahifada kuniga 3 svayp, 5 skanerlash va 20 tagacha kiyim saqlash qoladi. Cheksiz AI obrazlar uchun Lite yoki Pro ga oʻting.",
+    "contextTryOnsTitle": "Har bir obrazni manekenda kiyib koʻring.",
+    "contextTryOnsSubtitle": "AI manekenda kiyib koʻrish Pro va Yillik Pro ga kiradi — kiyish yoki xarid qilishdan oldin koʻring.",
+    "contextAiOutfitsTitle": "Cheksiz AI obrazlarni oching.",
+    "contextAiOutfitsSubtitle": "Lite yoki Pro bilan istalgan vaqtda shkafingiz yoki doʻkon katalogidan ob-havoga mos obrazlar yarating.",
+    "contextHomeSwipesTitle": "Bugungi 3 ta bepul svaypingiz tugadi.",
+    "contextHomeSwipesSubtitle": "Cheksiz kundalik obrazlar va shaxsiy tavsiyalar uchun Lite yoki Pro ga oʻting.",
+    "contextWardrobeItemsTitle": "Bepul shkaf limiti toʻldi.",
+    "contextWardrobeItemsSubtitle": "Bepul rejada 20 ta buyum mavjud. Lite (100 buyum) yoki Pro (cheksiz shkaf) ga oʻting.",
+    "contextWardrobeScansTitle": "Kunlik skanerlash limiti tugadi.",
+    "contextWardrobeScansSubtitle": "Shkafingizni raqamlashtirishda davom etish uchun Lite (kuniga 30) yoki Pro (cheksiz) ga oʻting.",
+    "contextTripPlannerTitle": "AI Sayohat rejalashtiruvchi bilan aqlli tayyorlaning.",
+    "contextTripPlannerSubtitle": "Pro bilan safar ob-havosiga mos koʻp kunlik kapsulalar tuzing.",
+    "contextFullCalendarTitle": "Toʻliq taqvim bilan har kunni rejalashtiring.",
+    "contextFullCalendarSubtitle": "Lite yoki Pro bilan obrazlarni oldindan rejalashtiring va kiyish tarixini kuzating.",
+    "contextPriorityModelTitle": "Ustuvor AI Stilistga oʻting.",
+    "contextPriorityModelSubtitle": "Pro da tezroq javoblar, eng aniq uslub tavsiyalari va reklamasiz tajriba."
   },
   "featureLock": {
     "feature": "FUNKSIYA",
@@ -2038,7 +2065,16 @@
     "identifyingType": "Kiyim turini aniqlash...",
     "backgroundRemoved": "Fon o'chirildi. Tafsilotlarni ko'ring...",
     "analyzingClothing": "AI kiyimingizni tahlil qilmoqda...",
-    "galleryPermissionNeeded": "Surat tanlash uchun galereyaga ruxsat kerak."
+    "galleryPermissionNeeded": "Surat tanlash uchun galereyaga ruxsat kerak.",
+    "addSheetSubtitle": "Video bir vaqtda bir nechta kiyimni aniqlaydi — shkafni toʻldirishning eng tez usuli.",
+    "recommendedBadge": "ENG TEZ",
+    "recordClosetVideo": "Shkaf videosini yozish",
+    "recordClosetVideoSub": "Ilmoqlar boʻylab kamera yuriting — AI bir skanerlashda bir nechta kiyimni topadi",
+    "uploadClosetVideo": "Shkaf videosini yuklash",
+    "uploadClosetVideoSub": "Kutubxonangizdan qisqa shkaf videosini tanlang",
+    "takePhotoSub": "Bitta kiyimni kamera bilan suratga oling",
+    "choosePhotoLibrary": "Kutubxonadan foto tanlash",
+    "choosePhotoLibrarySub": "Qurilmangizdan bitta kiyim fotosuratini tanlang"
   },
   "outfitInspo": {
     "title": "Kiyim Ilhomlanish",
@@ -2227,7 +2263,11 @@
     "recordVideo": "Garderob videosini yozish",
     "recordVideoDesc": "Kiyimlar bo‘ylab sekin kamera yuriting (15–60 soniya)",
     "cancel": "Bekor qilish",
-    "savingProgress": "Saqlanmoqda {{done}} / {{total}}…"
+    "savingProgress": "Saqlanmoqda {{done}} / {{total}}…",
+    "postSaveTitle": "Shkafingizga saqlandi!",
+    "postSaveSubtitle": "{{count}} ta kiyim qoʻshildi. Yangi kiyimingiz bilan hoziroq toʻliq obraz yarating.",
+    "styleThisPiece": "Shu kiyim bilan obraz tuzish",
+    "scanAnotherVideo": "Yana video skanerlash"
   },
   "wardrobeAnalytics": {
     "featureName": "Shkaf tahlili",

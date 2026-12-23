@@ -2,14 +2,14 @@
   "expo": {
     "name": "AIWardrobe",
     "slug": "wardrobe-app",
-    "version": "4.1",
+    "version": "4.2",
     "assetBundlePatterns": [
       "assets/icon.png",
       "assets/splash-icon.png",
       "assets/adaptive-icon.png",
       "assets/favicon.png",
       "assets/images/mannequin_front.jpg",
-      "assets/images/basic_outfit_1.png",
+      "assets/images/basic_outfit_1.webp",
       "assets/images/basic_brown_loafers.png",
       "assets/images/basic_brown_pants.png",
       "assets/images/basic_white_tshirt.png",
@@ -30,7 +30,7 @@
     },
     "scheme": "com.aiwardrobe",
     "ios": {
-      "buildNumber": "74",
+      "buildNumber": "75",
       "supportsTablet": true,
       "bundleIdentifier": "com.aiwardrobe",
       "infoPlist": {

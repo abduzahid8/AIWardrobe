@@ -352,7 +352,12 @@
       "snow": "Snow",
       "wind": "Wind"
     },
-    "freePlanLimit": "Free plan limits wardrobe to {{limit}} items. Upgrade to Pro for unlimited wardrobe."
+    "freePlanLimit": "Free plan limits wardrobe to {{limit}} items. Upgrade to Pro for unlimited wardrobe.",
+    "postSaveTitle": "Added to your closet!",
+    "postSaveSubtitle": "Ready to see how this piece styles with your wardrobe?",
+    "styleThisPiece": "Style this piece now",
+    "addAnotherItem": "Add another item",
+    "backToCloset": "Back to Closet"
   },
   "weather": {
     "unavailable": "Weather unavailable",
@@ -409,7 +414,8 @@
     "iWoreThisToday": "I wore this today",
     "logItems": "Log {{count}} item{{plural}}",
     "dayStreak": "{{count}} day streak",
-    "wearingToday": "Wearing today"
+    "wearingToday": "Wearing today",
+    "logged": "Logged! {{streak}} day streak"
   },
   "network": {
     "noInternetConnection": "No Internet Connection"
@@ -1303,7 +1309,28 @@
     "proFeature6": "Priority AI model · no ads",
     "proFeature7": "Early access & priority support",
     "purchasePending": "Purchase still in progress",
-    "purchasePendingBody": "The App Store has not confirmed this purchase yet. If its prompt is still open, finish or cancel it. Then check Restore Purchases before trying to buy again."
+    "purchasePendingBody": "The App Store has not confirmed this purchase yet. If its prompt is still open, finish or cancel it. Then check Restore Purchases before trying to buy again.",
+    "continueFree": "Continue with Free",
+    "closeHint": "Dismiss paywall and continue with the free version",
+    "proRequiredForTryOn": "Pro includes unlimited AI Try-On (not included in Lite).",
+    "postTrialBannerTitle": "Your 7-day free trial has ended",
+    "postTrialBannerBody": "On the Free plan, AI Outfit creation is locked (0/day). You still keep 3 daily Home swipes, 5 wardrobe scans/day, and up to 20 closet items. Upgrade to Lite or Pro to unlock unlimited AI Outfits.",
+    "contextTryOnsTitle": "Try every look on your mannequin.",
+    "contextTryOnsSubtitle": "AI Mannequin Try-On is included in Pro & Pro Yearly — see fit and drape before you wear or buy.",
+    "contextAiOutfitsTitle": "Unlock unlimited AI Outfits.",
+    "contextAiOutfitsSubtitle": "Generate weather-ready looks from your closet or shop catalog anytime with Lite or Pro.",
+    "contextHomeSwipesTitle": "You’ve used today’s 3 free swipes.",
+    "contextHomeSwipesSubtitle": "Upgrade to Lite or Pro for unlimited daily outfit swipes and personalized recommendations.",
+    "contextWardrobeItemsTitle": "Your free closet is full.",
+    "contextWardrobeItemsSubtitle": "Free holds 20 items. Upgrade to Lite (100 items) or Pro (unlimited wardrobe).",
+    "contextWardrobeScansTitle": "Daily scan limit reached.",
+    "contextWardrobeScansSubtitle": "Upgrade to Lite (30 scans/day) or Pro (unlimited scans) to keep digitizing your closet.",
+    "contextTripPlannerTitle": "Pack smarter with AI Trip Planner.",
+    "contextTripPlannerSubtitle": "Build multi-day travel capsules for your destination’s weather with Pro.",
+    "contextFullCalendarTitle": "Plan every day with Full Calendar.",
+    "contextFullCalendarSubtitle": "Schedule outfits ahead and track wear history with Lite or Pro.",
+    "contextPriorityModelTitle": "Upgrade to our Priority AI Stylist.",
+    "contextPriorityModelSubtitle": "Faster responses, highest-accuracy styling, and ad-free experience in Pro."
   },
   "featureLock": {
     "feature": "FEATURE",
@@ -2042,7 +2069,16 @@
     "backgroundRemoved": "Background removed. Review details...",
     "analyzingClothing": "AI is analyzing your clothing...",
     "failedDeleteItem": "Failed to delete item. It has been restored to your wardrobe.",
-    "galleryPermissionNeeded": "Photo library permission is needed to select photos."
+    "galleryPermissionNeeded": "Photo library permission is needed to select photos.",
+    "addSheetSubtitle": "Video scans multiple pieces at once — fastest way to fill your closet.",
+    "recommendedBadge": "FASTEST",
+    "recordClosetVideo": "Record Closet Video",
+    "recordClosetVideoSub": "Pan across your hangers — AI detects multiple pieces in one scan",
+    "uploadClosetVideo": "Upload Closet Video",
+    "uploadClosetVideoSub": "Pick a short closet clip from your library",
+    "takePhotoSub": "Snap a single item with your camera",
+    "choosePhotoLibrary": "Choose Photo from Library",
+    "choosePhotoLibrarySub": "Import one clothing photo from your device"
   },
   "outfitInspo": {
     "title": "Outfit Inspiration",
@@ -2231,7 +2267,11 @@
     "recordVideo": "Record Closet Video",
     "recordVideoDesc": "Pan slowly across your rack in 15–60s",
     "cancel": "Cancel",
-    "savingProgress": "Saving {{done}} / {{total}}…"
+    "savingProgress": "Saving {{done}} / {{total}}…",
+    "postSaveTitle": "Saved to your closet!",
+    "postSaveSubtitle": "{{count}} item(s) added. Style your new piece into a complete outfit right away.",
+    "styleThisPiece": "Style this piece now",
+    "scanAnotherVideo": "Scan another video"
   },
   "auth": {
     "signIn": "Sign In",

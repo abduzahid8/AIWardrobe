@@ -101,6 +101,7 @@ export function useSubscriptionGate(): SubscriptionGate {
     const isPremium = useSubscriptionStore((s) => s.isPremium);
     const checkFeatureAccess = useSubscriptionStore((s) => s.checkFeatureAccess);
     const isTrialPending = useSubscriptionStore((s) => s.isTrialPending);
+    const isTrialExpired = useSubscriptionStore((s) => s.isTrialExpired);
 
     const dailyRemaining = useDailyUsageStore((s) => s.getRemaining);
     const dailyUsed = useDailyUsageStore((s) => s.getUsed);
@@ -109,9 +110,17 @@ export function useSubscriptionGate(): SubscriptionGate {
     // Getters are stable functions; subscribe to their data so quota labels update.
     useDailyUsageStore((s) => s.snapshot);
 
-    const openPaywall = useCallback(() => {
-        navigation.navigate('Paywall');
-    }, [navigation]);
+    const openPaywall = useCallback(
+        (feature?: FeatureKey, reason?: 'trial_expired' | 'quota_reached' | 'upgrade') => {
+            if (feature) {
+                const resolvedReason = reason ?? (isTrialExpired ? 'trial_expired' : 'quota_reached');
+                navigation.navigate('Paywall', { triggerFeature: feature, reason: resolvedReason });
+            } else {
+                navigation.navigate('Paywall');
+            }
+        },
+        [navigation, isTrialExpired]
+    );
 
     const canAccess = useCallback(
         (feature: FeatureKey): boolean => {
@@ -138,16 +147,16 @@ export function useSubscriptionGate(): SubscriptionGate {
         (feature: FeatureKey): boolean => {
             if (isTrialPending) return true;
             if (!checkFeatureAccess(feature)) {
-                openPaywall();
+                openPaywall(feature, isTrialExpired ? 'trial_expired' : 'upgrade');
                 return false;
             }
             if (DAILY_QUOTA_FEATURES.includes(feature) && !dailyCanUse(feature)) {
-                openPaywall();
+                openPaywall(feature, 'quota_reached');
                 return false;
             }
             return true;
         },
-        [checkFeatureAccess, dailyCanUse, openPaywall, isTrialPending]
+        [checkFeatureAccess, dailyCanUse, openPaywall, isTrialPending, isTrialExpired]
     );
 
     const consume = useCallback(
@@ -164,7 +173,7 @@ export function useSubscriptionGate(): SubscriptionGate {
             if (options.cancelSignal?.aborted) return false;
             if (isTrialPending && !options.requireServer) return true;
             if (!isTrialPending && !checkFeatureAccess(feature)) {
-                openPaywall();
+                openPaywall(feature, isTrialExpired ? 'trial_expired' : 'upgrade');
                 return false;
             }
             if (DAILY_QUOTA_FEATURES.includes(feature)) {
@@ -173,13 +182,13 @@ export function useSubscriptionGate(): SubscriptionGate {
                 const result = await dailyConsume(feature, 1, options);
                 if (options.cancelSignal?.aborted || revision !== authEvents.getRevision() || day !== new Date().toISOString().slice(0, 10)) return false;
                 if (!result.allowed) {
-                    openPaywall();
+                    openPaywall(feature, 'quota_reached');
                     return false;
                 }
             }
             return true;
         },
-        [checkFeatureAccess, dailyConsume, openPaywall, isTrialPending]
+        [checkFeatureAccess, dailyConsume, openPaywall, isTrialPending, isTrialExpired]
     );
 
     const getRemaining = useCallback(

@@ -38,17 +38,24 @@ export interface DigitizedFrameItem {
   confidence: number;
   bbox: [number, number, number, number];
   cropDataUrl: string;
+  cropSkipped?: boolean;
+  cropFallbackReason?: string;
 }
 
 export interface DigitizeFrameResult {
   frameIndex: number;
   timestampMs?: number;
   items: DigitizedFrameItem[];
+  failed?: boolean;
+  error?: string;
 }
 
 export interface DigitizeFramesBatchResponse {
   success: true;
   frames: DigitizeFrameResult[];
+  partial?: boolean;
+  failedFrames?: number;
+  cropBudgetExceeded?: boolean;
 }
 
 type ProcessingOperation = 'all' | 'classify' | 'studio_photo';
@@ -225,6 +232,10 @@ function normalizeDigitizedItem(raw: any, fallbackImage: string): DigitizedFrame
     confidence,
     bbox: [x, y, w, h],
     cropDataUrl,
+    ...(raw.cropSkipped === true ? { cropSkipped: true } : {}),
+    ...(typeof raw.cropFallbackReason === 'string' && raw.cropFallbackReason.trim()
+      ? { cropFallbackReason: raw.cropFallbackReason.trim() }
+      : {}),
   };
 }
 
@@ -314,7 +325,7 @@ export const ExternalAIService = {
     const dewrinkle = options?.dewrinkle ?? true;
     const backgroundHex = options?.backgroundHex ?? '#FFFFFF';
     const outputFormat = options?.outputFormat ?? 'jpeg';
-    const timeoutMs = options?.timeoutMs ?? 60_000;
+    const timeoutMs = options?.timeoutMs ?? 90_000;
 
     if (__DEV__) readinessLogger.debug(String('[ExternalAI] Starting enhance_photo...'), []);
 
@@ -322,7 +333,6 @@ export const ExternalAIService = {
       const { data, error } = await invokeWithDeadline(
         {
           image: imageBase64,
-          imageBase64,
           operation: 'enhance_photo',
           dewrinkle,
           backgroundHex,
@@ -421,6 +431,8 @@ export const ExternalAIService = {
     if (signal?.aborted) throw createAbortError();
 
     const aggregatedFrames: DigitizeFrameResult[] = [];
+    let totalFailedFrames = 0;
+    let anyCropBudgetExceeded = false;
 
     for (let start = 0; start < frames.length; start += WARDROBE_FRAME_CHUNK_SIZE) {
       if (signal?.aborted) throw createAbortError();
@@ -435,7 +447,7 @@ export const ExternalAIService = {
         body.timestampsMs = chunkTimestamps;
       }
 
-      const timeoutMs = Math.max(60_000, chunkFrames.length * 30_000 + 15_000);
+      const timeoutMs = Math.min(135_000, Math.max(60_000, chunkFrames.length * 16_000 + 15_000));
       let data: any;
       let error: any;
       try {
@@ -513,9 +525,23 @@ export const ExternalAIService = {
           frameIndex: start + localIndex,
           ...(resolvedTimestamp !== undefined ? { timestampMs: resolvedTimestamp } : {}),
           items: rawFrame.items.map((item: unknown) => normalizeDigitizedItem(item, chunkFrames[localIndex])),
+          ...(rawFrame.failed === true
+            ? {
+                failed: true,
+                ...(typeof rawFrame.error === 'string' && rawFrame.error.trim()
+                  ? { error: rawFrame.error.trim() }
+                  : {}),
+              }
+            : {}),
         };
+        if (rawFrame.failed === true) {
+          totalFailedFrames += 1;
+        }
       }
 
+      if (data.cropBudgetExceeded === true) {
+        anyCropBudgetExceeded = true;
+      }
       aggregatedFrames.push(...chunkResults);
       onChunkComplete?.(aggregatedFrames.length, frames.length);
     }
@@ -523,6 +549,8 @@ export const ExternalAIService = {
     return {
       success: true,
       frames: aggregatedFrames,
+      ...(totalFailedFrames > 0 ? { partial: true, failedFrames: totalFailedFrames } : {}),
+      ...(anyCropBudgetExceeded ? { cropBudgetExceeded: true } : {}),
     };
   },
 

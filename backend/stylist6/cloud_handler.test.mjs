@@ -10,6 +10,7 @@ import {
   mapCloudVisualStatus,
   projectWardrobeItem,
   fitVisualBytesCloud,
+  clearWarmProductPhotoCacheForTests,
   STYLIST6_CLOUD_VERSION,
   fashionSlateDecisionBudgetMs,
   prewarmProductPhotos,
@@ -26,6 +27,10 @@ import { adaptCatalog, projectCatalogItem, sourceHash } from './catalog_adapter.
 import { describeGarment } from '../../src/domain/garmentDescriptor.ts';
 import { garmentContextReason } from '../../src/domain/garmentContext.ts';
 import { stylingContext } from '../../src/domain/stylingContext.ts';
+
+test.beforeEach(() => {
+  clearWarmProductPhotoCacheForTests();
+});
 
 test('server-owned frozen source cohort makes exact-SKU visual A/B scientifically reproducible without disabling real admission',()=>{
   const ctx={style:'classic',occasion:'Date night',sourceMode:'catalog',
@@ -1282,6 +1287,7 @@ test('cloud returns only independent, individually approved partial looks rather
 
 test('valid retail PNG/WebP get in-memory conversion and real critic verdicts',async()=>{
   for(const format of ['png','webp']) {
+    clearWarmProductPhotoCacheForTests();
     const recorder={prompts:[],hosts:new Set()};
     const result=await cloudVisualCall(
       {...baseRequest,enableVisual:true,generationRequestId:'visual-format-'+format},

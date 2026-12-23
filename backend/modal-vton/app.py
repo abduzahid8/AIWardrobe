@@ -144,12 +144,27 @@ def process_signed_request(
         call_id = payload["callId"]
         if not isinstance(call_id, str) or not call_id.startswith("fc-") or len(call_id) > 100:
             raise RequestError("Invalid call ID", 400)
-        image, pass_timings, request_id = poll_fn(call_id)
+        raw_poll_timeout = payload.get("pollTimeoutSec")
+        poll_timeout_sec = None
+        if raw_poll_timeout is not None:
+            if isinstance(raw_poll_timeout, bool) or not isinstance(raw_poll_timeout, (int, float)):
+                raise RequestError("pollTimeoutSec must be a number between 1 and 120", 400)
+            if raw_poll_timeout < 1 or raw_poll_timeout > 120:
+                raise RequestError("pollTimeoutSec must be between 1 and 120", 400)
+            poll_timeout_sec = float(raw_poll_timeout)
+        image, pass_timings, request_id = (
+            poll_fn(call_id, poll_timeout_sec) if poll_timeout_sec is not None else poll_fn(call_id)
+        )
     else:
+        raw_async_mode = payload.get("asyncMode", False) if isinstance(payload, dict) else False
+        if not isinstance(raw_async_mode, bool):
+            raise RequestError("asyncMode must be a boolean", 400)
         try:
             validated = validate_payload(payload)
         except ContractError as exc:
             raise RequestError(str(exc), exc.status_code) from exc
+        if raw_async_mode:
+            validated["asyncMode"] = True
         request_id = validated["requestId"]
         try:
             image, pass_timings = inference_fn(validated)
@@ -266,7 +281,7 @@ if modal is not None:
         timeout=840,
         startup_timeout=300,
         retries=0,
-        max_containers=1,
+        max_containers=max(1, int(os.environ.get("MODAL_VTON_MAX_CONTAINERS", "4"))),
         scaledown_window=120,
         volumes={WEIGHTS_DIR: model_volume},
         enable_memory_snapshot=True,
@@ -289,17 +304,21 @@ if modal is not None:
             result_img, passes = _run_inference(validated, pipeline=self.pipeline)
             return result_img, passes, validated["requestId"]
 
-    def wait_for_result(call_id):
+    def wait_for_result(call_id, timeout=120):
         try:
-            return modal.FunctionCall.from_id(call_id).get(timeout=120)
+            return modal.FunctionCall.from_id(call_id).get(timeout=timeout)
         except TimeoutError as exc:
             raise PendingRender(call_id) from exc
         except Exception as exc:
             raise RequestError("Could not retrieve inference result", 502) from exc
 
     def start_render(validated):
+        async_mode = bool(validated.pop("asyncMode", False)) if isinstance(validated, dict) else False
         call = FashnVtonWorker().drape.spawn(validated)
-        image_out, passes, request_id = wait_for_result(call.object_id)
+        image_out, passes, request_id = wait_for_result(
+            call.object_id,
+            timeout=0.5 if async_mode else 120,
+        )
         if request_id != validated["requestId"]:
             raise RuntimeError("Unexpected inference result")
         return image_out, passes
@@ -310,7 +329,7 @@ if modal is not None:
         memory=(512, 2048),
         timeout=900,
         startup_timeout=180,
-        max_containers=1,
+        max_containers=8,
         scaledown_window=120,
         secrets=[modal.Secret.from_name("aiwardrobe-modal")],
     )

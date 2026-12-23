@@ -352,7 +352,12 @@
       "sunny": "Солнечно",
       "snow": "Снег",
       "wind": "Ветер"
-    }
+    },
+    "postSaveTitle": "Добавлено в ваш гардероб!",
+    "postSaveSubtitle": "Готовы увидеть, с чем сочетается эта вещь в вашем гардеробе?",
+    "styleThisPiece": "Подобрать образ с этой вещью",
+    "addAnotherItem": "Добавить ещё вещь",
+    "backToCloset": "Вернуться в гардероб"
   },
   "weather": {
     "unavailable": "Погода недоступна",
@@ -409,7 +414,8 @@
     "selectItemsToLog": "Выберите вещи для записи",
     "iWoreThisToday": "Я сегодня это носил",
     "logItems": "Записать {{count}} вещ{{plural}}",
-    "wearingToday": "Wearing today"
+    "wearingToday": "Wearing today",
+    "logged": "Отмечено! Серия: {{streak}} дн."
   },
   "network": {
     "noInternetConnection": "Нет подключения к интернету"
@@ -1318,7 +1324,28 @@
     "proFeature6": "Приоритетная AI модель · без рекламы",
     "proFeature7": "Ранний доступ и приоритетная поддержка",
     "purchasePending": "Покупка ещё обрабатывается",
-    "purchasePendingBody": "App Store ещё не подтвердил покупку. Завершите или отмените открытый запрос App Store, затем проверьте восстановление покупок перед новой попыткой."
+    "purchasePendingBody": "App Store ещё не подтвердил покупку. Завершите или отмените открытый запрос App Store, затем проверьте восстановление покупок перед новой попыткой.",
+    "continueFree": "Продолжить бесплатно",
+    "closeHint": "Закрыть экран подписки и продолжить бесплатно",
+    "proRequiredForTryOn": "Pro включает безлимитную AI-примерку (не входит в Lite).",
+    "postTrialBannerTitle": "Ваш 7-дневный пробный период завершён",
+    "postTrialBannerBody": "На бесплатном тарифе создание AI-образов закрыто (0/день). Вам по-прежнему доступны 3 свайпа в день на Главной, 5 сканирований/день и до 20 вещей. Перейдите на Lite или Pro для безлимитных AI-образов.",
+    "contextTryOnsTitle": "Примеряйте каждый образ на манекене.",
+    "contextTryOnsSubtitle": "AI-примерка на манекене входит в Pro и Pro на год — оценивайте посадку до выхода или покупки.",
+    "contextAiOutfitsTitle": "Откройте безлимитные AI-образы.",
+    "contextAiOutfitsSubtitle": "Создавайте образы по погоде из своего гардероба или каталога в любое время с Lite или Pro.",
+    "contextHomeSwipesTitle": "Вы использовали 3 бесплатных свайпа на сегодня.",
+    "contextHomeSwipesSubtitle": "Перейдите на Lite или Pro для безлимитных ежедневных подборок и персональных образов.",
+    "contextWardrobeItemsTitle": "Бесплатный лимит гардероба заполнен.",
+    "contextWardrobeItemsSubtitle": "Бесплатно доступно 20 вещей. Перейдите на Lite (100 вещей) или Pro (безлимитный гардероб).",
+    "contextWardrobeScansTitle": "Дневной лимит сканирований исчерпан.",
+    "contextWardrobeScansSubtitle": "Перейдите на Lite (30 сканирований/день) или Pro (безлимит), чтобы оцифровать весь гардероб.",
+    "contextTripPlannerTitle": "Собирайте чемодан умнее с AI-планировщиком поездок.",
+    "contextTripPlannerSubtitle": "Собирайте дорожные капсулы под погоду и дни поездки в тарифе Pro.",
+    "contextFullCalendarTitle": "Планируйте каждый день в полном календаре.",
+    "contextFullCalendarSubtitle": "Планируйте образы заранее и отслеживайте историю носки в Lite или Pro.",
+    "contextPriorityModelTitle": "Перейдите на приоритетный AI-стилист.",
+    "contextPriorityModelSubtitle": "Быстрые ответы, максимальная точность подбора и работа без рекламы в Pro."
   },
   "featureLock": {
     "feature": "ФУНКЦИЯ",
@@ -2034,7 +2061,16 @@
     "backgroundRemoved": "Фон удален. Просмотрите детали...",
     "analyzingClothing": "ИИ анализирует вашу одежду...",
     "failedDeleteItem": "Не удалось удалить предмет из гардероба",
-    "galleryPermissionNeeded": "Для выбора фото требуется доступ к галерее."
+    "galleryPermissionNeeded": "Для выбора фото требуется доступ к галерее.",
+    "addSheetSubtitle": "Видео распознаёт сразу несколько вещей — самый быстрый способ заполнить гардероб.",
+    "recommendedBadge": "БЫСТРЕЕ",
+    "recordClosetVideo": "Снять видео гардероба",
+    "recordClosetVideoSub": "Проведите камерой по вешалкам — AI найдёт сразу несколько вещей",
+    "uploadClosetVideo": "Загрузить видео гардероба",
+    "uploadClosetVideoSub": "Выберите короткое видео вещей из галереи",
+    "takePhotoSub": "Сфотографируйте одну вещь на камеру",
+    "choosePhotoLibrary": "Выбрать фото из галереи",
+    "choosePhotoLibrarySub": "Добавьте фото одной вещи с устройства"
   },
   "cameraScreen": {
     "photoSaved": "Фото сохранено",
@@ -2235,7 +2271,11 @@
     "recordVideo": "Записать видео гардероба",
     "recordVideoDesc": "Медленно проведите камерой по вещам (15–60 сек)",
     "cancel": "Отмена",
-    "savingProgress": "Сохранение {{done}} / {{total}}…"
+    "savingProgress": "Сохранение {{done}} / {{total}}…",
+    "postSaveTitle": "Сохранено в гардероб!",
+    "postSaveSubtitle": "Добавлено вещей: {{count}}. Соберите готовый образ с новой вещью прямо сейчас.",
+    "styleThisPiece": "Подобрать образ с этой вещью",
+    "scanAnotherVideo": "Сканировать ещё видео"
   },
   "wardrobeAnalytics": {
     "featureName": "Аналитика гардероба",

@@ -573,7 +573,7 @@ describe('ai-process digitize_wardrobe_frames', () => {
     expect(body.frames.map((f) => f.timestampMs)).toEqual(timestampsMs);
   });
 
-  test.each([401, 429, 500])('returns 503 when NVIDIA responds with HTTP %s without partial frames or private error', async (status) => {
+  test.each([401, 429, 500])('returns 200 partial when one frame fails with HTTP %s and 503 when all frames fail without leaking private errors', async (status) => {
     let calls = 0;
     const { handler } = load(async () => {
       calls += 1;
@@ -581,14 +581,35 @@ describe('ai-process digitize_wardrobe_frames', () => {
       return new Response('secret-upstream-stack-trace', { status });
     });
 
-    const response = await handler(
+    const partialRes = await handler(
       makeRequest({
         operation: 'digitize_wardrobe_frames',
         frames: ['AA==', 'BB=='],
       })
     );
-    expect(response.status).toBe(503);
-    const body = await response.json();
+    expect(partialRes.status).toBe(200);
+    const partialBody = await partialRes.json();
+    expect(partialBody.success).toBe(true);
+    expect(partialBody.partial).toBe(true);
+    expect(partialBody.failedFrames).toBe(1);
+    expect(partialBody.frames[0]).toEqual({ frameIndex: 0, items: [] });
+    expect(partialBody.frames[1]).toEqual({
+      frameIndex: 1,
+      items: [],
+      failed: true,
+      error: 'frame_analysis_failed',
+    });
+    expect(JSON.stringify(partialBody)).not.toContain('secret-upstream-stack-trace');
+
+    const { handler: allFailHandler } = load(async () => new Response('secret-upstream-stack-trace', { status }));
+    const allFailRes = await allFailHandler(
+      makeRequest({
+        operation: 'digitize_wardrobe_frames',
+        frames: ['AA==', 'BB=='],
+      })
+    );
+    expect(allFailRes.status).toBe(503);
+    const body = await allFailRes.json();
     expect(body.success).toBe(false);
     expect(body.classification).toBeNull();
     expect(body.frames).toBeUndefined();

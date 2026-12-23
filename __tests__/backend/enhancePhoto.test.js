@@ -646,7 +646,7 @@ describe('enhance_photo via Gemini', () => {
     ]);
   });
 
-  test('Gemini 45s timeout aborts stalled request and fails closed cleanly', async () => {
+  test('Gemini 30s timeout aborts stalled request and fails closed cleanly', async () => {
     jest.useFakeTimers();
     try {
       const { handler, fetchMock } = load({
@@ -659,7 +659,7 @@ describe('enhance_photo via Gemini', () => {
       const pending = handler(request({ operation: 'enhance_photo', image: inputJpegBase64() }));
       await jest.advanceTimersByTimeAsync(10);
       expect(fetchMock).toHaveBeenCalledTimes(1);
-      await jest.advanceTimersByTimeAsync(45000);
+      await jest.advanceTimersByTimeAsync(30000);
       const response = await pending;
       expect(response.status).toBe(503);
       expect(await response.json()).toEqual({ success: false, error: 'enhance_unavailable' });
@@ -1032,7 +1032,7 @@ describe('classification config reads stay minimal', () => {
         choices: [{ message: { content: JSON.stringify({ category: 'shirt', section: 'tops', style: 'casual', color: 'white', material: 'cotton', description: 'White shirt.' }) } }],
       })
     );
-  test.each(['classify', 'describe'])('%s only reads nvidia_token', async (operation) => {
+  test.each(['classify', 'describe'])('%s reads only nvidia_token and vision_primary_provider (not replicate_token)', async (operation) => {
     const { handler, configReads } = load({
       env: {},
       config: { nvidia_token: 'nv-token', replicate_token: SECRET_REPLICATE },
@@ -1040,16 +1040,276 @@ describe('classification config reads stay minimal', () => {
     });
     const response = await handler(request({ operation, image: 'AA==' }));
     expect(response.status).toBe(200);
-    expect(configReads.map((r) => r.key)).toEqual(['nvidia_token']);
+    expect(configReads.map((r) => r.key)).toEqual(['nvidia_token', 'vision_primary_provider']);
+    expect(configReads.map((r) => r.key)).not.toContain('replicate_token');
   });
-  test('classify_frames only reads nvidia_token', async () => {
+  test('classify_frames reads only nvidia_token and vision_primary_provider (not replicate_token)', async () => {
     const { handler, configReads } = load({
       env: {},
-      config: { nvidia_token: 'nv-token' },
+      config: { nvidia_token: 'nv-token', replicate_token: SECRET_REPLICATE },
       fetchImpl: async () => classifyOk(),
     });
     const response = await handler(request({ operation: 'classify_frames', frames: ['AA==', 'BB=='] }));
     expect(response.status).toBe(200);
-    expect(configReads.map((r) => r.key)).toEqual(['nvidia_token']);
+    expect(configReads.map((r) => r.key)).toEqual(['nvidia_token', 'vision_primary_provider']);
+    expect(configReads.map((r) => r.key)).not.toContain('replicate_token');
+  });
+});
+
+describe('ai-process B3 vision sub-timeouts, partial frames, and crop CPU budget', () => {
+  test('hung Cloudflare primary aborts at 14s sub-timeout and hands off cleanly to NVIDIA', async () => {
+    jest.useFakeTimers();
+    try {
+      const calledUrls = [];
+      const { handler } = load({
+        env: { VISION_PRIMARY_PROVIDER: 'cloudflare' },
+        config: {
+          nvidia_token: 'nv-token',
+          cloudflare_ai_proxy_url: 'https://cf-proxy.example.workers.dev',
+          cloudflare_ai_proxy_secret: 'cf-proxy-secret-0123456789abcdef',
+        },
+        fetchImpl: (url, options) => {
+          calledUrls.push(String(url));
+          if (String(url).includes('cf-proxy.example.workers.dev')) {
+            return new Promise((_resolve, reject) => {
+              options.signal.addEventListener('abort', () => reject(new Error('cf-aborted')), { once: true });
+            });
+          }
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                choices: [
+                  {
+                    message: {
+                      content: JSON.stringify({
+                        category: 'jacket',
+                        section: 'outerwear',
+                        style: 'casual',
+                        color: 'navy',
+                        material: 'wool',
+                        description: 'Navy jacket.',
+                      }),
+                    },
+                  },
+                ],
+              })
+            )
+          );
+        },
+      });
+
+      const pending = handler(request({ operation: 'classify', image: 'AA==' }));
+      await jest.advanceTimersByTimeAsync(14_100);
+      const response = await pending;
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(body.classification.category).toBe('jacket');
+      expect(calledUrls[0]).toContain('cf-proxy.example.workers.dev');
+      expect(calledUrls[1]).toContain('integrate.api.nvidia.com');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('hung NVIDIA primary aborts at 15s sub-timeout and hands off to OpenRouter fallback', async () => {
+    jest.useFakeTimers();
+    try {
+      const calledUrls = [];
+      const { handler } = load({
+        env: {},
+        config: {
+          nvidia_token: 'nv-token',
+          openrouter_api_key: 'sk-or-v1-test-0123456789abcdef',
+        },
+        fetchImpl: (url, options) => {
+          calledUrls.push(String(url));
+          if (String(url).includes('integrate.api.nvidia.com')) {
+            return new Promise((_resolve, reject) => {
+              options.signal.addEventListener('abort', () => reject(new Error('nv-aborted')), { once: true });
+            });
+          }
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                choices: [
+                  {
+                    message: {
+                      content: JSON.stringify({
+                        category: 'shirt',
+                        section: 'tops',
+                        style: 'casual',
+                        color: 'white',
+                        material: 'cotton',
+                        description: 'White shirt.',
+                      }),
+                    },
+                  },
+                ],
+              })
+            )
+          );
+        },
+      });
+
+      const pending = handler(request({ operation: 'classify', image: 'AA==' }));
+      // 15s NVIDIA primary + 12s NVIDIA secondary = 27s, well under 45s total budget
+      await jest.advanceTimersByTimeAsync(27_500);
+      const response = await pending;
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(body.classification.category).toBe('shirt');
+      expect(calledUrls.filter((u) => u.includes('nvidia.com'))).toHaveLength(2);
+      expect(calledUrls.at(-1)).toContain('openrouter.ai');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('digitize_wardrobe_frames returns 200 partial on mixed per-frame failure and 503 only when all frames fail', async () => {
+    let call = 0;
+    const { handler } = load({
+      env: {},
+      config: { nvidia_token: 'nv-token' },
+      fetchImpl: async () => {
+        call += 1;
+        if (call === 1) {
+          return new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  message: {
+                    content: JSON.stringify({
+                      items: [
+                        {
+                          category: 'shirt',
+                          section: 'tops',
+                          color: 'white',
+                          bbox: [0.1, 0.1, 0.3, 0.5],
+                          confidence: 0.9,
+                        },
+                      ],
+                    }),
+                  },
+                },
+              ],
+            })
+          );
+        }
+        return new Response('upstream error', { status: 500 });
+      },
+    });
+
+    const partialRes = await handler(
+      request({
+        operation: 'digitize_wardrobe_frames',
+        frames: ['AA==', 'BB=='],
+        timestampsMs: [100, 200],
+      })
+    );
+    expect(partialRes.status).toBe(200);
+    const partialBody = await partialRes.json();
+    expect(partialBody).toMatchObject({
+      success: true,
+      partial: true,
+      failedFrames: 1,
+    });
+    expect(partialBody.frames[0].items).toHaveLength(1);
+    expect(partialBody.frames[1]).toEqual({
+      frameIndex: 1,
+      timestampMs: 200,
+      items: [],
+      failed: true,
+      error: 'frame_analysis_failed',
+    });
+
+    const allFailRes = await handler(
+      request({
+        operation: 'digitize_wardrobe_frames',
+        frames: ['AA==', 'BB=='],
+      })
+    );
+    expect(allFailRes.status).toBe(503);
+    expect(await allFailRes.json()).toEqual({
+      success: false,
+      classification: null,
+      error: 'ai_classification_unavailable',
+    });
+  });
+
+  test('digitize_wardrobe_frames sorts items by confidence desc and flags cropSkipped when 2500ms crop CPU budget is exceeded', async () => {
+    const realNow = Date.now;
+    const origEncode = jpeg.encode;
+    const origDecode = jpeg.decode;
+    let fakeTime = 1_000_000;
+    const encodeSpy = jest.spyOn(jpeg, 'encode').mockImplementation((...args) => {
+      // Simulate 1_500ms CPU cost per crop so item #1 (high confidence) crops, item #2 exceeds 2_500ms budget
+      fakeTime += 1_500;
+      return origEncode(...args);
+    });
+    const decodeSpy = jest.spyOn(jpeg, 'decode').mockImplementation((...args) => {
+      fakeTime += 1_200;
+      return origDecode(...args);
+    });
+    jest.spyOn(Date, 'now').mockImplementation(() => fakeTime);
+
+    try {
+      const frameJpeg = `data:image/jpeg;base64,${inputJpegBase64()}`;
+      const { handler } = load({
+        env: {},
+        config: { nvidia_token: 'nv-token' },
+        fetchImpl: async () =>
+          new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  message: {
+                    content: JSON.stringify({
+                      items: [
+                        {
+                          category: 'belt',
+                          section: 'accessories',
+                          color: 'black',
+                          bbox: [0.1, 0.1, 0.3, 0.3],
+                          confidence: 0.55,
+                        },
+                        {
+                          category: 'coat',
+                          section: 'outerwear',
+                          color: 'navy',
+                          bbox: [0.4, 0.1, 0.5, 0.8],
+                          confidence: 0.96,
+                        },
+                      ],
+                    }),
+                  },
+                },
+              ],
+            })
+          ),
+      });
+
+      const res = await handler(
+        request({
+          operation: 'digitize_wardrobe_frames',
+          frames: [frameJpeg],
+        })
+      );
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.cropBudgetExceeded).toBe(true);
+      const items = body.frames[0].items;
+      // Sorted by confidence descending: coat (0.96) cropped first, belt (0.55) skipped with metadata
+      expect(items[0].category).toBe('coat');
+      expect(items[0].cropSkipped).toBeUndefined();
+      expect(items[0].cropDataUrl).not.toBe(frameJpeg);
+      expect(items[1].category).toBe('belt');
+      expect(items[1].cropSkipped).toBe(true);
+      expect(items[1].cropFallbackReason).toBe('cpu_budget_exceeded');
+      expect(items[1].cropDataUrl).toBe(frameJpeg);
+    } finally {
+      Date.now = realNow;
+      encodeSpy.mockRestore();
+      decodeSpy.mockRestore();
+    }
   });
 });
