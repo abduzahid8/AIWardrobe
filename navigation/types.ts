@@ -77,7 +77,7 @@ export type RootStackParamList = {
     // Wardrobe & Scanning
     ScanWardrobe: undefined;
     ReviewScan: { items: ScannedItem[] };
-    WardrobeVideo: { videoUri?: string; imageUri?: string };
+    WardrobeVideo: { videoUri?: string; imageUri?: string; durationMs?: number };
     Camera: { initialMode?: 'photo' | 'video' } | undefined;
     ClothingDetailEditor: { scanReviewId?: string; scanReviewItemId?: string; imageUri?: string; detectedType?: string; detectedColor?: string; detectedItem?: any; detectedStyle?: string; detectedMaterial?: string; aiConfidence?: number; detectedDescription?: string; existingItem?: any };
 

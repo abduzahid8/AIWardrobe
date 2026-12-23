@@ -735,35 +735,99 @@ export function evaluateCatalogItemHygiene(item, qualityMap = null, context = nu
  * @param {object} [context={}]
  * @param {Map|Record<string,object>|null} [qualityMap=null]
  */
+const SOFT_PINNED_ANCHOR_REASONS = new Set([
+  'presentation_mismatch',
+  'eveningwear_in_daytime_occasion',
+  'evening_tuxedo_shirt_in_daytime_occasion',
+  'swimwear_in_non_beach_occasion',
+  'cropped_or_detail_only_photo',
+  'low_res_image',
+  'quality_quarantined',
+  'visual_vs_intel_slot_conflict',
+]);
+
+function normalizeAnchorTokens(ids) {
+  const set = new Set();
+  for (const raw of Array.isArray(ids) ? ids : []) {
+    const id = String(raw || '').trim();
+    if (!id) continue;
+    set.add(id);
+    const bare = id.replace(/^shop_/i, '');
+    if (bare) {
+      set.add(bare);
+      set.add(`shop_${bare}`);
+    }
+  }
+  return set;
+}
+
+function pinnedAnchorCanRender(item, verdict) {
+  if (!item || !verdict?.itemId) return false;
+  if (item.isShopItem === false) return true;
+  if (!verdict.pdpValid) return false;
+  const img = String(item.imageUrl || item.image_url || item.image || '').trim();
+  if (!/^https:\/\//i.test(img)) return false;
+  if (verdict.resolvedSlot === 'unknown' && !['top', 'outerwear', 'bottom', 'shoes', 'dress'].includes(String(item.macroCategory || '').toLowerCase())) {
+    return false;
+  }
+  return verdict.reasons.every((r) => SOFT_PINNED_ANCHOR_REASONS.has(String(r).split(':')[0]));
+}
+
 export function filterHygienicCatalog(items, context = {}, qualityMap = null) {
   const input = Array.isArray(items) ? items : [];
-  const requiredSet = new Set(
-    (Array.isArray(context?.requiredIds) ? context.requiredIds : []).map(id => String(id)),
-  );
+  const requiredSet = normalizeAnchorTokens(context?.requiredIds);
   const eligibleItems = [];
   const excluded = [];
   const byReason = {};
   const bySlot = {};
   const warningsByType = {};
+  const presentationOnlyRejected = [];
 
   for (const item of input) {
     const verdict = evaluateCatalogItemHygiene(item, qualityMap, context);
     for (const w of verdict.warnings) {
       warningsByType[w] = (warningsByType[w] || 0) + 1;
     }
-    const isPinnedAnchor = verdict.itemId && requiredSet.has(verdict.itemId);
-    if (verdict.eligible || (isPinnedAnchor && item?.isShopItem === false)) {
+    const bareId = verdict.itemId ? verdict.itemId.replace(/^shop_/i, '') : '';
+    const isPinnedAnchor = Boolean(
+      verdict.itemId && (requiredSet.has(verdict.itemId) || (bareId && requiredSet.has(bareId))),
+    );
+    const pinnedSpared = !verdict.eligible && isPinnedAnchor && pinnedAnchorCanRender(item, verdict);
+    if (verdict.eligible || pinnedSpared) {
+      if (pinnedSpared) {
+        for (const r of verdict.reasons) {
+          const key = `pinned_anchor_spared:${String(r).split(':')[0]}`;
+          warningsByType[key] = (warningsByType[key] || 0) + 1;
+        }
+      }
       // Preserve input immutability; attach clean resolvedSlot when absent or dress-corrected.
-      const needsSlotPatch = !item.macroCategory || (verdict.resolvedSlot === 'dress' && item.macroCategory !== 'dress');
+      const effectiveSlot = verdict.resolvedSlot !== 'unknown'
+        ? verdict.resolvedSlot
+        : String(item.macroCategory || '').toLowerCase() || 'unknown';
+      const needsSlotPatch = !item.macroCategory || (effectiveSlot === 'dress' && item.macroCategory !== 'dress');
       const outItem = needsSlotPatch
-        ? Object.freeze({ ...item, macroCategory: verdict.resolvedSlot })
+        ? Object.freeze({ ...item, macroCategory: effectiveSlot })
         : item;
       eligibleItems.push(outItem);
-      bySlot[verdict.resolvedSlot] = (bySlot[verdict.resolvedSlot] || 0) + 1;
+      bySlot[effectiveSlot] = (bySlot[effectiveSlot] || 0) + 1;
     } else {
       for (const reason of verdict.reasons) {
         const bucket = reason.split(':')[0];
         byReason[bucket] = (byReason[bucket] || 0) + 1;
+      }
+      if (
+        verdict.reasons.length > 0 &&
+        verdict.reasons.every((r) => String(r).startsWith('presentation_mismatch:'))
+      ) {
+        const effectiveSlot = verdict.resolvedSlot !== 'unknown'
+          ? verdict.resolvedSlot
+          : String(item.macroCategory || '').toLowerCase() || 'unknown';
+        const needsSlotPatch = !item.macroCategory || (effectiveSlot === 'dress' && item.macroCategory !== 'dress');
+        presentationOnlyRejected.push({
+          item: needsSlotPatch ? Object.freeze({ ...item, macroCategory: effectiveSlot }) : item,
+          slot: effectiveSlot,
+          id: verdict.itemId,
+        });
       }
       excluded.push({
         id: verdict.itemId,
@@ -773,10 +837,43 @@ export function filterHygienicCatalog(items, context = {}, qualityMap = null) {
     }
   }
 
+  // Optional progressive presentation fallback (opt-in via context.relaxPresentationOnStarvation):
+  // When a requested presentation (e.g. womenswear against a menswear+unisex catalog) leaves core
+  // outfit slots starved, recover ONLY items rejected solely by presentation_mismatch while
+  // keeping all media, PDP, swimwear, underwear, and slot-contradiction hygiene gates intact.
+  const relaxedPresentationSlots = [];
+  if (context?.relaxPresentationOnStarvation === true && presentationOnlyRejected.length > 0) {
+    const minPerSlot = Number.isInteger(context?.presentationStarvationFloor)
+      ? Math.max(1, context.presentationStarvationFloor)
+      : 3;
+    const coreSlots = ['top', 'outerwear', 'bottom', 'shoes'];
+    const starved = new Set(
+      coreSlots.filter((slot) => (bySlot[slot] || 0) < minPerSlot),
+    );
+    if (starved.size > 0) {
+      const recoveredIds = new Set();
+      for (const entry of presentationOnlyRejected) {
+        if (!starved.has(entry.slot)) continue;
+        eligibleItems.push(entry.item);
+        bySlot[entry.slot] = (bySlot[entry.slot] || 0) + 1;
+        recoveredIds.add(entry.id);
+      }
+      if (recoveredIds.size > 0) {
+        for (const slot of starved) {
+          if (presentationOnlyRejected.some((e) => e.slot === slot)) {
+            relaxedPresentationSlots.push(slot);
+          }
+        }
+        warningsByType.presentation_starvation_relaxed = recoveredIds.size;
+      }
+    }
+  }
+
   return {
     version: CATALOG_HYGIENE_VERSION,
     items: eligibleItems,
     excluded,
+    ...(relaxedPresentationSlots.length > 0 ? { relaxedPresentationSlots } : {}),
     stats: {
       inputCount: input.length,
       eligibleCount: eligibleItems.length,

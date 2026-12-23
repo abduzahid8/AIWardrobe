@@ -1,5 +1,5 @@
 import {stylingCopyParts,outfitDescription,resolveOutfitSelectionSource} from './stylingCopy';
-import { applyStylist6CloudBudgetFx, isStylist6CloudVersion, stylist6CloudCompletion, stylist6Language } from './stylist6Dev';
+import { applyStylist6CloudBudgetFx, isStylist6CloudVersion, stylist6CloudCompletion, stylist6Language, stylist6LookStructureReason } from './stylist6Dev';
 import i18n from 'i18next';
 import { validatedQuartets } from '../domain/validatedQuartets';
 import { stylingContext } from '../domain/stylingContext';
@@ -7,7 +7,7 @@ import { budgetFxContext, fitsBudgetAmount, type BudgetFxContext } from '../doma
 import { strictestOutfitBudget } from '../domain/outfitBudgetSelection';
 import { validateOutfitGenerationRequest } from '../domain/outfitGenerationRequest';
 import { getBudgetRates } from './budgetRates';
-import { outfitGenerationFailure, type OutfitGenerationFailure } from './outfitGenerationFailure';
+import { outfitGenerationFailure, OutfitGenerationFailure, type OutfitGenerationFailure as OutfitGenerationFailureType } from './outfitGenerationFailure';
 import readinessLogger from '../utils/logger';
 import { fourSlotOutfitReason } from '../domain/outfitStructure';
 import { needsLayering as needsLayeringShared } from '../domain/outfitComposition';
@@ -141,7 +141,7 @@ export interface GenerateOutfitsResult {
     error?: string;
     code?: string;
     stage?: string;
-    errorTranslationKey?: OutfitGenerationFailure['translationKey'];
+    errorTranslationKey?: OutfitGenerationFailureType['translationKey'];
     source?: 'ai' | 'local' | 'deterministic_fallback';
     /** Whether the backend applied the 4-slot layered schema. */
     layered?: boolean;
@@ -242,9 +242,7 @@ export async function generateOutfitsFromDB(
         catch {
             return { success: false, outfits: [], error: 'invalid_generation_request', code:'invalid_generation_request',stage:'admission',errorTranslationKey: 'outfitMaker.invalidRequest' };
         }
-        const targetFunction = process.env.EXPO_PUBLIC_STYLIST6_BETA === 'true'
-            ? 'aiw-stylist6-node-staging'
-            : 'generate-outfits';
+        const targetFunction = 'aiw-stylist6-node-staging';
         const invokeOnce = (ignoreHistory = false) => supabase.functions.invoke(targetFunction, {
             signal: controller.signal,
             headers: { Authorization: `Bearer ${session.access_token}` },
@@ -285,16 +283,35 @@ export async function generateOutfitsFromDB(
         }
 
         const isS6Server = isStylist6CloudVersion(data.generationVersion);
-        if (isS6Server && data.status === 'partial' && stylist6CloudCompletion(data) !== 'verified_partial') {
+        const s6Completion = isS6Server ? stylist6CloudCompletion(data) : null;
+        if (isS6Server && data.status === 'partial' && !s6Completion) {
             return { success: false, outfits: [], error: 'stylist6_incomplete_cloud_deck', code: 'stylist6_incomplete_cloud_deck', stage: 'stylist6_render', errorTranslationKey: 'outfitMaker.noMatchingClothing' };
         }
         const optionalLayer = (params.compositionProtocol === 'optional-layer-v1' || isS6Server) && data.compositionProtocol === 'optional-layer-v1';
         const serverPlan = /^stylist-[56]-/.test(String(data.generationVersion || ''));
+        const allowSparseWardrobe = Boolean(
+            isS6Server
+            && params.sourceMode === 'wardrobe'
+            && (!data?.sourceMode || data.sourceMode === 'wardrobe')
+            && data?.diagnostics?.sparseWardrobePartialSlots,
+        );
         const rawCap = params.preferences?.maxShopBudget;
-        const cap = rawCap && isS6Server ? (applyStylist6CloudBudgetFx(rawCap, data.currencyConversion) ?? rawCap) : rawCap;
+        let cap = rawCap;
+        if (rawCap && isS6Server) {
+            try {
+                cap = applyStylist6CloudBudgetFx(rawCap, data.currencyConversion) ?? rawCap;
+            } catch (fxError) {
+                if (fxError instanceof OutfitGenerationFailure) {
+                    return { success: false, outfits: [], error: fxError.code || 'budget_rates_unavailable', code: fxError.code, stage: fxError.stage, errorTranslationKey: fxError.translationKey };
+                }
+                throw fxError;
+            }
+        }
         const sameItemId = (a: string, b: string) => a === b || a.replace(/^shop_/i, '') === b.replace(/^shop_/i, '');
         const outfits: GeneratedOutfit[] = data.outfits
-            .filter((o: any) => o && !fourSlotOutfitReason(o.items, !optionalLayer))
+            .filter((o: any) => o && (isS6Server
+                ? !stylist6LookStructureReason(o.items, { allowSparseWardrobe })
+                : !fourSlotOutfitReason(o.items, !optionalLayer)))
             .filter((o: any) => !serverPlan || (o.items.every((item:any) => typeof item?.id==='string' && item.id.trim())
                 && new Set(o.items.map((item:any)=>item.id)).size===o.items.length))
             .map((o: any) => mapRawOutfit(o, params, data))
@@ -305,7 +322,10 @@ export async function generateOutfitsFromDB(
                 && (serverPlan || passesStyleJudge(o.items, params.stylePreferences, `${params.occasion || ''} ${params.prompt || ''}`, params.weather,params.anchorItemId,params.preferences)));
         if (!outfits.length) return { success: false, outfits: [], error: 'no_valid_outfits_for_request', errorTranslationKey: 'outfitMaker.noMatchingClothing' };
         if (params.recordShown !== false) recordShownOutfits(outfits, recencyScope);
-        return { success: true, outfits, source: data.source === 'ai' ? 'ai' : 'deterministic_fallback', layered: !optionalLayer, compositionProtocol:optionalLayer?'optional-layer-v1':undefined };
+        const resolvedSource = isS6Server
+            ? (outfits.some(o => o.selectionSource === 'ai') ? 'ai' : 'deterministic_fallback')
+            : (data.source === 'ai' ? 'ai' : 'deterministic_fallback');
+        return { success: true, outfits, source: resolvedSource, layered: !optionalLayer, compositionProtocol:optionalLayer?'optional-layer-v1':undefined };
 
     } catch (err: any) {
         if (err?.message === 'generation_account_changed') {
@@ -1499,7 +1519,13 @@ function mapRawOutfit(o: any, params: GenerateOutfitsParams, envelope?: any): Ge
         id: o.id || `outfit_${Date.now()}_${Math.random()}`,
         compositionProtocol:resolvedCompositionProtocol,explanationVersion:o.explanationVersion,concept:o.concept,
         ...(o.direction !== undefined ? { direction: o.direction } : {}),
-        ...(o.fashionDiagnostics !== undefined ? { fashionDiagnostics: o.fashionDiagnostics } : {}),
+        ...((o.fashionDiagnostics !== undefined || (isS6Outfit && (envelope?.diagnostics?.bestMatchFallback || envelope?.diagnostics?.sparseWardrobePartialSlots))) ? {
+            fashionDiagnostics: {
+                ...(o.fashionDiagnostics && typeof o.fashionDiagnostics === 'object' ? o.fashionDiagnostics : {}),
+                ...(isS6Outfit && envelope?.diagnostics?.bestMatchFallback === true ? { bestMatchFallback: true } : {}),
+                ...(isS6Outfit && envelope?.diagnostics?.sparseWardrobePartialSlots === true ? { sparseWardrobePartialSlots: true } : {}),
+            },
+        } : {}),
         ...(o.offerVerification !== undefined ? { offerVerification: o.offerVerification } : {}),
         selectionSource:resolvedSelectionSource,generationRequestId:resolvedGenerationRequestId,engineVersion:resolvedEngineVersion,
         description: outfitDescription(o, items, stylingContext({

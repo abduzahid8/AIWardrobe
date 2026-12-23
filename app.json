@@ -2,7 +2,7 @@
   "expo": {
     "name": "AIWardrobe",
     "slug": "wardrobe-app",
-    "version": "4.0",
+    "version": "4.1",
     "assetBundlePatterns": [
       "assets/icon.png",
       "assets/splash-icon.png",
@@ -30,7 +30,7 @@
     },
     "scheme": "com.aiwardrobe",
     "ios": {
-      "buildNumber": "73",
+      "buildNumber": "74",
       "supportsTablet": true,
       "bundleIdentifier": "com.aiwardrobe",
       "infoPlist": {

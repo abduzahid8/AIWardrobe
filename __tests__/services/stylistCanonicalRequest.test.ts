@@ -19,7 +19,7 @@ describe('canonical stylist failure handling', () => {
   it('sends preferences, actual weather, context and exclusions to one endpoint', async () => {
     invoke.mockResolvedValue({ data: { success: false, outfits: [] }, error: null });
     await generateOutfitsFromDB({ prompt: 'meeting', conversationContext: 'Prefer navy', weather: { temp: 0, condition: 'snow' }, preferences: { avoidColors: ['red'], maxShopBudget: {amount:250,currency:'USD'} } });
-    expect(invoke).toHaveBeenCalledWith('generate-outfits', expect.objectContaining({ body: expect.objectContaining({ prompt: 'meeting', conversationContext: 'Prefer navy', excludeItemIds: ['recent'], weather: { temp: 0, condition: 'snow' }, preferences: { avoidColors: ['red'], maxShopBudget: {amount:250,currency:'USD'} } }) }));
+    expect(invoke).toHaveBeenCalledWith('aiw-stylist6-node-staging', expect.objectContaining({ body: expect.objectContaining({ prompt: 'meeting', conversationContext: 'Prefer navy', excludeItemIds: ['recent'], weather: { temp: 0, condition: 'snow' }, preferences: { avoidColors: ['red'], maxShopBudget: {amount:250,currency:'USD'} } }) }));
   });
 });
 
@@ -340,4 +340,53 @@ it('preserves server-approved Stylist 6 three-piece and cross-currency decks acr
   expect(validMild).toHaveLength(1);
   const validFreezing = validatedDailyOutfits(result.outfits, 'old_money', 'Date', { temp: -5, condition: 'snow' });
   expect(validFreezing).toHaveLength(0);
+});
+
+it('accepts Stylist 6 best_match_partial dress and sparse-wardrobe fallback looks across generateOutfitsFromDB and daily cache', async () => {
+  const { validatedDailyOutfits } = require('../../src/services/dailyOutfitCache');
+  invoke.mockReset();
+  invoke.mockResolvedValueOnce({
+    data: {
+      success: true,
+      status: 'partial',
+      source: 'stylist-6-cloud-staging',
+      generationVersion: 'stylist-6-cloud-staging-1',
+      generationRequestId: 'req-s6-best-match-1',
+      compositionProtocol: 'optional-layer-v1',
+      visualStatus: 'NOT_RUN',
+      diagnostics: { bestMatchFallback: true, sparseWardrobePartialSlots: true },
+      visualReceipt: { displayedJudged: 0, displayedLooks: 1, visualApproval: 'best_match_fallback' },
+      outfits: [{
+        id: 'outfit_1',
+        description: 'Best available dress pairing from your wardrobe.',
+        confidence: 0.72,
+        selectionSource: 'deterministic_fallback',
+        items: [
+          { id: 'dress_1', name: 'Black midi dress', macroCategory: 'dress', isShopItem: false },
+          { id: 'shoes_1', name: 'White leather sneakers', macroCategory: 'shoes', isShopItem: false },
+        ],
+      }],
+    },
+    error: null,
+  });
+  const result = await generateOutfitsFromDB({
+    stylePreferences: 'classic',
+    occasion: 'Dinner',
+    sourceMode: 'wardrobe',
+    weather: { temp: 2, condition: 'cold' },
+    recordShown: false,
+  });
+  expect(result.success).toBe(true);
+  expect(result.source).toBe('deterministic_fallback');
+  expect(result.outfits).toHaveLength(1);
+  expect(result.outfits[0].fashionDiagnostics?.bestMatchFallback).toBe(true);
+  expect(result.outfits[0].fashionDiagnostics?.sparseWardrobePartialSlots).toBe(true);
+  // Best-match fallback looks remain valid in daily cache even when weather is tight.
+  expect(validatedDailyOutfits(result.outfits, 'classic', 'Dinner', { temp: 2, condition: 'cold' })).toHaveLength(1);
+  // Sparse-wardrobe partial slots are rejected on non-wardrobe/shop items.
+  const shopSparse = [{
+    ...result.outfits[0],
+    items: [{ id: 'shop_top_1', name: 'White shirt', macroCategory: 'top', isShopItem: true }],
+  }];
+  expect(validatedDailyOutfits(shopSparse, 'classic', 'Dinner', { temp: 20, condition: 'clear' })).toHaveLength(0);
 });

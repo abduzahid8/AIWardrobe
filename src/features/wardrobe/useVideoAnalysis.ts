@@ -10,7 +10,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { Alert } from 'react-native';
 import { ExternalAIService, type ProcessingResult } from '../../services/externalAIService';
 import useUploadQueueStore, { flushUploadQueuePersistence } from '../../store/uploadQueueStore';
-import { commitScanReview } from '../../services/scanReviews';
+import { commitScanReview, MAX_SCAN_REVIEW_ITEMS } from '../../services/scanReviews';
 import * as videoFrameSampling from '../../services/videoFrameSampling';
 import { readVideoSampleTimes, readAccurateVideoFrames } from '../../services/videoFrameSampling';
 import { createLogger } from '../../utils/logger';
@@ -168,6 +168,81 @@ function loadDigitizeWardrobeFromVideo(): DigitizeWardrobeFn | null {
   }
 }
 
+const SAFE_SCAN_REVIEW_JSON_BYTES = 28 * 1024 * 1024;
+
+function fitScanReviewPayload(input: AnalysisResult): AnalysisResult {
+  const approxBytes = (val: AnalysisResult): number => {
+    try {
+      return JSON.stringify(val).length;
+    } catch {
+      return Number.POSITIVE_INFINITY;
+    }
+  };
+  if (approxBytes(input) <= SAFE_SCAN_REVIEW_JSON_BYTES) return input;
+
+  // Step 1: Drop redundant cutoutImage when frameImage is already present.
+  const withoutRedundantCutouts: AnalysisResult = {
+    ...input,
+    detectedItems: input.detectedItems.map((item) =>
+      item.frameImage && item.cutoutImage ? { ...item, cutoutImage: undefined } : item
+    ),
+  };
+  if (approxBytes(withoutRedundantCutouts) <= SAFE_SCAN_REVIEW_JSON_BYTES) {
+    return withoutRedundantCutouts;
+  }
+
+  // Step 2: Keep highest-confidence items (preserving original order) until under budget.
+  const rankedIndices = withoutRedundantCutouts.detectedItems
+    .map((item, index) => ({ index, confidence: item.confidence ?? 0 }))
+    .sort((a, b) => b.confidence - a.confidence || a.index - b.index);
+  const keptIndices = new Set<number>();
+  let usedBytes = 2048;
+  for (const { index } of rankedIndices) {
+    const item = withoutRedundantCutouts.detectedItems[index];
+    const itemLen = JSON.stringify(item).length + 64;
+    if (keptIndices.size > 0 && usedBytes + itemLen > SAFE_SCAN_REVIEW_JSON_BYTES) {
+      continue;
+    }
+    keptIndices.add(index);
+    usedBytes += itemLen;
+  }
+  return {
+    ...withoutRedundantCutouts,
+    detectedItems: withoutRedundantCutouts.detectedItems.filter((_, idx) => keptIndices.has(idx)),
+  };
+}
+
+function formatAnalysisErrorMessage(error: any, t: (key: string, opts?: Record<string, any>) => string): string {
+  const code = String(error?.code || error?.message || '').trim().toLowerCase();
+  const status = typeof error?.status === 'number' ? error.status : undefined;
+  if (code === 'feature_limit_reached' || status === 403) {
+    return t('videoAnalysis.dailyScanLimitReached', {
+      defaultValue: 'Daily wardrobe scan limit reached. Upgrade your plan or try again tomorrow.',
+    });
+  }
+  if (code === 'rate_limited' || status === 429) {
+    return t('videoAnalysis.tooManyRequests', {
+      defaultValue: 'Too many scan requests right now. Please wait a moment and try again.',
+    });
+  }
+  if (code === 'unauthorized' || status === 401) {
+    return t('videoAnalysis.sessionExpired', {
+      defaultValue: 'Your session expired. Please sign in again and try uploading your video.',
+    });
+  }
+  if (
+    code === 'ai_classification_unavailable' ||
+    code === 'rate_limit_unavailable' ||
+    code === 'feature_disabled' ||
+    code.includes('non-2xx status code')
+  ) {
+    return t('videoAnalysis.aiTemporarilyUnavailable', {
+      defaultValue: 'Wardrobe AI scanner is temporarily unavailable. Please try again in a moment.',
+    });
+  }
+  return error?.message || t('videoAnalysis.somethingWrong');
+}
+
 const SECTION_POSITIONS: Record<string, DetectedItem['position']> = {
   top: 'upper',
   tops: 'upper',
@@ -274,12 +349,13 @@ export interface AnalysisResult {
   digitizationStats?: DigitizationStats;
 }
 
-export interface ScanOptions { queueOnFailure?: boolean; silent?: boolean; queueId?: string }
+export interface ScanOptions { queueOnFailure?: boolean; silent?: boolean; queueId?: string; durationMs?: number }
 
 export interface UseVideoAnalysisReturn {
   analyzing: boolean;
   progress: string;
   results: AnalysisResult | null;
+  error: string | null;
   analyzeVideo: (videoUri: string, options?: ScanOptions) => Promise<boolean>;
   analyzeImage: (imageUri: string, options?: ScanOptions) => Promise<boolean>;
   reset: () => void;
@@ -291,6 +367,7 @@ export const useVideoAnalysis = (): UseVideoAnalysisReturn => {
   const [analyzing, setAnalyzing] = useState(false);
   const [progress, setProgress] = useState('');
   const [results, setResults] = useState<AnalysisResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const requestVersion = useRef(0);
   const pendingMetadata = useRef<AbortController | null>(null);
@@ -302,6 +379,7 @@ export const useVideoAnalysis = (): UseVideoAnalysisReturn => {
     setAnalyzing(false);
     setProgress('');
     setResults(null);
+    setError(null);
   };
 
   useEffect(() => {
@@ -467,6 +545,7 @@ export const useVideoAnalysis = (): UseVideoAnalysisReturn => {
     const current = beginRequest();
     setAnalyzing(true);
     setResults(null);
+    setError(null);
     setProgress(t('wardrobeVideo.stageSampling', { defaultValue: 'Sampling closet video frames…' }));
     
     try {
@@ -497,6 +576,9 @@ export const useVideoAnalysis = (): UseVideoAnalysisReturn => {
         const digitized = await digitizeWardrobeFromVideo(videoUri, {
           signal: current.signal,
           isCurrent: current,
+          ...(typeof options.durationMs === 'number' && options.durationMs > 0
+            ? { fallbackDurationMs: options.durationMs }
+            : {}),
           onProgress: (p) => {
             if (!current()) return;
             setProgress(formatStageProgress(p));
@@ -527,7 +609,14 @@ export const useVideoAnalysis = (): UseVideoAnalysisReturn => {
           return false;
         }
 
-        detectedItems = rawItems.map(mapDigitizedItem);
+        const maxReviewItems =
+          typeof MAX_SCAN_REVIEW_ITEMS === 'number' && MAX_SCAN_REVIEW_ITEMS > 0
+            ? MAX_SCAN_REVIEW_ITEMS
+            : 100;
+        detectedItems = rawItems
+          .map(mapDigitizedItem)
+          .filter(item => Boolean(item.frameImage || item.cutoutImage))
+          .slice(0, maxReviewItems);
       } else {
         const frames = await extractFrames(videoUri, current, current.signal);
         if (!current()) return false;
@@ -560,29 +649,40 @@ export const useVideoAnalysis = (): UseVideoAnalysisReturn => {
       };
       const review = Platform.OS === 'web'
         ? reviewInput
-        : await commitScanReview(owner || '', reviewInput, options.queueId);
+        : await commitScanReview(owner || '', fitScanReviewPayload(reviewInput), options.queueId);
       if (!current()) return false;
       setResults(review);
       return true;
     } catch (error: any) {
       if (!current()) return false;
       console.error('analyzeVideo error:', error);
+      const isQuotaOrAuthError =
+        error?.status === 401 ||
+        error?.status === 403 ||
+        error?.code === 'feature_limit_reached' ||
+        error?.code === 'unauthorized' ||
+        error?.message === 'feature_limit_reached' ||
+        error?.message === 'unauthorized';
       const isNetworkError =
-        error?.failureKind === 'network' ||
-        error?.failureKind === 'timeout' ||
-        error?.name === 'FunctionsFetchError' ||
-        error?.name === 'AbortError' ||
-        error?.name === 'TimeoutError' ||
-        error?.message?.toLowerCase().includes('network') ||
-        error?.message?.toLowerCase().includes('timeout');
+        !isQuotaOrAuthError &&
+        (error?.failureKind === 'network' ||
+          error?.failureKind === 'timeout' ||
+          error?.name === 'FunctionsFetchError' ||
+          error?.name === 'AbortError' ||
+          error?.name === 'TimeoutError' ||
+          error?.message?.toLowerCase().includes('network') ||
+          error?.message?.toLowerCase().includes('timeout'));
 
       if (isNetworkError && options.queueOnFailure !== false) {
         const queued = await queueForRetry(videoUri, 'video', current);
         if (!current()) return false;
-        if (!options.silent) Alert.alert(t(queued ? 'videoAnalysis.savedOffline' : 'videoAnalysis.analysisFailed'),
-          t(queued ? 'videoAnalysis.savedOfflineVideo' : 'videoAnalysis.somethingWrong'));
+        const msg = t(queued ? 'videoAnalysis.savedOfflineVideo' : 'videoAnalysis.somethingWrong');
+        if (!queued) setError(msg);
+        if (!options.silent) Alert.alert(t(queued ? 'videoAnalysis.savedOffline' : 'videoAnalysis.analysisFailed'), msg);
       } else {
-        if (!options.silent) Alert.alert(t('videoAnalysis.analysisFailed'), error.message || t('videoAnalysis.somethingWrong'));
+        const msg = formatAnalysisErrorMessage(error, t);
+        setError(msg);
+        if (!options.silent) Alert.alert(t('videoAnalysis.analysisFailed'), msg);
       }
       return false;
     } finally {
@@ -596,6 +696,7 @@ export const useVideoAnalysis = (): UseVideoAnalysisReturn => {
     const current = beginRequest();
     setAnalyzing(true);
     setResults(null);
+    setError(null);
     setProgress('Processing image...');
     
     try {
@@ -636,10 +737,13 @@ export const useVideoAnalysis = (): UseVideoAnalysisReturn => {
       if (isNetworkError && options.queueOnFailure !== false) {
         const queued = await queueForRetry(imageUri, 'image', current);
         if (!current()) return false;
-        if (!options.silent) Alert.alert(t(queued ? 'videoAnalysis.savedOffline' : 'videoAnalysis.analysisFailed'),
-          t(queued ? 'videoAnalysis.savedOfflinePhoto' : 'videoAnalysis.somethingWrong'));
+        const msg = t(queued ? 'videoAnalysis.savedOfflinePhoto' : 'videoAnalysis.somethingWrong');
+        if (!queued) setError(msg);
+        if (!options.silent) Alert.alert(t(queued ? 'videoAnalysis.savedOffline' : 'videoAnalysis.analysisFailed'), msg);
       } else {
-        if (!options.silent) Alert.alert(t('videoAnalysis.analysisFailed'), error.message || t('videoAnalysis.somethingWrong'));
+        const msg = error.message || t('videoAnalysis.somethingWrong');
+        setError(msg);
+        if (!options.silent) Alert.alert(t('videoAnalysis.analysisFailed'), msg);
       }
       return false;
     } finally {
@@ -648,7 +752,7 @@ export const useVideoAnalysis = (): UseVideoAnalysisReturn => {
   };
 
   const restoreReview = (review: AnalysisResult) => { reset(); setResults(review); };
-  return { analyzing, progress, results, analyzeVideo, analyzeImage, reset, restoreReview };
+  return { analyzing, progress, results, error, analyzeVideo, analyzeImage, reset, restoreReview };
 };
 
 export default useVideoAnalysis;

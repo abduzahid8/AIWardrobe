@@ -786,7 +786,7 @@ test('malformed budgets fail before debit', async () => {
   }
 });
 
-test('present but unusable locked footwear returns actionable 422 without fabricating replacement', async () => {
+test('mismatched locked footwear gets best-possible real match without fabrication; solitary impossible anchor still returns 422', async () => {
   const wardrobeMismatch = SHOP.map(item => item.id === 'shoes-1'
     ? { ...item, name:'Neon beach flip-flops for swimming', fashion_subtype:'flip_flop',
       garment_type:'shoes', category:'shoes' }
@@ -794,11 +794,24 @@ test('present but unusable locked footwear returns actionable 422 without fabric
   const {status,body,calls} = await signedCall({request:{...baseRequest,
     style:'classic',occasion:'Work',requiredIds:['shoes-1'],
     generationRequestId:'qa-locked-incompatible-shoe-1'}}, {}, {shopRows:wardrobeMismatch});
-  assert.equal(status,422);
-  assert.equal(body.code,'anchor_outfit_unavailable');
-  assert.equal(body.outfits.length,0);
+  assert.equal(status,200);
+  assert.ok(body.outfits.length >= 1, 'progressive fallback must pair pinned anchor with best real companions');
+  assert.ok(body.outfits.every(look => look.items.some(item => item.id === 'shoes-1')),
+    'exact pinned anchor must be preserved, never replaced with a fabricated shoe');
+  assert.equal(body.diagnostics?.bestMatchFallback, true);
   assert.equal(calls.debitQuota,1);
   assert.equal(calls.finishRequest,1);
+
+  // When a wardrobe literally has ONLY the pinned item and zero complementary garments,
+  // fail honestly with 422 anchor_outfit_unavailable rather than fabricating fake SKUs.
+  const solitary = await signedCall({request:{...baseRequest,
+    sourceMode:'wardrobe',requiredIds:['w-only'],
+    generationRequestId:'qa-locked-solitary-wardrobe-1'}}, {}, {
+    wardrobeRows: [{ id:'w-only', name:'Brown loafers', category:'shoes', type:'loafers', primary_color:'brown', image_url:'https://cdn.example/w-only.jpg' }],
+  });
+  assert.equal(solitary.status, 422);
+  assert.equal(solitary.body.code, 'anchor_outfit_unavailable');
+  assert.equal(solitary.body.outfits.length, 0);
 });
 
 test('a debited request with no feasible looks records its terminal outcome', async () => {
@@ -1215,7 +1228,7 @@ test('allowlisted merchant imagery reaches the hosted critic and the deck report
   assert.equal(result.body.diagnostics.visualVerdict, 'JUDGED');
 });
 
-test('cloud rejects all low-quality assessed outfits without charging AGAIN or laundering unjudged replacements', async()=>{
+test('cloud returns honest best-match fallback when visual critic approves 0 outfits, without faking approval or charging AGAIN', async()=>{
   const recorder={prompts:[],hosts:new Set()};
   const degrade = row => ({
     ...row, visualCohesion:0.1, styleFit:0.1,
@@ -1226,11 +1239,14 @@ test('cloud rejects all low-quality assessed outfits without charging AGAIN or l
     { ...baseRequest, enableVisual:true, generationRequestId:'s6-visual-quality-zero-1' },
     {salt:'quality-zero',fetchStub:makeVisualFetchStub('quality-zero',recorder,'jpeg',degrade)},
   );
-  assert.equal(result.status,502);
-  assert.equal(result.body.code,'stylist6_visual_quality_unmet');
+  assert.equal(result.status,200);
+  assert.ok(result.body.outfits.length >= 1, 'best-match fallback must return highest-scoring real candidates');
   assert.equal(result.body.visualStatus,'NVIDIA_EVALUATED_NO_CHANGE');
-  assert.deepEqual(result.body.outfits,[]);
+  assert.equal(result.body.visualReceipt.visualApproval,'best_match_fallback');
+  assert.equal(result.body.visualReceipt.displayedJudged,0);
   assert.equal(result.body.diagnostics.visualReviewCoverage.approved,0);
+  assert.equal(result.body.diagnostics.bestMatchFallback,true);
+  assert.equal(result.body.diagnostics.visualQualityFallback,true);
   assert.ok(result.body.diagnostics.visualQualityDecisions?.length > 0);
   assert.ok(result.body.diagnostics.visualQualityDecisions.every(x => x.reason === 'below_quality_floor' && x.quality < 0.68));
   assert.ok(recorder.prompts.length>0);
@@ -3071,4 +3087,279 @@ test('handleStylist6CloudGenerate forwards seed/exclusions to autonomousStylist 
   assert.equal(typeof fbLog[1].elapsedMs, 'number');
   assert.equal(typeof fbLog[1].remainingMs, 'number');
   assert.ok(res.status === 200 || res.status === 502);
+});
+
+
+test('Issue #1: pinned outerwear in hot weather (30C), shop anchor failing soft hygiene, and pinned dress anchor all assemble real outfits', async () => {
+  // 1. Pinned outerwear in 30C hot weather (previously forced layerPolicy:'absent' -> anchor_outfit_unavailable)
+  const warmAnchor = await signedCall({
+    request: {
+      ...baseRequest,
+      sourceMode: 'mixed',
+      style: 'casual',
+      occasion: 'Everyday',
+      weather: { temp: 30, condition: 'clear' },
+      requiredIds: ['w-jacket'],
+      generationRequestId: 'issue1-warm-outerwear-anchor',
+    },
+  }, {}, {
+    wardrobeRows: [
+      ...WARDROBE,
+      { id: 'w-jacket', name: 'Light Beige Linen Blazer', category: 'outerwear', type: 'blazer', primary_color: 'beige', image_url: 'https://cdn.example/w-jacket.jpg' },
+    ],
+  });
+  assert.equal(warmAnchor.status, 200);
+  assert.equal(warmAnchor.body.status, 'complete');
+  assert.equal(warmAnchor.body.outfits.length, 3);
+  assert.ok(warmAnchor.body.outfits.every((o) => o.items.some((it) => it.id === 'w-jacket')));
+
+  // 2. Pinned shop anchor with eveningwear/presentation hygiene mismatch + shop_ prefix
+  const tuxedoShopRows = SHOP.map((row) => row.id === 'outer-1'
+    ? { ...row, name: 'Black Satin Shawl Tuxedo Dinner Jacket', gender: 'menswear' }
+    : row);
+  const shopAnchor = await signedCall({
+    request: {
+      ...baseRequest,
+      sourceMode: 'catalog',
+      style: 'classic',
+      occasion: 'Work',
+      presentation: 'womenswear',
+      requiredIds: ['shop_outer-1'],
+      generationRequestId: 'issue1-shop-anchor-hygiene',
+    },
+  }, {}, { shopRows: tuxedoShopRows });
+  assert.equal(shopAnchor.status, 200);
+  assert.ok(shopAnchor.body.outfits.length >= 1);
+  assert.ok(shopAnchor.body.outfits.every((o) => o.items.some((it) => it.id === 'outer-1')));
+
+  // 3. Pinned wardrobe dress anchor (wardrobe dress + shoes -> never drops dress slot)
+  const dressAnchor = await signedCall({
+    request: {
+      ...baseRequest,
+      sourceMode: 'wardrobe',
+      style: 'classic',
+      occasion: 'Date night',
+      requiredIds: ['w-dress'],
+      generationRequestId: 'issue1-dress-anchor',
+    },
+  }, {}, {
+    wardrobeRows: [
+      { id: 'w-dress', name: 'Emerald Silk Midi Dress', category: 'dress', type: 'dress', primary_color: 'green', image_url: 'https://cdn.example/w-dress.jpg' },
+      { id: 'w-heels', name: 'Black Leather Loafers', category: 'shoes', type: 'loafers', primary_color: 'black', image_url: 'https://cdn.example/w-heels.jpg' },
+      { id: 'w-coat', name: 'Camel Wool Coat', category: 'outerwear', type: 'coat', primary_color: 'camel', image_url: 'https://cdn.example/w-coat.jpg' },
+    ],
+  });
+  assert.equal(dressAnchor.status, 200);
+  assert.ok(dressAnchor.body.outfits.length >= 1);
+  assert.ok(dressAnchor.body.outfits.every((o) => o.items.some((it) => it.id === 'w-dress' && it.macroCategory === 'dress')));
+  assert.ok(dressAnchor.body.outfits.every((o) => o.items.every((it) => it.isShopItem === false)));
+
+  // 4. Wardrobe anchor requested from catalog payload upgrades seamlessly to mixed
+  const catalogWithOwnedAnchor = await signedCall({
+    request: {
+      ...baseRequest,
+      sourceMode: 'catalog',
+      requiredIds: [WARDROBE[0].id],
+      generationRequestId: 'issue1-catalog-owned-anchor',
+    },
+  });
+  assert.equal(catalogWithOwnedAnchor.status, 200);
+  assert.equal(catalogWithOwnedAnchor.body.sourceMode, 'mixed');
+  assert.ok(catalogWithOwnedAnchor.body.outfits.every((o) => o.items.some((it) => it.id === WARDROBE[0].id)));
+});
+
+test('Issue #1: womenswear presentation on menswear-only catalog, sparse wardrobes (0 shoes / 0 tops), and 75s missing-outerwear catalog all return best real matches', async () => {
+  // 1. Womenswear presentation on menswear-only shop_catalog (mirrors live production DB with 0 womenswear rows)
+  const menswearOnly = SHOP.map((row) => ({ ...row, gender: 'menswear' }));
+  const womensRes = await signedCall({
+    request: {
+      ...baseRequest,
+      sourceMode: 'catalog',
+      presentation: 'womenswear',
+      bodyProfile: { gender: 'female' },
+      generationRequestId: 'issue1-womenswear-presentation-fallback',
+    },
+  }, {}, { shopRows: menswearOnly });
+  assert.equal(womensRes.status, 200);
+  assert.equal(womensRes.body.status, 'complete');
+  assert.equal(womensRes.body.outfits.length, 3);
+  assert.equal(womensRes.body.diagnostics?.presentationFallbackRelaxed, true);
+
+  // 2. Sparse wardrobe with 0 shoes returns honest partial-slot owned looks (never fabricates shoes or leaks shop items)
+  const noShoesWardrobe = [
+    { id: 'ws-top-1', name: 'White Cotton Shirt', category: 'top', type: 'shirt', primary_color: 'white', image_url: 'https://cdn.example/ws-top-1.jpg' },
+    { id: 'ws-top-2', name: 'Navy Polo Shirt', category: 'top', type: 'polo', primary_color: 'navy', image_url: 'https://cdn.example/ws-top-2.jpg' },
+    { id: 'ws-bot-1', name: 'Grey Wool Trousers', category: 'bottom', type: 'trousers', primary_color: 'grey', image_url: 'https://cdn.example/ws-bot-1.jpg' },
+  ];
+  const noShoesRes = await signedCall({
+    request: {
+      ...baseRequest,
+      sourceMode: 'wardrobe',
+      generationRequestId: 'issue1-sparse-no-shoes',
+    },
+  }, {}, { wardrobeRows: noShoesWardrobe });
+  assert.equal(noShoesRes.status, 200);
+  assert.ok(noShoesRes.body.outfits.length >= 1);
+  assert.equal(noShoesRes.body.diagnostics?.sparseWardrobePartialSlots, true);
+  assert.ok(noShoesRes.body.diagnostics?.missingWardrobeSlots?.includes('shoes'));
+  assert.ok(noShoesRes.body.outfits.every((o) => o.items.every((it) => it.isShopItem === false && !String(it.id).startsWith('placeholder_'))));
+
+  // 3. Sparse wardrobe with only sweaters (mapped to outerwear) + bottoms + shoes (0 tops) promotes knitwear cleanly
+  const sweaterOnlyWardrobe = [
+    { id: 'sw-1', name: 'Cream Merino Sweater', category: 'outerwear', type: 'sweater', primary_color: 'cream', image_url: 'https://cdn.example/sw-1.jpg' },
+    { id: 'sw-bot', name: 'Navy Tailored Trousers', category: 'bottom', type: 'trousers', primary_color: 'navy', image_url: 'https://cdn.example/sw-bot.jpg' },
+    { id: 'sw-shoe', name: 'Brown Leather Loafers', category: 'shoes', type: 'loafers', primary_color: 'brown', image_url: 'https://cdn.example/sw-shoe.jpg' },
+  ];
+  const sweaterRes = await signedCall({
+    request: {
+      ...baseRequest,
+      sourceMode: 'wardrobe',
+      requiredIds: ['sw-1'],
+      generationRequestId: 'issue1-sparse-sweater-as-top',
+    },
+  }, {}, { wardrobeRows: sweaterOnlyWardrobe });
+  assert.equal(sweaterRes.status, 200);
+  assert.ok(sweaterRes.body.outfits.length >= 1);
+  assert.ok(sweaterRes.body.outfits.every((o) => o.items.some((it) => it.id === 'sw-1')));
+  assert.ok(sweaterRes.body.outfits.every((o) => o.items.length === 3));
+
+  // 4. 75s catalog mode with 0 outerwear items falls back to valid 3-item looks instead of failing 502
+  const noOuterShop = SHOP.filter((row) => row.fashion_slot !== 'outerwear');
+  const body75 = JSON.stringify({
+    request: {
+      ...baseRequest,
+      sourceMode: 'catalog',
+      weather: { temp: 22, condition: 'clear' },
+      generationRequestId: 'issue1-75s-catalog-no-outerwear',
+    },
+  });
+  const sig75 = await signStylistTransport({ secret: SECRET, body: body75, authorization: `Bearer ${JWT}` });
+  const { io: io75 } = makeIo({ shopRows: noOuterShop });
+  const res75 = await handleStylist6CloudGenerate({
+    method: 'POST',
+    headers: { authorization: `Bearer ${JWT}`, ...sig75 },
+    bodyText: body75,
+    env,
+    io: io75,
+    timeoutMs: 75_000,
+  });
+  assert.equal(res75.status, 200);
+  assert.equal(res75.body.outfits.length, 3);
+  assert.equal(res75.body.diagnostics?.catalogFourItemFallbackToThreeItem, true);
+  assert.ok(res75.body.outfits.every((o) => o.items.length === 3));
+});
+
+
+test('Issue #1 audit (#18): Uzbek ko\'ylak maps to top/shirt, 75s partial 4-item trim keeps 3-look complete deck, and out-of-window active shop anchor resolves via fetchShopRowsByIds', async () => {
+  // 1. Uzbek shirt classification matches deck_editorial_copy taxonomy (never misclassified as dress)
+  const uzShirt = projectWardrobeItem({
+    id: 'uz-shirt-1',
+    name: "Oq ko'ylak",
+    primary_color: 'white',
+    image_url: 'https://cdn.example/uz-shirt.jpg',
+  });
+  assert.equal(uzShirt?.macroCategory, 'top');
+  assert.equal(uzShirt?.subtype, 'shirt');
+  const uzOvershirt = projectWardrobeItem({
+    id: 'uz-outer-1',
+    name: "Ustki ko'ylak",
+    primary_color: 'navy',
+    image_url: 'https://cdn.example/uz-outer.jpg',
+  });
+  assert.equal(uzOvershirt?.macroCategory, 'outerwear');
+
+  // 2. 75s catalog mode with only 1 outerwear + 3 tops/bottoms/shoes -> mixed [4-item, 3-item, 3-item]
+  // fallback must NOT be trimmed down to a 1-look non-NVIDIA partial that shipped iOS 4.0 (73) rejects
+  const singleOuterShop = SHOP.filter((row) => row.fashion_slot !== 'outerwear' || row.id === 'outer-1');
+  const singleOuterBody = JSON.stringify({
+    request: {
+      ...baseRequest,
+      sourceMode: 'catalog',
+      weather: { temp: 22, condition: 'clear' },
+      style: 'sport',
+      occasion: 'Gym workout',
+      generationRequestId: 'issue1-75s-partial-trim-rescue',
+    },
+  });
+  const sigTrim = await signStylistTransport({ secret: SECRET, body: singleOuterBody, authorization: `Bearer ${JWT}` });
+  const { io: ioTrim } = makeIo({ shopRows: singleOuterShop });
+  const resTrim = await handleStylist6CloudGenerate({
+    method: 'POST',
+    headers: { authorization: `Bearer ${JWT}`, ...sigTrim },
+    bodyText: singleOuterBody,
+    env,
+    io: ioTrim,
+    timeoutMs: 75_000,
+  });
+  assert.equal(resTrim.status, 200);
+  assert.equal(resTrim.body.status, 'complete');
+  assert.equal(resTrim.body.outfits.length, 3);
+  assert.equal(resTrim.body.diagnostics?.catalogFourItemFallbackToThreeItem, true);
+
+  // 3. Active pinned shop anchor outside the initial 100/slot RPC window resolves via fetchShopRowsByIds
+  const outsideAnchorRow = {
+    id: 'outside-anchor-shirt',
+    name: 'Sky Blue Cotton Oxford Shirt',
+    brand: 'Atelier',
+    category: 'tops',
+    garment_type: 'upper_body',
+    price: 180000,
+    currency: 'UZS',
+    image_url: 'https://cdn.example/outside-anchor-shirt.jpg',
+    source_url: 'https://store.example/products/outside-anchor-shirt',
+    is_active: true,
+  };
+  let lookupArgs = null;
+  const outsideBody = JSON.stringify({
+    request: {
+      ...baseRequest,
+      sourceMode: 'catalog',
+      requiredIds: ['shop_outside-anchor-shirt'],
+      generationRequestId: 'issue1-outside-window-anchor',
+    },
+  });
+  const sigOutside = await signStylistTransport({ secret: SECRET, body: outsideBody, authorization: `Bearer ${JWT}` });
+  const { io: ioOutside } = makeIo({ shopRows: SHOP });
+  const resOutside = await handleStylist6CloudGenerate({
+    method: 'POST',
+    headers: { authorization: `Bearer ${JWT}`, ...sigOutside },
+    bodyText: outsideBody,
+    env,
+    io: {
+      ...ioOutside,
+      fetchShopRowsByIds: async (ids) => {
+        lookupArgs = ids;
+        return [outsideAnchorRow];
+      },
+    },
+  });
+  assert.equal(resOutside.status, 200);
+  assert.ok(Array.isArray(lookupArgs) && lookupArgs.includes('shop_outside-anchor-shirt'));
+  assert.equal(resOutside.body.outfits.length, 3);
+  assert.ok(resOutside.body.outfits.every((o) => o.items.some((it) => it.id === 'outside-anchor-shirt')));
+
+  // Truly missing / inactive anchor still fails 422 anchor_not_found with zero quota debit
+  const missingBody = JSON.stringify({
+    request: {
+      ...baseRequest,
+      sourceMode: 'catalog',
+      requiredIds: ['shop_does-not-exist'],
+      generationRequestId: 'issue1-truly-missing-anchor',
+    },
+  });
+  const sigMissing = await signStylistTransport({ secret: SECRET, body: missingBody, authorization: `Bearer ${JWT}` });
+  const missingHarness = makeIo({ shopRows: SHOP });
+  const resMissing = await handleStylist6CloudGenerate({
+    method: 'POST',
+    headers: { authorization: `Bearer ${JWT}`, ...sigMissing },
+    bodyText: missingBody,
+    env,
+    io: {
+      ...missingHarness.io,
+      fetchShopRowsByIds: async () => [],
+    },
+  });
+  assert.equal(resMissing.status, 422);
+  assert.equal(resMissing.body.code, 'anchor_not_found');
+  assert.equal(missingHarness.calls.debitQuota, 0);
 });

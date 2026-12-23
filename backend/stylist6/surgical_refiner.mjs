@@ -1764,7 +1764,7 @@ export async function swapSingleSlot({
     resolvePhoto,
   });
 
-  const ranked = rankSlotReplacementCandidates({
+  let ranked = rankSlotReplacementCandidates({
     look,
     targetSlot: slot,
     directive: String(reason || ''),
@@ -1777,6 +1777,25 @@ export async function swapSingleSlot({
     priceToBudgetCurrency,
     limit: visualSwapEnabled ? Math.max(24, maxCandidates * 4) : Math.max(1, Math.min(12, maxCandidates * 2)),
   });
+
+  // Progressive recency relaxation: if exclusion history exhausted every
+  // alternative in this slot, keep only the currently displayed item excluded
+  // so 1-tap Swap still returns the best real alternative instead of failing.
+  if (!ranked.length && excludedSet.size > 1) {
+    ranked = rankSlotReplacementCandidates({
+      look,
+      targetSlot: slot,
+      directive: String(reason || ''),
+      defectCategory: String(reason || ''),
+      catalogPool,
+      context,
+      personalStyleDna,
+      excludedIds: new Set([String(previousItem.id)]),
+      qualityMap,
+      priceToBudgetCurrency,
+      limit: visualSwapEnabled ? Math.max(24, maxCandidates * 4) : Math.max(1, Math.min(12, maxCandidates * 2)),
+    });
+  }
 
   if (!ranked.length) {
     return {

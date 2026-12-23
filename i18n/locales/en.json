@@ -1902,7 +1902,9 @@
     "grantAccess": "Grant Access",
     "recording": "Recording",
     "photo": "Photo",
-    "video": "Video"
+    "video": "Video",
+    "panSlowlyHint": "Pan slowly across your closet for best results",
+    "failedRecordVideo": "Failed to record video. Please try again."
   },
   "chat": {
     "title": "Stylist",
@@ -2225,7 +2227,11 @@
     "outfit": "Outfit {{index}}",
     "itemsSaved": "{{count}} items saved to your wardrobe. They will sync automatically.",
     "foundItems": "{{count}} items found",
-    "itemsCount": "{{count}} items"
+    "itemsCount": "{{count}} items",
+    "recordVideo": "Record Closet Video",
+    "recordVideoDesc": "Pan slowly across your rack in 15–60s",
+    "cancel": "Cancel",
+    "savingProgress": "Saving {{done}} / {{total}}…"
   },
   "auth": {
     "signIn": "Sign In",

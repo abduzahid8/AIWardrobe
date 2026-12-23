@@ -15,6 +15,7 @@ export interface WardrobeVideoSampleOptions {
 
 export interface ReadWardrobeVideoFramesOptions extends WardrobeVideoSampleOptions {
   maxDimension?: number;
+  fallbackDurationMs?: number;
   onFrameProgress?: (done: number, total: number) => void;
 }
 
@@ -22,7 +23,9 @@ const MAX_WARDROBE_SAMPLE_FRAMES = 36;
 const DEFAULT_WARDROBE_MIN_FRAMES = 4;
 const DEFAULT_WARDROBE_MAX_FRAMES = 24;
 const DEFAULT_WARDROBE_INTERVAL_MS = 1000;
-const DEFAULT_WARDROBE_MAX_DIMENSION = 1280;
+const DEFAULT_WARDROBE_MAX_DIMENSION = 1024;
+const DEFAULT_METADATA_TIMEOUT_MS = 10_000;
+const WARDROBE_METADATA_TIMEOUT_MS = 20_000;
 
 function createAbortError(): Error {
   return Object.assign(new Error('Video analysis cancelled'), { name: 'AbortError' });
@@ -88,7 +91,8 @@ export function wardrobeVideoSampleTimes(
 async function withLoadedVideo<T>(
   uri: string,
   signal: AbortSignal | undefined,
-  consume: (player: VideoPlayer, duration: number) => Promise<T>
+  consume: (player: VideoPlayer, duration: number) => Promise<T>,
+  metadataTimeoutMs = DEFAULT_METADATA_TIMEOUT_MS
 ): Promise<T> {
   if (signal?.aborted) throw createAbortError();
   // An empty player plus replaceAsync avoids synchronous asset loading on iOS.
@@ -123,7 +127,7 @@ async function withLoadedVideo<T>(
           if (event.status === 'error') finish(undefined, new Error('Unable to read video metadata'));
         })
       );
-      timer = setTimeout(() => finish(undefined, new Error('Video metadata timed out')), 10000);
+      timer = setTimeout(() => finish(undefined, new Error('Video metadata timed out')), metadataTimeoutMs);
       onAbort = () => finish(undefined, createAbortError());
       signal?.addEventListener('abort', onAbort, { once: true });
       if (signal?.aborted) {
@@ -164,14 +168,19 @@ async function encodeThumbnailsToJpeg(
   times: number[],
   signal: AbortSignal | undefined,
   compress: number,
-  onFrameProgress?: (done: number, total: number) => void
+  onFrameProgress?: (done: number, total: number) => void,
+  allowPartial = false
 ): Promise<VideoFrameSample[]> {
   const { ImageManipulator, SaveFormat } = require('expo-image-manipulator') as typeof import('expo-image-manipulator');
-  if (thumbnails.length !== times.length) throw new Error('Incomplete video frames');
+  if (thumbnails.length === 0 || (!allowPartial && thumbnails.length !== times.length)) {
+    throw new Error('Incomplete video frames');
+  }
   const frames: VideoFrameSample[] = [];
+  const totalCount = thumbnails.length;
   for (let index = 0; index < thumbnails.length; index++) {
     if (signal?.aborted) throw createAbortError();
-    const context = ImageManipulator.manipulate(thumbnails[index]);
+    const thumb = thumbnails[index] as VideoThumbnail & { requestedTime?: number; actualTime?: number };
+    const context = ImageManipulator.manipulate(thumb);
     let image: Awaited<ReturnType<typeof context.renderAsync>> | undefined;
     let temporary: string | undefined;
     try {
@@ -180,8 +189,17 @@ async function encodeThumbnailsToJpeg(
       temporary = saved.uri;
       if (!saved.base64) throw new Error('Video frame encoding failed');
       if (signal?.aborted) throw createAbortError();
-      frames.push({ timeMs: times[index], base64: saved.base64 });
-      onFrameProgress?.(index + 1, thumbnails.length);
+      const thumbTimeMs =
+        typeof thumb?.requestedTime === 'number' && Number.isFinite(thumb.requestedTime) && thumb.requestedTime >= 0
+          ? Math.round(thumb.requestedTime * 1000)
+          : times[Math.min(index, times.length - 1)];
+      frames.push({ timeMs: thumbTimeMs, base64: saved.base64 });
+      onFrameProgress?.(index + 1, totalCount);
+    } catch (error: any) {
+      if (!allowPartial || error?.name === 'AbortError' || signal?.aborted) {
+        throw error;
+      }
+      console.warn(`Skipping failed wardrobe frame encode at index ${index}:`, error);
     } finally {
       image?.release();
       context.release();
@@ -189,6 +207,79 @@ async function encodeThumbnailsToJpeg(
     }
   }
   if (signal?.aborted) throw createAbortError();
+  if (frames.length === 0) throw new Error('Incomplete video frames');
+  return frames;
+}
+
+async function extractWardrobeFramesWithFallbackThumbnails(
+  uri: string,
+  times: number[],
+  maxDimension: number,
+  signal: AbortSignal | undefined,
+  onFrameProgress?: (done: number, total: number) => void
+): Promise<VideoFrameSample[]> {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const VideoThumbnails = require('expo-video-thumbnails') as typeof import('expo-video-thumbnails');
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { ImageManipulator, SaveFormat } = require('expo-image-manipulator') as typeof import('expo-image-manipulator');
+  const frames: VideoFrameSample[] = [];
+  for (let index = 0; index < times.length; index++) {
+    if (signal?.aborted) throw createAbortError();
+    const time = times[index];
+    let thumbUri: string | undefined;
+    let resizedUri: string | undefined;
+    try {
+      const thumb = await VideoThumbnails.getThumbnailAsync(uri, { time, quality: 0.85 });
+      thumbUri = thumb?.uri;
+      if (!thumbUri) continue;
+      if (signal?.aborted) throw createAbortError();
+
+      let base64: string | undefined;
+      if (typeof ImageManipulator?.manipulate === 'function') {
+        try {
+          const context = ImageManipulator.manipulate(thumbUri);
+          let rendered: Awaited<ReturnType<typeof context.renderAsync>> | undefined;
+          try {
+            if (
+              typeof thumb.width === 'number' &&
+              typeof thumb.height === 'number' &&
+              Math.max(thumb.width, thumb.height) > maxDimension
+            ) {
+              context.resize(
+                thumb.width >= thumb.height ? { width: maxDimension } : { height: maxDimension }
+              );
+            }
+            rendered = await context.renderAsync();
+            const saved = await rendered.saveAsync({ format: SaveFormat.JPEG, compress: 0.82, base64: true });
+            resizedUri = saved.uri && saved.uri !== thumbUri ? saved.uri : undefined;
+            base64 = saved.base64;
+          } finally {
+            rendered?.release();
+            context.release();
+          }
+        } catch (manipulateErr: any) {
+          if (manipulateErr?.name === 'AbortError' || signal?.aborted) throw manipulateErr;
+          console.warn(`ImageManipulator failed on fallback thumbnail at ${time}ms, reading raw file:`, manipulateErr);
+        }
+      }
+      if (!base64) {
+        base64 = await FileSystem.readAsStringAsync(thumbUri, { encoding: 'base64' });
+      }
+      if (signal?.aborted) throw createAbortError();
+      if (base64) {
+        frames.push({ timeMs: time, base64 });
+        onFrameProgress?.(frames.length, times.length);
+      }
+    } catch (error: any) {
+      if (error?.name === 'AbortError' || signal?.aborted) throw error;
+      console.warn(`Fallback thumbnail extraction failed at ${time}ms:`, error);
+    } finally {
+      if (resizedUri) await FileSystem.deleteAsync(resizedUri, { idempotent: true }).catch(() => undefined);
+      if (thumbUri) await FileSystem.deleteAsync(thumbUri, { idempotent: true }).catch(() => undefined);
+    }
+  }
+  if (signal?.aborted) throw createAbortError();
+  if (frames.length === 0) throw new Error('Incomplete video frames');
   return frames;
 }
 
@@ -204,7 +295,7 @@ export function readAccurateVideoFrames(uri: string, signal?: AbortSignal): Prom
     const times = videoSampleTimes(duration);
     const thumbnails = await player.generateThumbnailsAsync(
       times.map(time => time / 1000),
-      { maxWidth: 1600, maxHeight: 1600 }
+      { maxWidth: VIDEO_CLASSIFICATION_MAX_EDGE, maxHeight: VIDEO_CLASSIFICATION_MAX_EDGE }
     );
     try {
       return await encodeThumbnailsToJpeg(thumbnails, times, signal, 0.9);
@@ -350,34 +441,74 @@ async function readWebWardrobeVideoFrames(
 }
 
 /** Sample full-video wardrobe frames on both native (ExpoVideo + ImageManipulator) and Web (<video> + <canvas>). */
-export function readWardrobeVideoFrames(
+export async function readWardrobeVideoFrames(
   uri: string,
   signal?: AbortSignal,
   options?: ReadWardrobeVideoFramesOptions
 ): Promise<VideoFrameSample[]> {
-  if (signal?.aborted) return Promise.reject(createAbortError());
+  if (signal?.aborted) throw createAbortError();
   if (Platform.OS === 'web') {
     return readWebWardrobeVideoFrames(uri, signal, options);
   }
 
-  return withLoadedVideo(uri, signal, async (player, duration) => {
-    const times = wardrobeVideoSampleTimes(duration, {
-      targetIntervalMs: options?.targetIntervalMs,
-      minFrames: options?.minFrames,
-      maxFrames: options?.maxFrames,
-    });
-    const maxDimension =
-      Number.isFinite(options?.maxDimension) && (options?.maxDimension ?? 0) > 0
-        ? Math.round(options!.maxDimension!)
-        : DEFAULT_WARDROBE_MAX_DIMENSION;
-    const thumbnails = await player.generateThumbnailsAsync(
-      times.map(time => time / 1000),
-      { maxWidth: maxDimension, maxHeight: maxDimension }
+  const maxDimension =
+    Number.isFinite(options?.maxDimension) && (options?.maxDimension ?? 0) > 0
+      ? Math.round(options!.maxDimension!)
+      : DEFAULT_WARDROBE_MAX_DIMENSION;
+
+  try {
+    return await withLoadedVideo(
+      uri,
+      signal,
+      async (player, duration) => {
+        const times = wardrobeVideoSampleTimes(duration, {
+          targetIntervalMs: options?.targetIntervalMs,
+          minFrames: options?.minFrames,
+          maxFrames: options?.maxFrames,
+        });
+        try {
+          const thumbnails = await player.generateThumbnailsAsync(
+            times.map(time => time / 1000),
+            { maxWidth: maxDimension, maxHeight: maxDimension }
+          );
+          try {
+            return await encodeThumbnailsToJpeg(thumbnails, times, signal, 0.82, options?.onFrameProgress, true);
+          } finally {
+            for (const thumbnail of thumbnails) thumbnail.release();
+          }
+        } catch (error: any) {
+          if (error?.name === 'AbortError' || signal?.aborted) throw error;
+          console.warn('ExpoVideo generateThumbnailsAsync failed, falling back to expo-video-thumbnails:', error);
+          return await extractWardrobeFramesWithFallbackThumbnails(
+            uri,
+            times,
+            maxDimension,
+            signal,
+            options?.onFrameProgress
+          );
+        }
+      },
+      WARDROBE_METADATA_TIMEOUT_MS
     );
-    try {
-      return await encodeThumbnailsToJpeg(thumbnails, times, signal, 0.88, options?.onFrameProgress);
-    } finally {
-      for (const thumbnail of thumbnails) thumbnail.release();
-    }
-  });
+  } catch (error: any) {
+    if (error?.name === 'AbortError' || signal?.aborted) throw error;
+    const fallbackTimes =
+      typeof options?.fallbackDurationMs === 'number' &&
+      Number.isFinite(options.fallbackDurationMs) &&
+      options.fallbackDurationMs > 0
+        ? wardrobeVideoSampleTimes(options.fallbackDurationMs / 1000, {
+            targetIntervalMs: options?.targetIntervalMs,
+            minFrames: options?.minFrames,
+            maxFrames: options?.maxFrames,
+          })
+        : [500, 2000, 4000, 7000, 10000, 14000, 18000, 24000, 30000];
+    console.warn('ExpoVideo metadata loading failed, falling back to expo-video-thumbnails:', error);
+    return await extractWardrobeFramesWithFallbackThumbnails(
+      uri,
+      fallbackTimes,
+      maxDimension,
+      signal,
+      options?.onFrameProgress
+    );
+  }
 }

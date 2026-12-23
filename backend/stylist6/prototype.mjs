@@ -15,6 +15,7 @@ export const STYLIST6_VERSION='stylist6-visual-first-prototype-4';
 const VISUAL_NEAR_TIE=0.015;
 const PALETTE_MATCH_WEIGHT=0.15;
 const slots=['top','outerwear','bottom','shoes'];
+const admittedSlots=new Set([...slots,'dress']);
 const text=x=>String(x??'').trim().toLowerCase().replace(/[\s-]+/g,'_');
 const finite=x=>typeof x==='number'&&Number.isFinite(x);
 const isHttps=x=>{try{const u=new URL(x);return u.protocol==='https:'&&!!u.hostname&&!/^(localhost|127\.|10\.|192\.168\.|169\.254\.|0\.)/i.test(u.hostname)}catch{return false}};
@@ -52,14 +53,14 @@ function safeCatalogItem(raw,mode){
   item.subtype=text(item.subtype||item.visual?.subtype);
   item.color=text(item.color||item.visual?.color);
   item.texture=text(item.texture||item.visual?.texture);
-  if(!slots.includes(item.macroCategory)||!isHttps(item.imageUrl||item.image_url))return null;
+  if(!admittedSlots.has(item.macroCategory)||!isHttps(item.imageUrl||item.image_url))return null;
   if(mode==='catalog'&&item.isShopItem!==true)return null;
   if(mode==='wardrobe'&&item.isShopItem===true)return null;
   if(item.isShopItem===true&&(!isHttps(item.shopUrl||item.sourceUrl)||!finite(item.price)||item.price<=0||!/^[A-Z]{3}$/.test(item.currency||'')))return null;
   return Object.freeze(item);
 }
 const score=(item,brief)=>(
-  (brief.roles[item.macroCategory].includes(item.subtype)?1:0)
+  ((brief.roles[item.macroCategory]||[]).includes(item.subtype)?1:0)
   +(brief.palette.includes(item.color)?PALETTE_MATCH_WEIGHT:0)
   +(item.visualEvidenceVerified===true?0.05:0)
 );
@@ -67,7 +68,8 @@ function getRole(items,brief,slot,cap,rank,fashion,required){
   const slotItems=items.filter(i=>i.macroCategory===slot);
   const locked=fashion?slotItems.filter(i=>required.includes(i.id)):[];
   if(locked.length)return locked;
-  const matched=slotItems.filter(i=>brief.roles[slot].includes(i.subtype));
+  const briefRoles=brief.roles[slot]||[];
+  const matched=slot==='dress'?slotItems:slotItems.filter(i=>briefRoles.includes(i.subtype));
   // AI Creative Director's inventory-grounded roles are intentional. Do
   // not quietly replace them with unrelated garment subtypes just to fill
   // per-role retrieval capacity; fallback house briefs handle empty plans.
@@ -81,12 +83,38 @@ function getRole(items,brief,slot,cap,rank,fashion,required){
     const kind=fashion?fashion.family(i):i.subtype+'|'+i.color+'|'+i.texture;
     if(seen.has(kind))continue;
     chosen.push(i);seen.add(kind);
-    if(chosen.length===Math.min(cap,brief.roles[slot].length*2))break;
+    if(chosen.length===Math.min(cap,Math.max(1,briefRoles.length)*2))break;
   }
   for(const i of ranked){if(chosen.length>=cap)break;if(!chosen.includes(i))chosen.push(i)}
   return chosen;
 }
 function hashLook(items){return createHash('sha256').update(items.map(i=>i.id).sort().join('|')).digest('hex').slice(0,16)}
+function makeDressCandidateDeck(brief,pools,max,rank,admit){
+  const dresses=pools.dress||[];
+  const shoes=pools.shoes||[];
+  const layers=pools.outerwear||[];
+  if(!dresses.length||!shoes.length)return [];
+  const uppers=brief.layerPolicy==='absent'?dresses.map(d=>[d]):
+    dresses.flatMap(d=>layers.map(l=>[d,l]));
+  const candidates=[];
+  for(const upper of uppers)for(const shoe of shoes){
+    const items=[...upper,shoe];
+    if(new Set(items.map(x=>x.id)).size!==items.length||!admit(items))continue;
+    candidates.push({id:'s6_'+hashLook(items),briefId:brief.id,brief,items,
+      seedScore:items.reduce((s,i)=>s+rank(i,brief),0)/items.length});
+  }
+  candidates.sort((a,b)=>b.seedScore-a.seedScore||a.id.localeCompare(b.id));
+  const selected=[],usage=new Map();
+  for(const pass of [0,1,2,3]){
+    for(const c of candidates){
+      if(selected.length>=max)break;
+      if(selected.some(v=>v.id===c.id))continue;
+      if(c.items.some(i=>(usage.get(i.id)||0)>pass))continue;
+      selected.push(c);for(const i of c.items)usage.set(i.id,(usage.get(i.id)||0)+1);
+    }
+  }
+  return selected;
+}
 function makeCandidateDeck(brief,pools,max,rank,admit){
   const pairs=brief.layerPolicy==='absent'?pools.top.map(t=>[t]):
     pools.top.flatMap(t=>pools.outerwear.map(l=>[t,l]));
@@ -226,8 +254,10 @@ export async function shortlistRetrievalDeck({
   const relaxedSlots = [];
   if (excludedBases.size) {
     const kept = items.filter((i)=>!excludedBases.has(baseProductId(i.id)));
-    for (const slot of ['top','bottom','shoes']) {
-      if (!kept.some((i)=>i.macroCategory===slot)) relaxedSlots.push(slot);
+    for (const slot of ['top','outerwear','bottom','shoes','dress']) {
+      if (items.some((i)=>i.macroCategory===slot) && !kept.some((i)=>i.macroCategory===slot)) {
+        relaxedSlots.push(slot);
+      }
     }
     items = relaxedSlots.length
       ? items.filter((i)=>relaxedSlots.includes(i.macroCategory) || !excludedBases.has(baseProductId(i.id)))
@@ -248,25 +278,48 @@ export async function shortlistRetrievalDeck({
   };
   const admit=fashion?parts=>required.every(id=>parts.some(i=>i.id===id))&&
     !parts.some((item,index)=>parts.slice(0,index).some(other=>sameProduct(item,other)))&&budgetAdmits(parts):()=>true;
+  const hasLockedDress=required.length>0&&items.some(i=>i.macroCategory==='dress'&&required.includes(i.id));
+  const hasAnyDress=items.some(i=>i.macroCategory==='dress');
   for(const b of briefs){
     const roles=Object.fromEntries(slots.map(slot=>[slot,getRole(items,b,slot,perRole,rank,fashion,required)]));
-    if(!roles.top.length||!roles.bottom.length||!roles.shoes.length)continue;
+    const dressPool=hasAnyDress?getRole(items,b,'dress',perRole,rank,fashion,required):[];
+    const canBuildStandard=!hasLockedDress&&roles.top.length>0&&roles.bottom.length>0&&roles.shoes.length>0;
+    const canBuildDress=dressPool.length>0&&roles.shoes.length>0&&(hasLockedDress||!canBuildStandard||options.allowDressCompositions===true);
+    if(!canBuildStandard&&!canBuildDress)continue;
     for(const policy of b.layerPolicy==='optional'?['required','absent']:[b.layerPolicy]){
-      if(policy==='required'&&!roles.outerwear.length)continue;
-      const candidates=makeCandidateDeck({...b,layerPolicy:policy},roles,briefCandidates,rank,admit);
-      for(const c of candidates){
-        if(required.some(id=>!c.items.some(i=>i.id===id)))continue;
-        const gate=await hardGate(c.items.map(i=>i),request);
-        if(!gate||gate.ok!==true){rejections.hardGate++;continue}
-        if(!fashion&&!budgetAdmits(c.items))continue;
-        if(fashion){
-          const quality=fashion.rankLook(c.items,c.brief);
-          if(!quality){rejections.coherence++;continue}
-          c.fashion=quality;
-          c.seedScore=quality.score;
+      if(canBuildStandard&&(policy!=='required'||roles.outerwear.length)){
+        const candidates=makeCandidateDeck({...b,layerPolicy:policy},roles,briefCandidates,rank,admit);
+        for(const c of candidates){
+          if(required.some(id=>!c.items.some(i=>i.id===id)))continue;
+          const gate=await hardGate(c.items.map(i=>i),request);
+          if(!gate||gate.ok!==true){rejections.hardGate++;continue}
+          if(!fashion&&!budgetAdmits(c.items))continue;
+          if(fashion){
+            const quality=fashion.rankLook(c.items,c.brief);
+            if(!quality){rejections.coherence++;continue}
+            c.fashion=quality;
+            c.seedScore=quality.score;
+          }
+          const prior=all.get(c.id);
+          if(!prior||c.seedScore>prior.seedScore)all.set(c.id,c);
         }
-        const prior=all.get(c.id);
-        if(!prior||c.seedScore>prior.seedScore)all.set(c.id,c);
+      }
+      if(canBuildDress&&(policy!=='required'||roles.outerwear.length)){
+        const dressCandidates=makeDressCandidateDeck({...b,layerPolicy:policy},{...roles,dress:dressPool},briefCandidates,rank,admit);
+        for(const c of dressCandidates){
+          if(required.some(id=>!c.items.some(i=>i.id===id)))continue;
+          const gate=await hardGate(c.items.map(i=>i),request);
+          if(!gate||gate.ok!==true){rejections.hardGate++;continue}
+          if(!fashion&&!budgetAdmits(c.items))continue;
+          if(fashion){
+            const quality=fashion.rankLook(c.items,c.brief);
+            if(!quality){rejections.coherence++;continue}
+            c.fashion=quality;
+            c.seedScore=quality.score;
+          }
+          const prior=all.get(c.id);
+          if(!prior||c.seedScore>prior.seedScore)all.set(c.id,c);
+        }
       }
     }
   }

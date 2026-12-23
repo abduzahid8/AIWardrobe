@@ -7,6 +7,7 @@ import {
   findLikelyClosetDuplicate,
   mapToClosetCategory,
   resolveColorHex,
+  resolveWardrobeItemCategory,
 } from '../../src/features/wardrobe/wardrobeUtils';
 import { useVideoAnalysis } from '../../src/features/wardrobe/useVideoAnalysis';
 import { commitScanReview, acknowledgeSavedScanReviewItems } from '../../src/services/scanReviews';
@@ -362,6 +363,18 @@ describe('wardrobeUtils color & category & duplicate helpers', () => {
     expect(mapToClosetCategory('dress shoes')).toBe('shoes');
     expect(mapToClosetCategory('leather tote', 'accessories')).toBe('accessories');
     expect(mapToClosetCategory('custom item', 'bottoms')).toBe('bottoms');
+
+    // Canonical singular DB categories preserve outerwear and dress for Stylist 6
+    expect(resolveWardrobeItemCategory('t-shirt', 'tops')).toBe('top');
+    expect(resolveWardrobeItemCategory('striped dress shirt', 'tops')).toBe('top');
+    expect(resolveWardrobeItemCategory('wool blazer', 'outerwear')).toBe('outerwear');
+    expect(resolveWardrobeItemCategory('maxi dress', 'dresses')).toBe('dress');
+    expect(resolveWardrobeItemCategory('chinos', 'bottoms')).toBe('bottom');
+    expect(resolveWardrobeItemCategory('dress pants', 'bottoms')).toBe('bottom');
+    expect(resolveWardrobeItemCategory('dress shoes', 'shoes')).toBe('shoes');
+    expect(resolveWardrobeItemCategory('leather tote', 'accessories')).toBe('accessory');
+    expect(resolveWardrobeItemCategory('custom item', 'outerwear')).toBe('outerwear');
+    expect(resolveWardrobeItemCategory('custom item', 'dresses')).toBe('dress');
   });
 
   it('detects likely duplicates in closet without false positives', () => {
@@ -649,11 +662,11 @@ describe('WardrobeVideoScreen whole-wardrobe review UI & web picking & saveToWar
     });
 
     expect(mockAddItem).toHaveBeenCalledTimes(3);
-    // Chinos (item #2): real colorHex #C7B299, cutoutImage preferred, subCategory preserved
+    // Chinos (item #2): real colorHex #C7B299, cutoutImage preferred, subCategory preserved, canonical DB category
     expect(mockAddItem.mock.calls[0][0]).toMatchObject({
       userId: OWNER_ID,
       imageUrl: 'data:image/png;base64,CHINOS_CUTOUT',
-      category: 'bottoms',
+      category: 'bottom',
       subCategory: 'chinos',
       primaryColor: 'beige',
       colorHex: '#C7B299',
@@ -673,7 +686,7 @@ describe('WardrobeVideoScreen whole-wardrobe review UI & web picking & saveToWar
     expect(mockAddItem.mock.calls[2][0]).toMatchObject({
       userId: OWNER_ID,
       imageUrl: 'data:image/png;base64,SHIRT_CUTOUT',
-      category: 'tops',
+      category: 'top',
       subCategory: 'striped dress shirt',
       primaryColor: 'blue',
       colorHex: '#007AFF',
@@ -735,7 +748,7 @@ describe('WardrobeVideoScreen whole-wardrobe review UI & web picking & saveToWar
 
     expect(mockAddItem).toHaveBeenCalledTimes(2);
     expect(mockAddItem.mock.calls[1][0]).toMatchObject({
-      category: 'tops',
+      category: 'outerwear',
       subCategory: 'blazer',
     });
     expect(mockAddItem.mock.calls[0][1]).toEqual({ idempotencyId: '22222222-2222-4222-8222-000000000001' });
@@ -745,5 +758,80 @@ describe('WardrobeVideoScreen whole-wardrobe review UI & web picking & saveToWar
       '22222222-2222-4222-8222-000000000001',
       '22222222-2222-4222-8222-000000000002',
     ]);
+  });
+
+  it('surfaces friendly message on 403 feature_limit_reached without queueing offline', async () => {
+    const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    mockDigitizeWardrobeFromVideo.mockRejectedValueOnce(
+      Object.assign(new Error('feature_limit_reached'), { code: 'feature_limit_reached', status: 403 })
+    );
+
+    const { result } = renderHook(() => useVideoAnalysis());
+    await act(async () => {
+      expect(await result.current.analyzeVideo('file:///quota-closet.mp4')).toBe(false);
+    });
+    errorSpy.mockRestore();
+
+    expect(useUploadQueueStore.getState().pendingUploads).toHaveLength(0);
+    expect(alertSpy).toHaveBeenCalledWith(
+      'videoAnalysis.analysisFailed',
+      expect.stringContaining('Daily wardrobe scan limit reached')
+    );
+  });
+
+  it('allows iOS limited photo library access, detects .mov videos by extension, ignores user cancel without alerting, and respects Crop preview toggle on save', async () => {
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'ios' });
+    const ImagePicker = require('expo-image-picker');
+    const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+
+    // 1. Limited access + canceled picker -> no alert shown
+    jest
+      .spyOn(ImagePicker, 'requestMediaLibraryPermissionsAsync')
+      .mockResolvedValueOnce({ status: 'undetermined', accessPrivileges: 'limited' });
+    const launchPickerSpy = jest
+      .spyOn(ImagePicker, 'launchImageLibraryAsync')
+      .mockResolvedValueOnce({ canceled: true, assets: null });
+
+    const screen = render(React.createElement(WardrobeVideoScreen));
+    await act(async () => {
+      fireEvent.press(screen.getByText('wardrobeVideo.selectGallery'));
+    });
+    expect(launchPickerSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        mediaTypes: ['images', 'videos'],
+        shouldDownloadFromNetwork: true,
+      })
+    );
+    expect(alertSpy).not.toHaveBeenCalled();
+
+    // 2. .mov asset missing mimeType and duration -> still routed to analyzeVideo; toggle Crop -> saves frameImage
+    mockDigitizeWardrobeFromVideo.mockResolvedValueOnce({
+      items: makeDigitizedItems(1),
+      stats: { framesSampled: 6, keyframesAnalyzed: 4, rawDetections: 2, duplicatesMerged: 1, source: 'edge-ai', processingTimeMs: 1200 },
+    });
+    jest
+      .spyOn(ImagePicker, 'requestMediaLibraryPermissionsAsync')
+      .mockResolvedValueOnce({ status: 'granted', accessPrivileges: 'limited' });
+    jest
+      .spyOn(ImagePicker, 'launchImageLibraryAsync')
+      .mockResolvedValueOnce({
+        canceled: false,
+        assets: [{ uri: 'file:///tmp/IMG_1234.MOV', fileName: 'IMG_1234.MOV', mimeType: null, duration: null, type: undefined }],
+      });
+
+    await act(async () => {
+      fireEvent.press(screen.getByText('wardrobeVideo.selectGallery'));
+    });
+    await waitFor(() => expect(screen.getByText('Save Selected (1)')).toBeTruthy());
+
+    // Switch preview toggle to Crop before saving
+    fireEvent.press(screen.getByText('Crop'));
+    await act(async () => {
+      fireEvent.press(screen.getByText('Save Selected (1)'));
+    });
+
+    expect(mockAddItem).toHaveBeenCalledTimes(1);
+    expect(mockAddItem.mock.calls[0][0].imageUrl).toBe('data:image/jpeg;base64,BLAZER_CROP');
   });
 });

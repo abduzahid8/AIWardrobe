@@ -1,6 +1,6 @@
 {
   "name": "wardrobe-app",
-  "version": "4.0",
+  "version": "4.1",
   "main": "index.ts",
   "expo": {
     "doctor": {
@@ -105,6 +105,7 @@
     "i18next": "^25.7.1",
     "jest": "~30.5.2",
     "jest-expo": "~58.0.17",
+    "jpeg-js": "0.4.4",
     "nativewind": "^4.1.23",
     "react": "19.3.0",
     "react-dom": "19.3.0",

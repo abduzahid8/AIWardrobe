@@ -710,4 +710,64 @@ describe('digitizeWardrobeFromVideo orchestration', () => {
     ).rejects.toMatchObject({ name: 'AbortError' });
     expect(readWardrobeVideoFrames).toHaveBeenCalledTimes(1);
   });
+
+  it('applies native ImageManipulator bbox crop fallback when Edge returns an uncropped full frame', async () => {
+    const { ImageManipulator } = require('expo-image-manipulator') as {
+      ImageManipulator: { manipulate: jest.Mock };
+    };
+    const fullFrame = makeSolidOrPatternCropDataUrl([20, 45, 95], [35, 65, 125], false);
+    const rawB64 = fullFrame.split(',')[1];
+    (readWardrobeVideoFrames as jest.Mock).mockResolvedValueOnce([{ timeMs: 1000, base64: rawB64 }]);
+    (ExternalAIService.digitizeWardrobeFrames as jest.Mock).mockResolvedValueOnce({
+      success: true,
+      frames: [
+        {
+          frameIndex: 0,
+          timestampMs: 1000,
+          items: [
+            {
+              category: 'blazer',
+              section: 'outerwear',
+              specificType: 'navy blazer',
+              color: 'navy',
+              colorHex: '#1B2A4A',
+              pattern: 'solid',
+              material: 'wool',
+              style: 'formal',
+              description: 'Navy wool blazer',
+              confidence: 0.94,
+              bbox: [0.1, 0.1, 0.4, 0.6],
+              cropDataUrl: fullFrame, // Identical to full frame => Edge skipped crop
+            },
+          ],
+        },
+      ],
+    });
+
+    const crop = jest.fn();
+    const resize = jest.fn();
+    const release = jest.fn();
+    const firstRender = { width: 1000, height: 800, release: jest.fn(), saveAsync: jest.fn() };
+    const secondRender = {
+      width: 448,
+      height: 576,
+      release: jest.fn(),
+      saveAsync: jest.fn().mockResolvedValue({ uri: 'file:///local-crop.jpg', base64: 'LOCAL_CROPPED_B64' }),
+    };
+    const context = {
+      crop,
+      resize,
+      release,
+      renderAsync: jest.fn().mockResolvedValueOnce(firstRender).mockResolvedValueOnce(secondRender),
+    };
+    ImageManipulator.manipulate.mockReturnValueOnce(context);
+
+    const result = await digitizeWardrobeFromVideo('file:///closet.mp4', { maxKeyframes: 4 });
+    expect(ImageManipulator.manipulate).toHaveBeenCalledWith(fullFrame);
+    expect(crop).toHaveBeenCalledTimes(1);
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0].cropDataUrl).toBe('data:image/jpeg;base64,LOCAL_CROPPED_B64');
+    expect(result.items[0].frameImage).toBe('data:image/jpeg;base64,LOCAL_CROPPED_B64');
+    expect(release).toHaveBeenCalledTimes(1);
+  });
 });

@@ -292,6 +292,7 @@ export function projectCatalogItem(row) {
       price: row.price,
       currency: row.currency,
       brand: row.brand || null,
+      ...(row.gender ? { gender: String(row.gender) } : {}),
       isShopItem: true,
       visualEvidenceVerified: false,
       priceAgeDays: ageDays,
@@ -315,6 +316,7 @@ export function projectCatalogItem(row) {
       price: row.price,
       currency: row.currency,
       brand: row.brand || null,
+      ...(row.gender ? { gender: String(row.gender) } : {}),
       isShopItem: true,
       visualEvidenceVerified: false,
       priceAgeDays: ageDays,
@@ -378,6 +380,7 @@ export function projectCatalogItem(row) {
     price: row.price,
     currency: row.currency,
     brand: row.brand || null,
+    ...(row.gender ? { gender: String(row.gender) } : {}),
     isShopItem: true,
     visualEvidenceVerified: false,
     priceAgeDays: ageDays,
@@ -426,7 +429,7 @@ export const DEV_PURCHASE_EVIDENCE = Object.freeze({
  * never throws for data rows. Passing means the listing is well-formed — see
  * DEV_PURCHASE_EVIDENCE: it is not a stock, size or delivery confirmation.
  */
-const KNOWN_SLOTS = new Set(['top', 'outerwear', 'bottom', 'shoes']);
+const KNOWN_SLOTS = new Set(['top', 'outerwear', 'bottom', 'shoes', 'dress']);
 export function devLookFeasibility(items) {
   const fail = (reason) => ({ ok: false, reason, evidence: DEV_PURCHASE_EVIDENCE.level, stock: 'not_checked' });
   for (const item of items || []) {

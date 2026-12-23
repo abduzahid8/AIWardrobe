@@ -574,6 +574,16 @@ function localizedFallback(t: TranslateFn | undefined, key: string, fallback: st
   return translated && translated !== key ? translated : fallback;
 }
 
+export function isTryOnLimitError(error: unknown): boolean {
+  return (
+    error instanceof MannequinServiceError &&
+    ((error.status === 429 && error.code === 'DAILY_QUOTA_EXCEEDED') ||
+      (error.status === 403 &&
+        error.code !== 'GARMENT_NOT_OWNED' &&
+        error.code !== 'CATALOG_RIGHTS_UNVERIFIED'))
+  );
+}
+
 export function tryOnMessage(error: unknown, t?: TranslateFn): string {
   if (error instanceof MannequinServiceError) {
     if (error.status === 429) {

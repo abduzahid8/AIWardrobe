@@ -45,3 +45,60 @@ it('retains the IDs of a valid canonical quartet', async () => {
     )
   ).toMatchObject({ success: true, items: pieces.map((p) => p.id) });
 });
+
+it('sends valid Stylist 6 admission fields without pinning the full wardrobe as requiredIds and accepts 3-piece/dress best-match responses', async () => {
+  mockInvoke.mockResolvedValue({
+    data: {
+      success: true,
+      status: 'partial',
+      generationVersion: 'stylist-6-cloud-staging-1',
+      diagnostics: { bestMatchFallback: true },
+      visualReceipt: { displayedJudged: 0, displayedLooks: 1, visualApproval: 'best_match_fallback' },
+      outfits: [{
+        id: 'outfit_1',
+        style: 'casual',
+        occasion: 'Weekend',
+        confidence: 0.78,
+        description: 'Best available dress pairing.',
+        items: [
+          { id: 'dress-1', name: 'Silk slip dress', macroCategory: 'dress', isShopItem: false },
+          { id: 'shoe-1', name: 'Leather flats', macroCategory: 'shoes', isShopItem: false },
+        ],
+      }],
+    },
+    error: null,
+  });
+  const result = await aiProvider.generateOutfit(
+    ['top-1', 'top-2', 'bottom-1', 'shoe-1', 'dress-1'],
+    'Weekend',
+    { temp: 22, condition: 'clear' },
+  );
+  expect(mockInvoke).toHaveBeenCalledWith('aiw-stylist6-node-staging', {
+    body: expect.objectContaining({
+      stylePreferences: 'Casual',
+      occasion: 'Weekend',
+      weather: { temp: 22, condition: 'clear' },
+      wardrobeOnly: true,
+      limit: 1,
+    }),
+  });
+  expect(mockInvoke.mock.calls[0][1].body.selectedItemIds).toBeUndefined();
+  expect(result).toMatchObject({ success: true, items: ['dress-1', 'shoe-1'] });
+});
+
+it('rejects unverified partial Stylist 6 responses in aiProviderService', async () => {
+  mockInvoke.mockResolvedValue({
+    data: {
+      success: true,
+      status: 'partial',
+      generationVersion: 'stylist-6-cloud-staging-1',
+      outfits: [{ items: pieces, style: 'casual' }],
+    },
+    error: null,
+  });
+  const result = await aiProvider.generateOutfit(
+    pieces.map((p) => p.id),
+    'Weekend',
+  );
+  expect(result).toMatchObject({ success: false, error: 'insufficient_candidates', items: [] });
+});

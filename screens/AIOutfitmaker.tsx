@@ -1424,22 +1424,14 @@ const AIOutfitGenerator = () => {
   }, [resultLanguage]);
   const [resultBudget, setResultBudget] = useState<ReturnType<typeof parseBudgetFromText>>(null);
   const [error, setError] = useState('');
-  // Public App Store builds stay on Stylist 5. Explicitly configured
-  // TestFlight builds use the authenticated Stylist 6 cloud endpoint while
-  // retaining the same non-developer UI and no loopback bridge.
-  const [devEngine, setDevEngine] = useState<DevEngine>(STYLIST6_CLOUD_ENABLED ? 'stylist6cloud' : 'stylist5');
-  // The isolated Stylist 6 beta is a REAL photo-judged personal stylist,
-  // not a deterministic 3-card filler. Enable independent full-outfit vision
-  // by default ONLY when the authenticated Stylist 6 cloud beta is active.
-  // Production Stylist 5 is unchanged; the QA switch can still disable it.
-  // A partial model-approved deck is more truthful than three unreviewed
-  // outfits passed off as an excellent fashion recommendation.
-  const [nvidiaVisual, setNvidiaVisual] = useState(STYLIST6_CLOUD_ENABLED);
+  // All builds use Stylist 6 Cloud (or local Stylist 6 dev bridge in __DEV__
+  // when EXPO_PUBLIC_STYLIST6_DEV_BRIDGE=true). Stylist 5 has been removed.
+  const [devEngine, setDevEngine] = useState<DevEngine>('stylist6cloud');
+  const [nvidiaVisual, setNvidiaVisual] = useState(true);
   // In __DEV__ simulator builds with EXPO_PUBLIC_STYLIST6_DEV_BRIDGE=true,
   // default on mount to the local V3 Visual-First dev bridge ('stylist6')
   // with visual photography critique ON unless the developer manually switches
-  // to 'stylist6cloud' or 'stylist5'. TestFlight & production builds never
-  // enter this branch.
+  // to 'stylist6cloud'. TestFlight & production builds never enter this branch.
   useEffect(() => {
     if (STYLIST6_DEV_ENABLED) {
       setDevEngine(defaultStylist6DevEngine());
@@ -2845,11 +2837,7 @@ const AIOutfitGenerator = () => {
           data = await withRequestDeadline((signal) => invokeStylist6Bridge(bridgeBody, {signal}), EDGE_TIMEOUT_MS, cancelSignal);
         } catch (error) { invokeError = error; }
       } else {
-        ({ data, error: invokeError } = await withRequestDeadline((signal) => supabase.functions.invoke('generate-outfits', {
-          signal,
-          headers: {Authorization: `Bearer ${generationAccessToken}`},
-          body: requestBody,
-        }), EDGE_TIMEOUT_MS, cancelSignal));
+        throw new OutfitGenerationFailure('outfitMaker.aiUnavailable', 'stylist6_unavailable', 'admission');
       }
 
       if (!isCurrentGeneration()) return;
@@ -2878,6 +2866,13 @@ const AIOutfitGenerator = () => {
         && data?.visualReceipt?.displayedLooks === data.outfits.length
         && data.outfits.every((look: any) => look?.fashionDiagnostics?.visualVerdict === 'JUDGED');
       const s6VerifiedPartial = s6CloudAcceptance === 'verified_partial' || s6DevVerifiedPartial;
+      const s6BestMatchPartial = s6CloudAcceptance === 'best_match_partial' || (
+        s6Active && data?.success === true && data?.status === 'partial'
+        && Array.isArray(data?.outfits) && data.outfits.length >= 1 && data.outfits.length <= 2
+        && (data?.diagnostics?.bestMatchFallback === true
+          || data?.diagnostics?.inventoryLimited === true
+          || data?.diagnostics?.sparseWardrobePartialSlots === true)
+      );
       if (s6CloudActive && data?.success === true && !s6CloudAcceptance) {
         throw new OutfitGenerationFailure('outfitMaker.noMatchingClothing', 'stylist6_incomplete_cloud_deck', 'stylist6_render');
       }
@@ -2944,7 +2939,10 @@ const AIOutfitGenerator = () => {
         // repair, closest-match recovery) must not rewrite it. Only the
         // rendering contract is enforced; budgets still apply downstream.
         const pipelineSource = s6Active ? effectiveSource : effectiveSource;
-        const s6Acceptance = s6Active ? acceptStylist6DevDeck(data.outfits, (data as any)?.sourceMode) : null;
+        const allowSparseWardrobe = Boolean((data as any)?.diagnostics?.sparseWardrobePartialSlots);
+        const s6Acceptance = s6Active
+          ? acceptStylist6DevDeck(data.outfits, (data as any)?.sourceMode, { allowSparseWardrobe })
+          : null;
         // The cloud deck is ranked server-side by the Stylist 6 engine over
         // server inventory. Like the local bridge deck, it flows through the
         // pipeline with its exact plan intact: the shared Stylist 5 taste
@@ -2954,7 +2952,7 @@ const AIOutfitGenerator = () => {
         // decks legitimately carry owned pieces — and budgets still apply
         // downstream.
         const s6CloudAcceptance = s6CloudActive
-          ? acceptStylist6CloudDeck(data.outfits, (data as any)?.sourceMode)
+          ? acceptStylist6CloudDeck(data.outfits, (data as any)?.sourceMode, { allowSparseWardrobe })
           : null;
         const prepared = (s6Acceptance || s6CloudAcceptance)
           ? {
@@ -3160,8 +3158,7 @@ const AIOutfitGenerator = () => {
           const inCap = finalOutfits.filter((o) => fitsCap(o.items as any[]));
           const overCap = finalOutfits.filter((o) => !fitsCap(o.items as any[]));
           const shownOutfits = inCap.slice(0, 3);
-          if (shownOutfits.length !== 3 && !(s6VerifiedPartial &&
-              shownOutfits.length === data.outfits.length) &&
+          if (shownOutfits.length !== 3 && !((s6CloudActive || s6Active) && shownOutfits.length > 0) &&
               !(/^stylist-[56]-/.test(String(data.generationVersion||'')) &&
                 data.inventoryReason==='distinct_editorial_inventory_limited' && shownOutfits.length>0)) {
             if (s6CloudActive || s6Active) throw new OutfitGenerationFailure('outfitMaker.noMatchingClothing', 'stylist6_client_deck_rejected', s6CloudActive ? 'stylist6_render' : 'stylist6_dev');
@@ -3197,7 +3194,7 @@ const AIOutfitGenerator = () => {
           const partialNoteText = shownOutfits.length > 0 && shownOutfits.length < 3
             ? (s6VerifiedPartial
                 ? t('outfitMaker.visualApprovedPartial', { count: shownOutfits.length })
-                : data?.inventoryReason === 'distinct_editorial_inventory_limited'
+                : (s6BestMatchPartial || data?.inventoryReason === 'distinct_editorial_inventory_limited')
                   ? t('outfitMaker.distinctInventoryLimited')
                   : null)
             : null;
@@ -3781,9 +3778,7 @@ const AIOutfitGenerator = () => {
                     ? 'S6 Cloud'
                     : /^stylist-6/i.test(lastEngineVersion)
                       ? 'S6'
-                      : /^stylist-5/i.test(lastEngineVersion)
-                        ? 'S5'
-                        : 'Stylist')
+                      : 'Stylist')
                 : 'Dev';
               const compactVisualTag = lastEngineDetail?.startsWith('NVIDIA_APPLIED')
                 ? 'Visual OK'
@@ -4038,7 +4033,7 @@ const AIOutfitGenerator = () => {
             <View style={{ flex: 1, overflow: 'hidden' }}>
               <AIThinkingAnimation
                 engine={devEngine}
-                nvidiaVisual={devEngine !== 'stylist5' && nvidiaVisual === true}
+                nvidiaVisual={nvidiaVisual === true}
                 styleName={selectedStyleLabel}
                 poolCount={thinkingPoolCount}
                 poolHasMore={thinkingPoolHasMore}
@@ -4540,7 +4535,7 @@ const AIOutfitGenerator = () => {
                       {'NVIDIA visual review (optional)'}
                     </ScaledText>
                     <ScaledText style={{color: D.textSecondary, fontSize: 11}}>
-                      {'Hosted Nemotron check on the dev bridge only. Stays off for Stylist 5.'}
+                      {'Hosted Nemotron visual quality review for Stylist 6.'}
                     </ScaledText>
                   </View>
                 </TouchableOpacity>

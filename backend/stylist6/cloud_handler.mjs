@@ -742,16 +742,16 @@ const normalizeSourceMode = (mode) => {
 
 /** Slot projection for owned wardrobe rows (S5-proven EN+RU keyword mapping, with dresses classified into 'dress' to prevent dress+pants collisions). */
 const WARDROBE_SLOT_RULES = [
-  ['shoes', /кроссовк|кеды|туфл|ботинок|ботинки|лофер|сапог|мокасин|сандал|shoes?|sneakers?|boots?|loafers?|sandals?|heels?|trainers?|derb|footwear|brogue|oxford(?!\s*shirt)/],
-  ['dress', /плать[еяй]|сарафан|комбинезон|\b(jumpsuits?|rompers?|playsuits?|sundress(?:es)?|gowns?|kaftans?|caftans?|(?:shirt|slip|wrap|midi|mini|maxi|cocktail|evening|sweater|knit|linen|silk|sheath|shift|column|a[- ]line|bodycon|tea|day|summer)[- ]?dress(?:es)?)\b|\bdress(?:es)?\b(?!\s*(?:shirts?|shoes?|trousers?|pants?|slacks?|boots?|loafers?|oxfords?|derb|coats?|jackets?|socks?|belts?|watch|code|attire|uniform))/i],
-  ['outerwear', /жилет|куртк|пальто|пиджак|жакет|кардиган|свитер|худи|толстовк|blazer|overcoat|topcoat|trench|parka|puffer|windbreaker|bomber|coats?|jackets?|cardigans?|sweaters?|hoodies?|vests?|pullovers?|fleece|outerwear/],
-  ['bottom', /джинс|брюк|шорт|юбк|леггинс|\b(pants?|trousers?|jeans|chinos?|slacks?|joggers?|shorts?|skirts?|sweatpants?|bottoms?)\b/],
-  ['top', /футболк|рубашк|блуз|майк|\b(t-shirts?|tshirts?|tees?|polos?|blouses?|shirts?|tops?)\b|upper[_ ]?body/],
+  ['shoes', /кроссовк|кеды|туфл|ботинок|ботинки|лофер|сапог|мокасин|сандал|oyoq\s*kiyim|krossovk|tufli|etik|botink|shoes?|sneakers?|boots?|loafers?|sandals?|heels?|trainers?|derb|footwear|brogue|oxford(?!\s*shirt)/],
+  ['dress', /плать[еяй]|сарафан|комбинезон|ayollar\s+ko['’`]?ylak|\b(jumpsuits?|rompers?|playsuits?|one[_ -]?piece|sundress(?:es)?|gowns?|kaftans?|caftans?|(?:shirt|slip|wrap|midi|mini|maxi|cocktail|evening|sweater|knit|linen|silk|sheath|shift|column|a[- ]line|bodycon|tea|day|summer)[- ]?dress(?:es)?)\b|\bdress(?:es)?\b(?!\s*(?:shirts?|shoes?|trousers?|pants?|slacks?|boots?|loafers?|oxfords?|derb|coats?|jackets?|socks?|belts?|watch|code|attire|uniform))/i],
+  ['outerwear', /жилет|куртк|пальто|пиджак|жакет|кардиган|свитер|худи|толстовк|ustki\s+ko['’`]?ylak|kurtk|palto|pidjak|jaket|kardigan|sviter|blazer|overcoat|topcoat|trench|parka|puffer|windbreaker|bomber|coats?|jackets?|cardigans?|sweaters?|hoodies?|vests?|pullovers?|fleece|outerwear|knitwear/],
+  ['bottom', /джинс|брюк|шорт|юбк|леггинс|jinsi|shortik|yubka|\bshim\b|\b(pants?|trousers?|jeans|chinos?|slacks?|joggers?|shorts?|skirts?|sweatpants?|bottoms?|lower[_ ]?body)\b/],
+  ['top', /футболк|рубашк|блуз|майк|futbolk|rubashk|bluzk|mayk|ko['’`]?ylak|\b(t-shirts?|tshirts?|tees?|polos?|blouses?|shirts?|tops?|activewear)\b|upper[_ ]?body/],
 ];
 
 const WARDROBE_SUBTYPE_RULES = [
-  ['dress', /плать[еяй]|сарафан|комбинезон|\b(jumpsuits?|rompers?|playsuits?|sundress(?:es)?|gowns?|kaftans?|caftans?|(?:shirt|slip|wrap|midi|mini|maxi|cocktail|evening|sweater|knit|linen|silk|sheath|shift|column|a[- ]line|bodycon|tea|day|summer)[- ]?dress(?:es)?)\b|\bdress(?:es)?\b(?!\s*(?:shirts?|shoes?|trousers?|pants?|slacks?|boots?|loafers?|oxfords?|derb|coats?|jackets?|socks?|belts?|watch|code|attire|uniform))/i],
-  ['shirt', /\b(shirts?|рубашк|блуз)\b/],
+  ['dress', /плать[еяй]|сарафан|комбинезон|ayollar\s+ko['’`]?ylak|\b(jumpsuits?|rompers?|playsuits?|sundress(?:es)?|gowns?|kaftans?|caftans?|(?:shirt|slip|wrap|midi|mini|maxi|cocktail|evening|sweater|knit|linen|silk|sheath|shift|column|a[- ]line|bodycon|tea|day|summer)[- ]?dress(?:es)?)\b|\bdress(?:es)?\b(?!\s*(?:shirts?|shoes?|trousers?|pants?|slacks?|boots?|loafers?|oxfords?|derb|coats?|jackets?|socks?|belts?|watch|code|attire|uniform))/i],
+  ['shirt', /\b(shirts?|рубашк|блуз)\b|ko['’`]?ylak/],
   ['blazer', /\b(blazers?|пиджак|жакет)\b/],
   ['fine_knit', /\b(knit|sweaters?|pullovers?|cardigans?|свитер|кардиган|водолазк|гольф)\b/],
   ['polo', /\b(polos?|поло)\b/],
@@ -1074,6 +1074,43 @@ export function createCloudIo({ url, anonKey, serviceKey, supabaseJs }) {
       return hydrateCatalogObservations({
         rows: [...rows.values()], url, serviceKey,
       });
+    },
+    async fetchShopRowsByIds(ids) {
+      const SAFE_SHOP_ID = /^[A-Za-z0-9._-]{1,130}$/;
+      const cleanIds = [...new Set(
+        (Array.isArray(ids) ? ids : [])
+          .map((raw) => String(raw || '').trim().replace(/^shop_/i, ''))
+          .filter((id) => SAFE_SHOP_ID.test(id)),
+      )].slice(0, 8);
+      if (!cleanIds.length) return [];
+      const endpoint = new URL('/rest/v1/shop_catalog', url);
+      endpoint.searchParams.set(
+        'select',
+        'id,is_active,last_seen_at,name,brand,category,garment_type,price,currency,image_url,source_url,description,gender',
+      );
+      endpoint.searchParams.set('id', `in.(${cleanIds.join(',')})`);
+      endpoint.searchParams.set('is_active', 'eq.true');
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 2500);
+      timer.unref?.();
+      try {
+        const response = await fetch(endpoint.toString(), {
+          method: 'GET',
+          headers: { ...authHeaders(serviceKey), Authorization: `Bearer ${serviceKey}` },
+          redirect: 'error',
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        if (!response.ok) return [];
+        const data = await response.json();
+        return Array.isArray(data)
+          ? data.filter((row) => row && row.is_active === true && cleanIds.includes(String(row.id)))
+          : [];
+      } catch {
+        return [];
+      } finally {
+        clearTimeout(timer);
+      }
     },
     async fetchWardrobeRows(userId) {
       const rows = [];
@@ -1880,7 +1917,10 @@ async function handleSwapSlotAction({ payload, userId, env, io, fetchImpl, timeo
     personalStyleDna,
     ...(swapStyleDnaBlock ? { styleDnaPromptBlock: swapStyleDnaBlock } : {}),
     hardGateValidator: async (candidateItems) => {
-      if (sourceMode === 'catalog' && (!Array.isArray(candidateItems) || candidateItems.length !== 4)) {
+      const expectedCatalogLen = Array.isArray(outfit?.items) && outfit.items.length >= 2
+        ? outfit.items.length
+        : 4;
+      if (sourceMode === 'catalog' && (!Array.isArray(candidateItems) || candidateItems.length !== expectedCatalogLen)) {
         return { ok: false, reason: 'catalog_four_item_contract' };
       }
       const feasibility = devLookFeasibility(candidateItems);
@@ -2197,7 +2237,49 @@ export async function handleStylist6CloudGenerate({ method, headers, bodyText, e
         :Promise.resolve([]),
     ]);
     deadline();
-    const { items: rawShopItems } = adaptCatalog(shopRows);
+    const adaptedShop = adaptCatalog(shopRows);
+    let rawShopItems = adaptedShop.items;
+    let wardrobeItems = wardrobeRows.map(projectWardrobeItem).filter(Boolean);
+    // Look up pinned active catalog anchors that live outside the bounded
+    // 100/slot RPC discovery window (live shop_catalog has 5k+ tops / 1.5k+ bottoms)
+    // before checking wardrobe fallback or failing 422 anchor_not_found.
+    if (sourceMode !== 'wardrobe' && requiredIds.length > 0) {
+      const knownIds = new Set([
+        ...rawShopItems.map((item) => String(item.id)),
+        ...wardrobeItems.map((item) => String(item.id)),
+      ]);
+      const missingCatalogIds = requiredIds.filter(
+        (id) => !knownIds.has(id) && !(id.startsWith('shop_') && knownIds.has(id.slice(5))),
+      );
+      if (missingCatalogIds.length > 0 && typeof io.fetchShopRowsByIds === 'function') {
+        const extraAnchorRows = await io.fetchShopRowsByIds(missingCatalogIds.slice(0, 8));
+        deadline();
+        if (Array.isArray(extraAnchorRows) && extraAnchorRows.length > 0) {
+          const activeExtra = extraAnchorRows.filter((row) => row && row.is_active !== false);
+          if (activeExtra.length > 0) {
+            if (typeof io.fetchVisualProfiles === 'function') {
+              try {
+                const extraProfiles = await io.fetchVisualProfiles(activeExtra.map((row) => row.id));
+                hydrateProfiles(activeExtra, extraProfiles);
+              } catch {
+                // Non-fatal: anchor stays usable with text/catalog attributes.
+              }
+            }
+            const { items: extraAdapted } = adaptCatalog(activeExtra);
+            if (extraAdapted.length > 0) {
+              const existingShopIds = new Set(rawShopItems.map((item) => String(item.id)));
+              const mergedExtra = extraAdapted.filter((item) => !existingShopIds.has(String(item.id)));
+              if (mergedExtra.length > 0) {
+                rawShopItems = [...rawShopItems, ...mergedExtra];
+                for (const row of activeExtra) {
+                  if (!shopRows.some((r) => String(r?.id) === String(row.id))) shopRows.push(row);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
     const qualityFlywheel = io?.qualityFlywheel || defaultQualityFlywheel;
     let qualityMap = io?.qualityMap
       ? buildQualityLookupMap(io.qualityMap)
@@ -2220,6 +2302,7 @@ export async function handleStylist6CloudGenerate({ method, headers, bodyText, e
         presentation: request.presentation,
         bodyProfile: request.bodyProfile,
         requiredIds,
+        relaxPresentationOnStarvation: true,
       },
       qualityMap,
     );
@@ -2236,11 +2319,10 @@ export async function handleStylist6CloudGenerate({ method, headers, bodyText, e
         supabaseOrigin:env.SUPABASE_URL,
       }))verifiedPhotoRows.set(String(item.id),row);
     }
-    let wardrobeItems = wardrobeRows.map(projectWardrobeItem).filter(Boolean);
-    if (sourceMode === 'catalog' && !payload?.request && requiredIds.length > 0) {
+    if (sourceMode === 'catalog' && requiredIds.length > 0) {
       const shopIdSet = new Set(rawShopItems.map((item) => String(item.id)));
       const hasMissingCatalogAnchor = requiredIds.some((id) => !shopIdSet.has(id) && !(id.startsWith('shop_') && shopIdSet.has(id.slice(5))));
-      if (hasMissingCatalogAnchor) {
+      if (hasMissingCatalogAnchor && typeof io.fetchWardrobeRows === 'function') {
         const anchorWardrobeRows = await io.fetchWardrobeRows(userId);
         deadline();
         const requiredSet = new Set(requiredIds);
@@ -2635,8 +2717,8 @@ export async function handleStylist6CloudGenerate({ method, headers, bodyText, e
           ...(fetchImpl ? { fetchImpl } : {}),
           signal: deadlineController.signal,
           timeoutMs: budgetMs >= 70_000
-            ? Math.min(62_000, Math.max(12_000, remainingMs() - 10_000))
-            : Math.min(48_000, Math.max(12_000, remainingMs() - 4_000)),
+            ? Math.min(48_000, Math.max(12_000, remainingMs() - 22_000))
+            : Math.min(36_000, Math.max(12_000, remainingMs() - 10_000)),
           hygieneAlreadyApplied: true,
           qualityMap,
           photoProvenance: cloudPhotoProvenance,
@@ -2799,6 +2881,24 @@ export async function handleStylist6CloudGenerate({ method, headers, bodyText, e
       // deadline so merchant CDN fetches never wait behind each other inside
       // provider evaluation. Only touches URLs already permitted for inference.
       visualCritic = async (candidates, critiqueRequest, criticOptions = {}) => {
+        // Re-check REAL remaining wall time at visual-call entry (after
+        // catalog_fashion_and_selection finishes), not the stale pre-retrieval
+        // timestamp. On real cloud budgets (>=15s), if <7s remains, abstain
+        // cleanly so the already-verified deterministic deck returns HTTP 200
+        // instead of hitting 504 timeout. Tiny test budgets (<15s) still
+        // exercise the outer hard deadline for crash-recovery testing.
+        const applySoftDeadlineGuard = budgetMs >= 15_000;
+        const wallLeft = remainingMs();
+        if (deadlineController.signal.aborted || (applySoftDeadlineGuard && wallLeft < 7_000)) {
+          visualEvents.push({
+            outcome: 'abstain',
+            dispatched: false,
+            reason: 'deadline_guard_before_visual',
+            httpStatus: null,
+            latencyMs: 0,
+          });
+          return [];
+        }
         const urls = [...new Set(
           (Array.isArray(candidates) ? candidates : []).flatMap((look) =>
             (look?.items || look?.products || [])
@@ -2809,16 +2909,64 @@ export async function handleStylist6CloudGenerate({ method, headers, bodyText, e
         // A second/third photo wave must share its own shorter deadline
         // through BOTH merchant prewarm and the NVIDIA critic. Otherwise a
         // CDN stall can consume the remaining 72s staging request budget.
-        const combinedSignal = criticOptions?.signal
+        const baseSignal = criticOptions?.signal
           ? AbortSignal.any([deadlineController.signal, criticOptions.signal])
           : deadlineController.signal;
         // CRITICAL: use the tested parallel prewarm on the REAL request
-        // path. Previously the helper existed but this closure still ran
-        // serial batches of six; formal 4-slot looks repeatedly timed out.
-        // The critic itself retains all photo authorization/quality gates.
+        // path. Bound prewarm with a soft timer so slow merchant CDNs cannot
+        // exhaust the visual critic's remaining wall budget.
         nextPhase('merchant_photos');
+        if (applySoftDeadlineGuard) {
+          const prewarmBudgetMs = Math.min(4_000, Math.max(800, remainingMs() - 9_000));
+          const prewarmController = new AbortController();
+          const prewarmTimer = setTimeout(() => prewarmController.abort(), prewarmBudgetMs);
+          prewarmTimer.unref?.();
+          try {
+            await prewarmProductPhotos(urls, resolveProduct, {
+              remainingMs, signal: AbortSignal.any([baseSignal, prewarmController.signal]),
+            });
+          } catch {
+            // Non-fatal: uncached images fall through to per-candidate visual fetch/abstain.
+          } finally {
+            clearTimeout(prewarmTimer);
+          }
+          const leftForCritic = remainingMs();
+          if (deadlineController.signal.aborted || leftForCritic < 4_500) {
+            visualEvents.push({
+              outcome: 'abstain',
+              dispatched: false,
+              reason: 'deadline_guard_after_prewarm',
+              httpStatus: null,
+              latencyMs: 0,
+            });
+            return [];
+          }
+          const softCriticMs = Math.min(VISUAL_TIMEOUT_MS, Math.max(2_000, leftForCritic - 5_500));
+          const softController = new AbortController();
+          const softTimer = setTimeout(() => softController.abort(), softCriticMs);
+          softTimer.unref?.();
+          nextPhase('nvidia_visual_critic');
+          try {
+            return await rawVisualCritic(
+              candidates,
+              {
+                ...critiqueRequest,
+                ...(Number.isFinite(weather?.temp) ? { weather } : {}),
+                ...(styleDnaPromptBlock ? { personalStyleDnaPromptBlock: styleDnaPromptBlock } : {}),
+              },
+              { ...criticOptions, signal: AbortSignal.any([baseSignal, softController.signal]) },
+            );
+          } catch (err) {
+            if (softController.signal.aborted && !deadlineController.signal.aborted) {
+              return [];
+            }
+            throw err;
+          } finally {
+            clearTimeout(softTimer);
+          }
+        }
         await prewarmProductPhotos(urls, resolveProduct, {
-          remainingMs, signal: combinedSignal,
+          remainingMs, signal: baseSignal,
         });
         nextPhase('nvidia_visual_critic');
         return rawVisualCritic(
@@ -2828,7 +2976,7 @@ export async function handleStylist6CloudGenerate({ method, headers, bodyText, e
             ...(Number.isFinite(weather?.temp) ? { weather } : {}),
             ...(styleDnaPromptBlock ? { personalStyleDnaPromptBlock: styleDnaPromptBlock } : {}),
           },
-          { ...criticOptions, signal: combinedSignal },
+          { ...criticOptions, signal: baseSignal },
         );
       };
       // Transmission gate, separate from download eligibility: every product
@@ -3060,9 +3208,99 @@ export async function handleStylist6CloudGenerate({ method, headers, bodyText, e
     }
     // Enforce the complete four-SKU contract at the FINAL cloud boundary.
     // No client-side card can silently lose the outerwear and claim an outfit.
-    const deck=(budgetMs>=70000 || autonomousApplied)
-      ?enforceCatalogFourItemDeck(computedDeck,sourceMode)
-      :computedDeck;
+    // Progressive best-match fallback: if 4-item enforcement would discard 100%
+    // of valid looks (e.g. missing catalog outerwear, hot weather, or tight
+    // budget where only 3-item/dress looks fit), preserve the real 3-item looks
+    // rather than returning 0 outfits ("no suitable clothing available").
+    let deck = (budgetMs>=70000 || autonomousApplied)
+      ? enforceCatalogFourItemDeck(computedDeck, sourceMode)
+      : computedDeck;
+    const trimmedDeckVisualStatus = mapCloudVisualStatus(deck);
+    const partialTrimBreaksCompleteClient = Boolean(
+      sourceMode === 'catalog' &&
+      Array.isArray(computedDeck?.outfits) &&
+      computedDeck.outfits.length === 3 &&
+      deck.outfits.length > 0 &&
+      deck.outfits.length < 3 &&
+      trimmedDeckVisualStatus !== 'NVIDIA_APPLIED',
+    );
+    if (sourceMode === 'catalog' &&
+        Array.isArray(computedDeck?.outfits) && computedDeck.outfits.length > 0 &&
+        (deck.outfits.length === 0 || partialTrimBreaksCompleteClient)) {
+      deck = {
+        ...computedDeck,
+        diagnostics: {
+          ...(computedDeck.diagnostics || {}),
+          catalogFourItemContract: true,
+          catalogFourItemFallbackToThreeItem: true,
+          bestMatchFallback: true,
+          fallbackReason: computedDeck.diagnostics?.fallbackReason || 'catalog_outerwear_unavailable_three_item_fallback',
+        },
+      };
+    }
+    let presentationFallbackRelaxed = Array.isArray(catalogHygiene.relaxedPresentationSlots)
+      && catalogHygiene.relaxedPresentationSlots.length > 0;
+    // Secondary presentation rescue: if presentation filtering left >=3 items per
+    // slot (so starvation guard didn't fire) yet budget/anchors yielded 0 looks,
+    // retry deterministically without the presentation filter while preserving
+    // all media/PDP/swimwear/underwear hygiene and budget hard gates.
+    if (deck.outfits.length === 0 && sourceMode !== 'wardrobe' &&
+        (catalogHygiene.stats?.byReason?.presentation_mismatch || 0) > 0 &&
+        remainingMs() >= 4_000) {
+      const relaxedHygiene = filterHygienicCatalog(
+        rawShopItems,
+        { occasion, brief: request.brief, requiredIds },
+        qualityMap,
+      );
+      const relaxedPool = sourceMode === 'catalog'
+        ? relaxedHygiene.items
+        : [...wardrobeItems, ...relaxedHygiene.items];
+      const rawRelaxedFeasible = budget
+        ? relaxedPool.filter((item) => item.isShopItem !== true || Number.isFinite(priceToBudgetCurrency(item, budget.currency)))
+        : relaxedPool;
+      const relaxedFeasible = (tightBudgetDiscovery || hotWeatherDiscovery)
+        ? prioritizeCatalogForBudgetAndClimate(rawRelaxedFeasible, {
+            budget,
+            priceToBudgetCurrency,
+            weather: request.weather,
+            fxSnapshot,
+            requiredIds: resolvedRequiredIds,
+          })
+        : rawRelaxedFeasible;
+      if (relaxedFeasible.length > feasible.length) {
+        const retryDeck = await runWithinRemainingDeadline(() => recommendFashionDeck({
+          request: input,
+          catalog: relaxedFeasible,
+          referenceBriefs: refs,
+          aiCreativeBriefs: [],
+          hardGate: async (items) => devLookFeasibility(items),
+          priceToBudgetCurrency,
+          ...(fxSnapshot ? { fxSnapshot } : {}),
+          feedbackTaste,
+          personalStyleDna,
+          styleDnaPromptBlock,
+          tasteProfile,
+          qualityFlywheel,
+          qualityMap,
+        }));
+        if (Array.isArray(retryDeck?.outfits) && retryDeck.outfits.length > 0) {
+          deck = retryDeck;
+          presentationFallbackRelaxed = true;
+        }
+      }
+    }
+    if (presentationFallbackRelaxed) {
+      deck = {
+        ...deck,
+        diagnostics: {
+          ...(deck.diagnostics || {}),
+          presentationFallbackRelaxed: true,
+          ...(Array.isArray(catalogHygiene.relaxedPresentationSlots) && catalogHygiene.relaxedPresentationSlots.length > 0
+            ? { relaxedPresentationSlots: catalogHygiene.relaxedPresentationSlots }
+            : {}),
+        },
+      };
+    }
     nextPhase('result_mapping');
     const visualStatus = mapCloudVisualStatus(deck);
     if ((deck.status !== 'complete' && deck.status !== 'partial') || !deck.outfits.length) {
@@ -3270,7 +3508,9 @@ export async function handleStylist6CloudGenerate({ method, headers, bodyText, e
               : deck.outfits.length > 0 &&
                   deck.outfits.every((look) => Array.isArray(look.visualEvidence))
                 ? 'verified_partial'
-                : 'unverified_fallback',
+                : deck.diagnostics?.visualQualityFallback === true
+                  ? 'best_match_fallback'
+                  : 'unverified_fallback',
           totalTokens: visualEvents.reduce((sum, event) =>
             sum + (Number.isFinite(event.usage?.total_tokens) ? event.usage.total_tokens : 0), 0) || null,
           events: visualEvents,

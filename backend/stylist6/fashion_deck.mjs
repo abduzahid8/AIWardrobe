@@ -1063,7 +1063,9 @@ export function namedCardiganBriefMismatch(items, brief, context, requiredIds = 
 
 function makeFashionScorer(context, reference, recentSignatures, extras = {}) {
   const contextScores = new WeakMap(), personalScores = new WeakMap(), coherent = new Map();
-  const feedbackScores = new WeakMap(), tasteAffinityItemScores = new WeakMap();
+  const feedbackScores = new WeakMap(), tasteAffinityItemScores = new WeakMap(), softPenalties = new WeakMap();
+  const relaxedLevel = Number.isInteger(extras.relaxedLevel) ? extras.relaxedLevel : 0;
+  const allowSparsePartialSlots = extras.allowSparsePartialSlots === true;
   const dna = extras.personalStyleDna || null;
   const tasteProfile = extras.tasteProfile?.active ? extras.tasteProfile : null;
   const taste = personalTaste(dna ? {
@@ -1087,27 +1089,54 @@ function makeFashionScorer(context, reference, recentSignatures, extras = {}) {
   const shoePool = { trainer: 0, nonTrainer: 0 };
   return {
     prepare(item) {
-      if (visualAdmissionReason(item) || isNonOutfitItem(item)) return null;
+      const isLocked = lockedIds.has(String(item?.id || ''));
+      if (isNonOutfitItem(item)) return null;
+      if (relaxedLevel === 0 && visualAdmissionReason(item)) return null;
+      if (relaxedLevel >= 1 && !isLocked && visualAdmissionReason(item)) return null;
       const prepared = prepareGarment(item.color ? item : { ...item, color: undefined }), descriptor = describeGarment(prepared);
-      if (workoutItemTruthReason(prepared, context) ||
-          freezingCatalogVestReason(prepared, context) ||
-          rejectForRequestIntent(prepared, context.request, context.weather) ||
-          descriptor.slot !== item.macroCategory || descriptor.productKind === 'complete-suit' ||
-          garmentContextReason(prepared, context,
-            {deferStylistic:modelOwnsTaste}) ||
-          rejectForClimate(prepared, context.weather) ||
-          (!lockedIds.has(String(prepared.id)) &&
-            extremeUnrequestedCatalogPriceReason(prepared, extras.priceProfile, context)) ||
-          (!modelOwnsTaste && (
-            (!lockedIds.has(String(prepared.id)) &&
-              rejectUnrequestedOfficeRegisterPiece(prepared, context)) ||
-            rejectForStyleOccasion(prepared, context.style, context.occasion) ||
-            rejectForUnsuitableDateNight(descriptor, context, prepared) ||
-            rejectQuietSmartLeisureLayer(descriptor, context, prepared) ||
-            quietLuxuryHoodieReason(prepared, descriptor, context) ||
-            rejectUnrequestedRivieraPiece(descriptor, context, prepared) ||
-            rejectPolishedContextMismatch(descriptor, context, prepared)
-          ))) return null;
+      if (relaxedLevel === 0) {
+        if (workoutItemTruthReason(prepared, context) ||
+            freezingCatalogVestReason(prepared, context) ||
+            rejectForRequestIntent(prepared, context.request, context.weather) ||
+            (item.macroCategory !== 'dress' && descriptor.slot !== item.macroCategory) ||
+            descriptor.productKind === 'complete-suit' ||
+            garmentContextReason(prepared, context,
+              {deferStylistic:modelOwnsTaste}) ||
+            rejectForClimate(prepared, context.weather) ||
+            (!isLocked &&
+              extremeUnrequestedCatalogPriceReason(prepared, extras.priceProfile, context)) ||
+            (!modelOwnsTaste && (
+              (!isLocked &&
+                rejectUnrequestedOfficeRegisterPiece(prepared, context)) ||
+              rejectForStyleOccasion(prepared, context.style, context.occasion) ||
+              rejectForUnsuitableDateNight(descriptor, context, prepared) ||
+              rejectQuietSmartLeisureLayer(descriptor, context, prepared) ||
+              quietLuxuryHoodieReason(prepared, descriptor, context) ||
+              rejectUnrequestedRivieraPiece(descriptor, context, prepared) ||
+              rejectPolishedContextMismatch(descriptor, context, prepared)
+            ))) return null;
+      } else {
+        // Progressive best-match fallback (Tier 2+): preserve structural truth and
+        // non-garment safety, while converting style/occasion/climate/preference
+        // mismatches into bounded scoring penalties so the closest real match wins.
+        if (!isLocked && descriptor.productKind === 'complete-suit') return null;
+        if (!isLocked && item.macroCategory !== 'dress' && !item._sparsePromotedFrom &&
+            descriptor.slot !== 'unknown' && descriptor.slot !== item.macroCategory) return null;
+        let penalty = 0;
+        if (workoutItemTruthReason(prepared, context)) penalty += 0.14;
+        if (freezingCatalogVestReason(prepared, context)) penalty += 0.12;
+        if (rejectForRequestIntent(prepared, context.request, context.weather)) penalty += 0.10;
+        if (garmentContextReason(prepared, context, { deferStylistic: false })) penalty += 0.10;
+        if (rejectForClimate(prepared, context.weather)) penalty += 0.12;
+        if (!isLocked && rejectUnrequestedOfficeRegisterPiece(prepared, context)) penalty += 0.06;
+        if (rejectForStyleOccasion(prepared, context.style, context.occasion)) penalty += 0.10;
+        if (rejectForUnsuitableDateNight(descriptor, context, prepared)) penalty += 0.08;
+        if (rejectQuietSmartLeisureLayer(descriptor, context, prepared)) penalty += 0.06;
+        if (quietLuxuryHoodieReason(prepared, descriptor, context)) penalty += 0.06;
+        if (rejectUnrequestedRivieraPiece(descriptor, context, prepared)) penalty += 0.06;
+        if (rejectPolishedContextMismatch(descriptor, context, prepared)) penalty += 0.06;
+        softPenalties.set(prepared, Math.min(0.45, penalty));
+      }
       if (descriptor.slot === 'shoes') {
         shoePool[trainerFootwearDescriptor(descriptor, prepared) ? 'trainer' : 'nonTrainer'] += 1;
       }
@@ -1116,7 +1145,10 @@ function makeFashionScorer(context, reference, recentSignatures, extras = {}) {
       // An explicitly locked owned item is a direct user instruction. Brand
       // avoidance must not silently discard that anchor. All other garments
       // respect opted-in brand exclusions before ranking.
-      if (personal.blocked && !lockedIds.has(String(prepared.id))) return null;
+      if (personal.blocked && !isLocked) {
+        if (relaxedLevel === 0) return null;
+        softPenalties.set(prepared, Math.min(0.45, (softPenalties.get(prepared) || 0) + 0.18));
+      }
       contextScores.set(prepared, scoreGarmentForContext(prepared, context));
       personalScores.set(prepared, personal.score);
       feedbackScores.set(prepared, feedback.score);
@@ -1138,24 +1170,26 @@ function makeFashionScorer(context, reference, recentSignatures, extras = {}) {
       // (0.45 for every brief) builds the same pool for every concept and
       // the decks converge on one set of heroes.
       const d = describeGarment(item);
-      return (brief.roles[item.macroCategory].includes(normalized(item.subtype)) ||
-          brief.roles[item.macroCategory].includes(normalized(d.subtype)) ? 0.55 : 0)
-        + 0.30 * contextScores.get(item)
+      const briefSlotRoles = brief?.roles?.[item.macroCategory] || [];
+      return (briefSlotRoles.includes(normalized(item.subtype)) ||
+          briefSlotRoles.includes(normalized(d.subtype)) ? 0.55 : 0)
+        + 0.30 * (contextScores.get(item) || 0)
         // Preserve proven coarse-palette seeds (light, dark, earth) and only
         // add a small exact-hue preference when those seeds do not apply.
-        + (brief.palette.includes(normalized(d.color)) ? 0.15 :
+        + ((brief?.palette || []).includes(normalized(d.color)) ? 0.15 :
           (!extras.budgeted && !extras.requiredIds?.length &&
-            verifiedPaletteMatch(item, brief.palette) === true ? 0.02 : 0))
+            verifiedPaletteMatch(item, brief?.palette || []) === true ? 0.02 : 0))
         + 0.70 * (personalScores.get(item) || 0)
         + FEEDBACK_ITEM_SEED_WEIGHT * (feedbackScores.get(item) || 0)
         + (tasteProfile && (!feedbackTaste?.active || ((tasteProfile.counts?.savedOutfits || 0) + (tasteProfile.counts?.wearLogs || 0) + (tasteProfile.counts?.brandClicks || 0)) > 0)
           ? 0.35 * (tasteAffinityItemScores.get(item) || 0) : 0)
         + (context.sourceMode === 'catalog' && !extras.budgeted &&
           !lockedIds.has(String(item.id)) && !explicitlyRequestsLuxury(context)
-          ? unbudgetedPriceSeedAdjustment(item,extras.priceProfile) : 0);
+          ? unbudgetedPriceSeedAdjustment(item,extras.priceProfile) : 0)
+        - (relaxedLevel >= 1 ? 0.65 * (softPenalties.get(item) || 0) : 0);
     },
     rankLook(items, brief) {
-      if (!modelOwnsTaste && namedCardiganBriefMismatch(items, brief, context, extras.requiredIds || [])) return null;
+      if (relaxedLevel === 0 && !modelOwnsTaste && namedCardiganBriefMismatch(items, brief, context, extras.requiredIds || [])) return null;
       const identity = JSON.stringify([brief?.id || null, ...items.map(({ id }) => id).sort()]);
       if (coherent.has(identity)) return coherent.get(identity);
       const assessment = outfitCoherence(items, context);
@@ -1163,13 +1197,28 @@ function makeFashionScorer(context, reference, recentSignatures, extras = {}) {
       // model-led mode. Physical winter/summer mismatch and structural
       // defects still cannot enter the paid model slate.
       const criticalWeatherConflict=assessment.reasons.includes('insulated_layer_with_summer_footwear');
-      if ((!modelOwnsTaste && (!assessment.valid || rejectUnpolishedDateNightLook(items, context))) ||
-          (modelOwnsTaste && criticalWeatherConflict) ||
-          outfitStructureReason(items, false) ||
-          items.some((item, index) => items.slice(0, index).some((other) => sameProduct(item, other)))) {
+      const hasLockedInLook = items.some((it) => lockedIds.has(String(it.id)));
+      const duplicateItem = items.some((item, index) => items.slice(0, index).some((other) => sameProduct(item, other)));
+      if (duplicateItem || (!allowSparsePartialSlots && outfitStructureReason(items, false))) {
         coherent.set(identity, null);
         return null;
       }
+      if (relaxedLevel === 0) {
+        if ((!modelOwnsTaste && (!assessment.valid || rejectUnpolishedDateNightLook(items, context))) ||
+            (modelOwnsTaste && criticalWeatherConflict)) {
+          coherent.set(identity, null);
+          return null;
+        }
+      } else if (relaxedLevel === 1 && criticalWeatherConflict && !hasLockedInLook) {
+        coherent.set(identity, null);
+        return null;
+      }
+      const softCoherencePenalty = relaxedLevel >= 1 && !assessment.valid
+        ? Math.min(0.30, 0.08 * Math.max(1, assessment.reasons.length))
+        : 0;
+      const itemSoftPenalty = relaxedLevel >= 1
+        ? items.reduce((sum, it) => sum + (softPenalties.get(it) || 0), 0) / Math.max(1, items.length)
+        : 0;
       const { dimensions } = assessment;
       // The shared judge exposes competing-pattern evidence before its color
       // pass can replace the palette dimension. Keep that penalty in S6.
@@ -1282,16 +1331,18 @@ function makeFashionScorer(context, reference, recentSignatures, extras = {}) {
       const tasteDelta = hasImplicitOrDirectTaste && tasteAffinity?.active
         ? Math.max(-0.25, Math.min(0.25, tasteAffinity.score - (feedbackTaste?.active ? feedback.adjustment : 0)))
         : 0;
+      const rawScore = .68 * compatibility + .22 * weakLink + .10 * referenceFit +
+        personal.adjustment + editorial.adjustment + feedback.adjustment + finish.adjustment +
+        // This was computed and published in diagnostics but silently
+        // omitted from ranking. With reference-led NVIDIA judging, the
+        // shortlist must prefer garments that actually match the brief.
+        conceptFidelity.adjustment + fashionQuality.adjustment +
+        colorTheoryDelta + thermalDelta + tasteDelta -
+        recentStylingPenalty(items, recentSignatures) - pricing.penalty - freshness -
+        registerPenalty - basePolishPenalty - quietTeePenalty -
+        softCoherencePenalty - 0.55 * itemSoftPenalty;
       const result = {
-        score: .68 * compatibility + .22 * weakLink + .10 * referenceFit +
-          personal.adjustment + editorial.adjustment + feedback.adjustment + finish.adjustment +
-          // This was computed and published in diagnostics but silently
-          // omitted from ranking. With reference-led NVIDIA judging, the
-          // shortlist must prefer garments that actually match the brief.
-          conceptFidelity.adjustment + fashionQuality.adjustment +
-          colorTheoryDelta + thermalDelta + tasteDelta -
-          recentStylingPenalty(items, recentSignatures) - pricing.penalty - freshness -
-          registerPenalty - basePolishPenalty - quietTeePenalty,
+        score: relaxedLevel >= 1 ? Math.max(0.05, rawScore) : rawScore,
         dimensions: { ...dimensions, palette },
         unbudgetedPricePenalty: pricing.penalty,
         colorTheory,
@@ -1740,6 +1791,142 @@ function chooseDeck(shortlist, context, excluded = new Set()) {
   ).looks;
 }
 
+const lookSignatureKey = (look) => (look?.items || []).map((it) => String(it?.id || '')).sort().join('|');
+
+/**
+ * Fill a best-match deck up to `target` genuinely distinct real outfits when
+ * progressive fallback or an explicit anchor leaves strict direction selection
+ * short of 3 looks. Never duplicates an exact item set or invents items.
+ */
+function topUpBestMatchDeck(selected, pool, { target = 3, scoreOf } = {}) {
+  const out = [...(selected || [])];
+  if (out.length >= target) return out.slice(0, target);
+  const rankOf = typeof scoreOf === 'function'
+    ? scoreOf
+    : (l) => (Number.isFinite(l?.fashion?.score) ? l.fashion.score : -Infinity);
+  const seenIds = new Set(out.map((l) => l.id));
+  const seenSigs = new Set(out.map(lookSignatureKey));
+  const ranked = [...(pool || [])]
+    .filter((l) => l && Array.isArray(l.items) && Number.isFinite(rankOf(l)) && !seenIds.has(l.id))
+    .sort((a, b) => rankOf(b) - rankOf(a) || String(a.id).localeCompare(String(b.id)));
+  for (const minDiff of [2, 1]) {
+    for (const candidate of ranked) {
+      if (out.length >= target) break;
+      const sig = lookSignatureKey(candidate);
+      if (seenIds.has(candidate.id) || seenSigs.has(sig)) continue;
+      if (out.every((other) => Math.max(candidate.items.length, other.items.length) - overlaps(candidate, other) >= minDiff)) {
+        out.push(candidate);
+        seenIds.add(candidate.id);
+        seenSigs.add(sig);
+      }
+    }
+  }
+  return out;
+}
+
+function buildFallbackBroadBriefs({ requireLayer = false, allowLayer = true } = {}) {
+  const allRoles = {
+    top: ['shirt', 'dress_shirt', 'polo', 't_shirt', 'fine_knit', 'sweater', 'blouse', 'unknown'],
+    outerwear: ['blazer', 'jacket', 'coat', 'cardigan', 'overshirt', 'bomber', 'hoodie', 'pullover', 'vest', 'unknown'],
+    bottom: ['tailored_trouser', 'trouser', 'chino', 'jeans', 'shorts', 'skirt', 'jogger', 'unknown'],
+    shoes: ['loafer', 'derby', 'oxford', 'minimal_sneaker', 'sneaker', 'boot', 'chelsea', 'sandal', 'unknown'],
+  };
+  const primaryPolicy = requireLayer ? 'required' : allowLayer ? 'optional' : 'absent';
+  return [
+    { id: 'best-match-primary', name: 'Best Match Primary', roles: allRoles, layerPolicy: primaryPolicy, palette: ['navy', 'white', 'beige', 'grey'], silhouette: 'balanced' },
+    { id: 'best-match-tonal', name: 'Best Match Tonal', roles: allRoles, layerPolicy: primaryPolicy, palette: ['black', 'charcoal', 'cream', 'brown'], silhouette: 'relaxed' },
+    { id: 'best-match-clean', name: 'Best Match Clean', roles: allRoles, layerPolicy: requireLayer ? 'required' : 'absent', palette: ['olive', 'blue', 'tan', 'stone'], silhouette: 'clean' },
+  ];
+}
+
+function augmentSparseWardrobeTopsFromOuterwear(catalog) {
+  const items = Array.isArray(catalog) ? catalog : [];
+  const hasTopOrDress = items.some((it) => it && ['top', 'dress'].includes(String(it.macroCategory || '').toLowerCase()));
+  if (hasTopOrDress) return items;
+  const promoted = [];
+  for (const item of items) {
+    if (!item || String(item.macroCategory || '').toLowerCase() !== 'outerwear' || item.isShopItem === true) continue;
+    promoted.push(Object.freeze({ ...item, macroCategory: 'top', _sparsePromotedFrom: 'outerwear' }));
+  }
+  return promoted.length ? [...items, ...promoted] : items;
+}
+
+async function buildSparseWardrobePartialSlotLooks({ catalog, context, requiredIds = [], hardGate, scorer }) {
+  const owned = (Array.isArray(catalog) ? catalog : [])
+    .filter((it) => it && it.isShopItem !== true && typeof it.id === 'string' && it.id.trim() &&
+      typeof (it.imageUrl || it.image_url) === 'string' && String(it.imageUrl || it.image_url).startsWith('https://'))
+    .map((it) => scorer.prepare(it))
+    .filter(Boolean);
+  if (!owned.length) return { looks: [], missingSlots: ['top', 'bottom', 'shoes'] };
+  const bySlot = { top: [], outerwear: [], bottom: [], shoes: [], dress: [] };
+  for (const it of owned) {
+    const slot = String(it.macroCategory || '').toLowerCase();
+    if (bySlot[slot]) bySlot[slot].push(it);
+  }
+  const missingSlots = ['top', 'bottom', 'shoes'].filter((s) => !bySlot[s].length && !(s !== 'shoes' && bySlot.dress.length));
+  const broadBrief = buildFallbackBroadBriefs({ requireLayer: false, allowLayer: true })[0];
+  for (const slot of Object.keys(bySlot)) {
+    bySlot[slot].sort((a, b) => scorer.rankItem(b, broadBrief) - scorer.rankItem(a, broadBrief) || String(a.id).localeCompare(String(b.id)));
+  }
+  const requiredSet = new Set(requiredIds.map(String));
+  const pinSlot = (slot) => {
+    const pinned = bySlot[slot].filter((it) => requiredSet.has(String(it.id)));
+    return pinned.length ? pinned : bySlot[slot].slice(0, 6);
+  };
+  const slotLists = {
+    top: pinSlot('top'),
+    outerwear: pinSlot('outerwear'),
+    bottom: pinSlot('bottom'),
+    shoes: pinSlot('shoes'),
+    dress: pinSlot('dress'),
+  };
+  // Ordered slot templates for genuinely sparse closets (e.g. 0 shoes, 0 bottoms, or dress without shoes).
+  const templates = [
+    ['top', 'outerwear', 'bottom'],
+    ['top', 'bottom'],
+    ['dress', 'outerwear'],
+    ['outerwear', 'bottom', 'shoes'],
+    ['top', 'outerwear', 'shoes'],
+    ['outerwear', 'bottom'],
+    ['top', 'shoes'],
+    ['bottom', 'shoes'],
+    ['outerwear', 'shoes'],
+    ['dress'],
+  ];
+  const looks = [];
+  const seenSigs = new Set();
+  for (const template of templates) {
+    if (!template.every((s) => slotLists[s].length > 0)) continue;
+    const combos = template.reduce(
+      (acc, slot) => acc.flatMap((prefix) => slotLists[slot].slice(0, 4).map((item) => [...prefix, item])),
+      [[]],
+    );
+    for (const items of combos) {
+      if (requiredIds.some((id) => !items.some((it) => String(it.id) === String(id)))) continue;
+      if (items.some((it, idx) => items.slice(0, idx).some((other) => sameProduct(it, other)))) continue;
+      const sig = items.map((it) => String(it.id)).sort().join('|');
+      if (seenSigs.has(sig)) continue;
+      const gate = await hardGate(items, context);
+      if (!gate || gate.ok !== true) continue;
+      const quality = scorer.rankLook(items, broadBrief);
+      if (!quality) continue;
+      seenSigs.add(sig);
+      looks.push({
+        id: `s6_sparse_${looks.length + 1}_${sig.slice(0, 12)}`,
+        briefId: broadBrief.id,
+        brief: broadBrief,
+        items,
+        fashion: quality,
+        seedScore: quality.score,
+      });
+      if (looks.length >= 24) break;
+    }
+    if (looks.length >= 24) break;
+  }
+  looks.sort((a, b) => (b.fashion?.score ?? 0) - (a.fashion?.score ?? 0) || String(a.id).localeCompare(String(b.id)));
+  return { looks, missingSlots };
+}
+
 /**
  * One gentle step beyond the quiz choice, no extra onboarding questions.
  * Neighbor concepts are suggestions, never independent style overrides:
@@ -2039,9 +2226,17 @@ export async function recommendFashionDeck({
   const forceLayer = !context.optionalLayer || hasColdLayerIntent(weather) ||
     context.dressCode === 'formal' || polishedEveningLayerRequired(context);
   const composition = resolveOutfitComposition(context.style, weather, context.request, context.optionalLayer);
-  const noLayer = !forceLayer && !composition.layered;
   const requiredIds = [...new Set([...(request.requiredIds || []), ...(context.anchorId ? [context.anchorId] : [])])];
+  const hasLockedOuterwear = requiredIds.length > 0 && (Array.isArray(catalog) ? catalog : []).some(
+    (item) => item && requiredIds.includes(String(item.id)) && String(item.macroCategory || '').toLowerCase() === 'outerwear',
+  );
+  const noLayer = !forceLayer && !hasLockedOuterwear && !composition.layered;
   const adaptLayer = (brief) => {
+    if (hasLockedOuterwear) {
+      return brief.roles.outerwear.length
+        ? { ...brief, layerPolicy: 'required' }
+        : { ...brief, roles: { ...brief.roles, outerwear: ['blazer', 'jacket', 'coat', 'cardigan', 'overshirt'] }, layerPolicy: 'required' };
+    }
     if (noLayer) return { ...brief, layerPolicy: 'absent' };
     if (forceLayer && brief.roles.outerwear.length) return { ...brief, layerPolicy: 'required' };
     if (forceLayer) return null;
@@ -2422,7 +2617,7 @@ export async function recommendFashionDeck({
   // did not construct at least three complete, source-admitted looks.
   // It must never slow a successful AI fashion design or consume the CPU
   // while the model's network request is still in flight.
-  const retrieval=aiFirstFastTrack
+  let retrieval=aiFirstFastTrack
     ?{shortlist:sourceVerifiedAiFirst,diagnostics:{
       retrievalMode:'source_verified_ai_first',
       candidateCount:sourceVerifiedAiFirst.length,
@@ -2448,15 +2643,262 @@ export async function recommendFashionDeck({
     editorialVetoes[reason] = (editorialVetoes[reason] || 0) + 1;
     return false;
   });
+  let fallbackTier = 0;
+  const relaxedConstraints = [];
+  let sparseWardrobePartialSlots = false;
+  let missingWardrobeSlots = [];
+  let visualQualityFallback = false;
+  let fallbackReason = null;
+
+  // PROGRESSIVE BEST-POSSIBLE-MATCH FALLBACK LADDER:
+  // Tier 0 (strict fashion rules above) runs FIRST with zero change when good
+  // outfits exist. Only when Tier 0 yields 0 selectable looks do we step down
+  // progressively while strictly preserving real SKUs, source-mode ownership,
+  // hardGate, explicit budgets (never inventing FX), and pinned anchors.
+  if (selectable.length === 0) {
+    const catalogHasAdmittedOuterwear = (Array.isArray(catalog) ? catalog : []).some((item) => {
+      if (!item || String(item.macroCategory || '').toLowerCase() !== 'outerwear') return false;
+      if (request.sourceMode === 'catalog' && item.isShopItem !== true) return false;
+      if (request.sourceMode === 'wardrobe' && item.isShopItem === true) return false;
+      return typeof (item.imageUrl || item.image_url) === 'string' && String(item.imageUrl || item.image_url).startsWith('https://');
+    });
+    // Preserve cold-weather outerwear when outerwear genuinely exists and an
+    // explicit budget was the only blocker (never drop a winter coat to beat a budget).
+    const keepColdLayerForBudget = Boolean(
+      request.budget &&
+      hasColdLayerIntent(weather) &&
+      catalogHasAdmittedOuterwear &&
+      (retrieval.diagnostics?.rejections?.budget || 0) > 0,
+    );
+    const keepLayerRequired = hasLockedOuterwear || keepColdLayerForBudget;
+    // In 75s catalog mode (`optionalLayer: false`) with admitted outerwear,
+    // prefer full 4-item ensembles FIRST across fallback tiers before relaxing
+    // to 3-item looks so enforceCatalogFourItemDeck preserves 3 full 4-item cards.
+    const preferCatalogFourItem = Boolean(
+      request.sourceMode === 'catalog' &&
+      context.optionalLayer === false &&
+      catalogHasAdmittedOuterwear &&
+      !keepLayerRequired,
+    );
+
+    // Tier 1: Relax recency exclusions, required-layer rigidity (unless locked
+    // outerwear or cold+budget), and editorial register veto.
+    const runTier1 = async (requireLayer) => {
+      const t1Briefs = briefs.map((b) => ({
+        ...b,
+        layerPolicy: requireLayer ? 'required' : (b.roles.outerwear.length ? 'optional' : 'absent'),
+      }));
+      return shortlistRetrievalDeck({
+        request: { ...request, requiredIds, excludedIds: [] },
+        catalog,
+        hardGate,
+        priceToBudgetCurrency,
+        creativeDirector: async () => t1Briefs,
+        options: {
+          fashion: fashionScorer,
+          perRole: 16,
+          perBrief: 100,
+          maxVisual: 72,
+          allowDressCompositions: true,
+        },
+      });
+    };
+    let tier1Retrieval = preferCatalogFourItem ? await runTier1(true) : null;
+    if (!tier1Retrieval || tier1Retrieval.shortlist.length < 3) {
+      const relaxedTier1 = await runTier1(keepLayerRequired);
+      if (!tier1Retrieval || relaxedTier1.shortlist.length > tier1Retrieval.shortlist.length) {
+        tier1Retrieval = relaxedTier1;
+      }
+    }
+    if (tier1Retrieval.shortlist.length > 0) {
+      retrieval = tier1Retrieval;
+      selectable = tier1Retrieval.shortlist;
+      fallbackTier = 1;
+      fallbackReason = 'strict_pool_empty_relaxed_exclusions_and_layer';
+      relaxedConstraints.push('recency_exclusions', 'editorial_register_veto');
+      if (!keepLayerRequired && !selectable.every((l) => l.items.length === 4)) {
+        relaxedConstraints.push('layer_policy');
+      }
+    }
+
+    const wardrobePromotedTopOnly = request.sourceMode === 'wardrobe' &&
+      !(Array.isArray(catalog) ? catalog : []).some((it) => it && ['top', 'dress'].includes(String(it.macroCategory || '').toLowerCase()));
+    const relaxedRequireLayer = wardrobePromotedTopOnly ? false : keepLayerRequired;
+
+    // Tier 2: Relax soft style/occasion/climate/preference item gates (converting
+    // mismatches into scoring penalties so closest real matches still rank first),
+    // and broaden role briefs so unusual garment subtypes still assemble around anchors.
+    if (selectable.length === 0 && !keepColdLayerForBudget) {
+      const runTier2 = async (requireLayer) => {
+        const tier2Scorer = makeFashionScorer(
+          context,
+          reference,
+          Array.isArray(request.recentSignatures) ? request.recentSignatures.slice(-32) : [],
+          {
+            priceProfile,
+            budgeted: !!request.budget,
+            layerOptional: !requireLayer,
+            requiredIds,
+            feedbackTaste,
+            photoDirectorEnabled: false,
+            personalStyleDna,
+            tasteProfile,
+            relaxedLevel: 1,
+          },
+        );
+        const tier2Catalog = request.sourceMode === 'wardrobe'
+          ? augmentSparseWardrobeTopsFromOuterwear(catalog)
+          : catalog;
+        const tier2Briefs = buildFallbackBroadBriefs({
+          requireLayer,
+          allowLayer: true,
+        });
+        return shortlistRetrievalDeck({
+          request: { ...request, requiredIds, excludedIds: [] },
+          catalog: tier2Catalog,
+          hardGate,
+          priceToBudgetCurrency,
+          creativeDirector: async () => tier2Briefs,
+          options: {
+            fashion: tier2Scorer,
+            perRole: 18,
+            perBrief: 100,
+            maxVisual: 72,
+            allowDressCompositions: true,
+          },
+        });
+      };
+      let tier2Retrieval = preferCatalogFourItem ? await runTier2(true) : null;
+      if (!tier2Retrieval || tier2Retrieval.shortlist.length < 3) {
+        const relaxedTier2 = await runTier2(relaxedRequireLayer);
+        if (!tier2Retrieval || relaxedTier2.shortlist.length > tier2Retrieval.shortlist.length) {
+          tier2Retrieval = relaxedTier2;
+        }
+      }
+      if (tier2Retrieval.shortlist.length > 0) {
+        retrieval = tier2Retrieval;
+        selectable = tier2Retrieval.shortlist;
+        fallbackTier = 2;
+        fallbackReason = requiredIds.length > 0 ? 'anchor_best_possible_match' : 'soft_constraints_best_possible_match';
+        relaxedConstraints.push('recency_exclusions', 'editorial_register_veto', 'layer_policy', 'style_occasion_gates', 'climate_gates', 'preference_gates', 'soft_coherence');
+      }
+    }
+
+    // Tier 3: Best-possible coherence rescue (including critical weather conflict
+    // around an explicit anchor or single-season wardrobe), plus sparse-wardrobe
+    // partial-slot rescue ONLY when a closet physically lacks a mandatory slot.
+    if (selectable.length === 0 && !keepColdLayerForBudget) {
+      const runTier3 = async (requireLayer) => {
+        const tier3Scorer = makeFashionScorer(
+          context,
+          reference,
+          Array.isArray(request.recentSignatures) ? request.recentSignatures.slice(-32) : [],
+          {
+            priceProfile,
+            budgeted: !!request.budget,
+            layerOptional: !requireLayer,
+            requiredIds,
+            feedbackTaste,
+            photoDirectorEnabled: false,
+            personalStyleDna,
+            tasteProfile,
+            relaxedLevel: 2,
+          },
+        );
+        const tier3Catalog = request.sourceMode === 'wardrobe'
+          ? augmentSparseWardrobeTopsFromOuterwear(catalog)
+          : catalog;
+        const tier3Briefs = buildFallbackBroadBriefs({
+          requireLayer,
+          allowLayer: true,
+        });
+        return shortlistRetrievalDeck({
+          request: { ...request, requiredIds, excludedIds: [] },
+          catalog: tier3Catalog,
+          hardGate,
+          priceToBudgetCurrency,
+          creativeDirector: async () => tier3Briefs,
+          options: {
+            fashion: tier3Scorer,
+            perRole: 20,
+            perBrief: 100,
+            maxVisual: 72,
+            allowDressCompositions: true,
+          },
+        });
+      };
+      let tier3Retrieval = preferCatalogFourItem ? await runTier3(true) : null;
+      if (!tier3Retrieval || tier3Retrieval.shortlist.length < 3) {
+        const relaxedTier3 = await runTier3(relaxedRequireLayer);
+        if (!tier3Retrieval || relaxedTier3.shortlist.length > tier3Retrieval.shortlist.length) {
+          tier3Retrieval = relaxedTier3;
+        }
+      }
+      if (tier3Retrieval.shortlist.length > 0) {
+        retrieval = tier3Retrieval;
+        selectable = tier3Retrieval.shortlist;
+        fallbackTier = 3;
+        fallbackReason = requiredIds.length > 0 ? 'anchor_coherence_rescue' : 'coherence_best_possible_match';
+        relaxedConstraints.push('recency_exclusions', 'editorial_register_veto', 'layer_policy', 'style_occasion_gates', 'climate_gates', 'preference_gates', 'coherence_soft_rescue');
+      } else if (request.sourceMode === 'wardrobe' && !request.budget) {
+        const sparseScorer = makeFashionScorer(
+          context,
+          reference,
+          Array.isArray(request.recentSignatures) ? request.recentSignatures.slice(-32) : [],
+          {
+            priceProfile,
+            budgeted: false,
+            layerOptional: true,
+            requiredIds,
+            feedbackTaste,
+            photoDirectorEnabled: false,
+            personalStyleDna,
+            tasteProfile,
+            relaxedLevel: 2,
+            allowSparsePartialSlots: true,
+          },
+        );
+        const sparse = await buildSparseWardrobePartialSlotLooks({
+          catalog,
+          context,
+          requiredIds,
+          hardGate,
+          scorer: sparseScorer,
+        });
+        if (sparse.looks.length > 0) {
+          selectable = sparse.looks;
+          retrieval = {
+            ...retrieval,
+            shortlist: sparse.looks,
+            diagnostics: {
+              ...(retrieval.diagnostics || {}),
+              candidateCount: sparse.looks.length,
+              shortlisted: sparse.looks.length,
+            },
+          };
+          fallbackTier = 3;
+          sparseWardrobePartialSlots = true;
+          missingWardrobeSlots = sparse.missingSlots;
+          fallbackReason = 'sparse_wardrobe_partial_slots';
+          relaxedConstraints.push('sparse_wardrobe_missing_slots');
+        }
+      }
+    }
+  }
   const deckContext = { ...context, requiredIds };
   rerankFashionCandidates(selectable, deckContext);
   const layerMix = { three: 0, four: 0 };
   for (const candidate of selectable) layerMix[candidate.items.length === 3 ? 'three' : 'four'] += 1;
   const ordered = selectable.map((c) => c.fashion?.score).filter(Number.isFinite).sort((a, b) => b - a);
   let selected = chooseDeck(selectable, deckContext);
-  const floor = applyExclusionQualityFloor(
-    selected, ordered[0] ?? NaN, (retrieval.diagnostics.exclusions?.requested || 0) > 0);
+  const floor = fallbackTier > 0
+    ? { kept: selected, limited: false }
+    : applyExclusionQualityFloor(
+        selected, ordered[0] ?? NaN, (retrieval.diagnostics.exclusions?.requested || 0) > 0);
   selected = floor.kept;
+  if ((fallbackTier > 0 || requiredIds.length > 0) && selected.length < 3 && selectable.length > selected.length) {
+    selected = topUpBestMatchDeck(selected, selectable, { target: 3 });
+  }
   let visualVerdict = 'NOT_RUN', visualWinner;
   const visualEvidenceById = new Map();
   const visualReferenceModeById = new Map();
@@ -2708,7 +3150,9 @@ export async function recommendFashionDeck({
         // A timed-out AI may have admitted garments that older title-only
         // filters excluded. Reconstruct a complete legacy fashion scorer over
         // the real pre-approved shortlist before choosing any fallback. Never
-        // use an AI-deferred outfit as a merely "deterministic" approval.
+        // wipe out every valid candidate if strict legacy re-filtering empties it.
+        const preRecoverySelectable = selectable;
+        const preRecoverySelected = selected;
         candidates.length=0;
         const recoveryScorer=makeFashionScorer(context,reference,
           Array.isArray(request.recentSignatures)?request.recentSignatures.slice(-32):[],{
@@ -2717,15 +3161,26 @@ export async function recommendFashionDeck({
             requiredIds,feedbackTaste,
             photoDirectorEnabled:false,
           });
-        selectable=selectable.flatMap(look=>{
+        const recoveredSelectable=selectable.flatMap(look=>{
           const prepared=look.items.map(item=>recoveryScorer.prepare(item));
           if(prepared.some(x=>!x))return [];
           const quality=recoveryScorer.rankLook(prepared,look.brief);
           if(!quality)return [];
           return [{...look,items:prepared,fashion:quality,seedScore:quality.score}];
         }).filter(look=>!editorialRegisterVeto(look,context));
-        rerankFashionCandidates(selectable,deckContext);
-        selected=chooseDeck(selectable,deckContext);
+        if (recoveredSelectable.length > 0) {
+          selectable = recoveredSelectable;
+          rerankFashionCandidates(selectable,deckContext);
+          selected = chooseDeck(selectable,deckContext);
+        } else if (preRecoverySelectable.length > 0) {
+          selectable = preRecoverySelectable;
+          selected = preRecoverySelected.length > 0
+            ? preRecoverySelected
+            : topUpBestMatchDeck([], preRecoverySelectable, { target: 3 });
+          if (fallbackTier === 0) fallbackTier = 1;
+          fallbackReason = fallbackReason || 'legacy_recovery_preserved_candidates';
+          relaxedConstraints.push('legacy_recovery_strict_gate');
+        }
         if(modelFashionSelection.status==='selected')
           modelFashionSelection.status='insufficient_admitted_selection';
       }
@@ -4014,6 +4469,58 @@ export async function recommendFashionDeck({
       }
       if (reviewed.diagnostics.visualValid > 0) {
         selected = reviewed.outfits.map(({ id }) => byId.get(id)).filter(Boolean);
+        // Best-possible-match rescue when the visual critic returns valid verdicts
+        // but approves 0 candidates: never fail the entire request with 0 outfits
+        // when real source-verified candidates exist. Keep visual approval counts
+        // and visualEvidence 100% honest (0 approved, 0 displayedEvidence) while
+        // selecting the highest-scoring real looks from the evaluated pool.
+        if (selected.length === 0 && (candidates.length > 0 || selectable.length > 0)) {
+          const allVerdicts = [
+            ...(Array.isArray(primaryCritiques) ? primaryCritiques : []),
+            ...(Array.isArray(secondaryCritiques) ? secondaryCritiques : []),
+          ].filter(Boolean);
+          const verdictById = new Map(allVerdicts.map((v) => [v.candidateId, v]));
+          const decisionById = new Map((visualQualityDecisions || []).map((d) => [d.candidateId, d]));
+          const isHardDefective = (look) => {
+            const v = verdictById.get(look.id);
+            const d = decisionById.get(look.id);
+            return Boolean(
+              d?.reason === 'photo_quality_defect' ||
+              v?.defectCategory === 'photo_quality_defect' ||
+              d?.reason === 'excluded_visual_color',
+            );
+          };
+          const visualBestScore = (look) => {
+            const v = verdictById.get(look.id);
+            const d = decisionById.get(look.id);
+            const hardPhotoDefect = d?.reason === 'photo_quality_defect' || v?.defectCategory === 'photo_quality_defect';
+            const excludedColor = d?.reason === 'excluded_visual_color';
+            const axisMean = v
+              ? ((Number(v.visualCohesion) || 0) + (Number(v.styleFit) || 0) +
+                 (Number(v.occasionFit) || 0) + (Number(v.formalityFit) || 0)) / 4
+              : 0;
+            return (hardPhotoDefect ? -2 : 0) + (excludedColor ? -1 : 0) +
+              axisMean + 0.35 * (Number(look.fashion?.score) || 0);
+          };
+          const uniquePool = [...new Map(
+            [...candidates, ...selectable].map((look) => [look.id, look]),
+          ).values()];
+          const cleanVisualPool = uniquePool.filter((look) => !isHardDefective(look));
+          const defectiveVisualPool = uniquePool.filter((look) => isHardDefective(look));
+          // Pick strictly by visualBestScore (clean photos first; never let
+          // raw fashion.score re-sort a photo-defective look ahead of clean ones).
+          selected = topUpBestMatchDeck([], cleanVisualPool, { target: 3, scoreOf: visualBestScore });
+          if (selected.length < 3 && defectiveVisualPool.length > 0) {
+            selected = topUpBestMatchDeck(selected, defectiveVisualPool, { target: 3, scoreOf: visualBestScore });
+          }
+          if (selected.length > 0) {
+            visualQualityFallback = true;
+            fallbackReason = fallbackReason || 'visual_critic_zero_approvals';
+            relaxedConstraints.push('visual_critic_strict_floor');
+          }
+        }
+      } else if (selected.length === 0 && (candidates.length > 0 || selectable.length > 0)) {
+        selected = topUpBestMatchDeck([], [...candidates, ...selectable], { target: 3 });
       }
       let unreviewedFillAdded = 0;
       if (allowUnreviewedVisualFill && request.sourceMode === 'catalog' &&
@@ -4062,7 +4569,8 @@ export async function recommendFashionDeck({
           candidates.some(look=>look.briefId===canonicalBriefId(plan.id))
             ?[index+1]:[]),
         aiCreativeDirectorDisplayed: selected.filter(look => aiBriefIds.has(look.briefId)).length,
-        fallbackUnreviewed: reviewed.diagnostics.visualValid === 0 || unreviewedFillAdded > 0,
+        fallbackUnreviewed: reviewed.diagnostics.visualValid === 0 || unreviewedFillAdded > 0 || visualQualityFallback,
+        ...(visualQualityFallback ? { visualQualityFallback: true } : {}),
         unreviewedFillAdded,
       };
     }
@@ -4170,6 +4678,18 @@ export async function recommendFashionDeck({
       aiCreativeDirectorDisplayed: selected.filter(look => aiPlans.some(plan => look.briefId === canonicalBriefId(plan.id))).length,
       neighborBriefs: neighborHouse.length,
       shortlistMix: { ...layerMix, best: ordered[0] ?? null, top20cutoff: ordered[19] ?? null },
+      ...(fallbackTier > 0 || visualQualityFallback ? {
+        bestMatchFallback: true,
+        fallbackTier,
+        fallbackReason,
+        relaxedConstraints: [...new Set(relaxedConstraints)],
+      } : {}),
+      ...(visualQualityFallback ? { visualQualityFallback: true } : {}),
+      ...(sparseWardrobePartialSlots ? {
+        sparseWardrobePartialSlots: true,
+        missingWardrobeSlots,
+      } : {}),
+      ...(selected.length > 0 && selected.length < 3 ? { inventoryLimited: true } : {}),
       ...(floor.limited ? { exclusionQualityLimited: true } : {}) },
   };
 }

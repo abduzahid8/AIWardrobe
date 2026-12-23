@@ -26,12 +26,11 @@ import type { ParsedBudget } from '../utils/outfitBudget';
 export const STYLIST6_DEV_ENABLED =
   __DEV__ && process.env.EXPO_PUBLIC_STYLIST6_DEV_BRIDGE === 'true';
 
-/** Stylist 6 Cloud is the default engine across simulator dev, TestFlight, and
- * production builds unless explicitly disabled via `EXPO_PUBLIC_STYLIST6_BETA=false`.
- * Loopback dev bridge routing remains gated behind `STYLIST6_DEV_ENABLED`.
+/** Stylist 6 Cloud is the ONLY production/TestFlight/default stylist engine.
+ * Stylist 5 fallback has been removed; loopback dev bridge routing remains
+ * gated behind `STYLIST6_DEV_ENABLED`.
  */
-export const STYLIST6_CLOUD_ENABLED =
-  STYLIST6_DEV_ENABLED || process.env.EXPO_PUBLIC_STYLIST6_BETA !== 'false';
+export const STYLIST6_CLOUD_ENABLED = true;
 
 /** Dev-simulator-only canary switch. Never routes TestFlight or production
  * releases to the experimental Render service. Existing Vercel staging is
@@ -106,22 +105,20 @@ export function stylist6CloudRecentProductNames(
   return collectRecentProductKeys(history, 'n:', anchorNameKey, 2048);
 }
 
-export type DevEngine = 'stylist5' | 'stylist6' | 'stylist6cloud';
+export type DevEngine = 'stylist6' | 'stylist6cloud';
 
 /**
  * Default engine selection across build tiers:
- * - Simulator dev, TestFlight, and App Store builds default to `'stylist6cloud'`.
+ * - Simulator dev, TestFlight, and App Store builds always use `'stylist6cloud'`.
  * - In simulator dev builds with `EXPO_PUBLIC_STYLIST6_DEV_BRIDGE=true` and
  *   `EXPO_PUBLIC_STYLIST6_LOCAL_DEFAULT=true`, defaults to `'stylist6'`
  *   (local V3 Visual-First dev bridge on 127.0.0.1).
- * - Falls back to `'stylist5'` only when `EXPO_PUBLIC_STYLIST6_BETA=false`
- *   explicitly disables Stylist 6 Cloud.
  */
 export function defaultStylist6DevEngine(): DevEngine {
   if (STYLIST6_DEV_ENABLED && process.env.EXPO_PUBLIC_STYLIST6_LOCAL_DEFAULT === 'true') {
     return 'stylist6';
   }
-  return STYLIST6_CLOUD_ENABLED ? 'stylist6cloud' : 'stylist5';
+  return 'stylist6cloud';
 }
 
 /** Visual-first photography critique defaults ON whenever Stylist 6 dev or cloud beta is active. */
@@ -575,7 +572,7 @@ export function buildStylist6BridgeBody(args: {
 }
 
 function failureForBridge(code: unknown, stage = 'stylist6_ranking'): OutfitGenerationFailure {
-  const known: Record<string, 'outfitMaker.generateFailed' | 'outfitMaker.noMatchingClothing' | 'outfitMaker.visualQualityUnmet' | 'outfitMaker.catalogUnavailable' | 'outfitMaker.requestTooLarge' | 'outfitMaker.invalidRequest'> = {
+  const known: Record<string, 'outfitMaker.generateFailed' | 'outfitMaker.noMatchingClothing' | 'outfitMaker.visualQualityUnmet' | 'outfitMaker.catalogUnavailable' | 'outfitMaker.requestTooLarge' | 'outfitMaker.invalidRequest' | 'outfitMaker.incompatibleLockedItem'> = {
     stylist6_no_feasible_looks: 'outfitMaker.noMatchingClothing',
     stylist6_visual_quality_unmet: 'outfitMaker.visualQualityUnmet',
     stylist6_empty_catalog: 'outfitMaker.catalogUnavailable',
@@ -583,7 +580,7 @@ function failureForBridge(code: unknown, stage = 'stylist6_ranking'): OutfitGene
     invalid_stylist6_request: 'outfitMaker.invalidRequest',
     invalid_generation_request: 'outfitMaker.requestTooLarge',
     anchor_not_found: 'outfitMaker.invalidRequest',
-    anchor_outfit_unavailable: 'outfitMaker.noMatchingClothing',
+    anchor_outfit_unavailable: 'outfitMaker.incompatibleLockedItem',
   };
   const key = typeof code === 'string' && code in known ? known[code] : 'outfitMaker.generateFailed';
   return new OutfitGenerationFailure(key, typeof code === 'string' ? code : 'stylist6_ranking_failed', stage);
@@ -777,7 +774,7 @@ export function applyStylist6CloudBudgetFx(
 }
 
 function failureForCloud(code: unknown, stage = 'stylist6_cloud'): OutfitGenerationFailure {
-  const known: Record<string, 'outfitMaker.generateFailed' | 'outfitMaker.noMatchingClothing' | 'outfitMaker.visualQualityUnmet' | 'outfitMaker.catalogUnavailable' | 'outfitMaker.requestTooLarge' | 'outfitMaker.invalidRequest' | 'outfitMaker.subscriptionRequired'> = {
+  const known: Record<string, 'outfitMaker.generateFailed' | 'outfitMaker.noMatchingClothing' | 'outfitMaker.visualQualityUnmet' | 'outfitMaker.catalogUnavailable' | 'outfitMaker.requestTooLarge' | 'outfitMaker.invalidRequest' | 'outfitMaker.incompatibleLockedItem' | 'outfitMaker.subscriptionRequired'> = {
     stylist6_no_feasible_looks: 'outfitMaker.noMatchingClothing',
     stylist6_visual_quality_unmet: 'outfitMaker.visualQualityUnmet',
     stylist6_empty_catalog: 'outfitMaker.catalogUnavailable',
@@ -785,7 +782,7 @@ function failureForCloud(code: unknown, stage = 'stylist6_cloud'): OutfitGenerat
     invalid_stylist6_request: 'outfitMaker.invalidRequest',
     invalid_generation_request: 'outfitMaker.requestTooLarge',
     anchor_not_found: 'outfitMaker.invalidRequest',
-    anchor_outfit_unavailable: 'outfitMaker.noMatchingClothing',
+    anchor_outfit_unavailable: 'outfitMaker.incompatibleLockedItem',
     unauthorized: 'outfitMaker.generateFailed',
     rate_limited: 'outfitMaker.generateFailed',
     feature_limit_reached: 'outfitMaker.subscriptionRequired',
@@ -965,20 +962,36 @@ export function stylist6CuratedPartial(response: unknown, shownCount: number): b
     r.visualReceipt?.displayedJudged === shownCount;
 }
 
-export function stylist6CloudCompletion(response: unknown): 'complete' | 'verified_partial' | null {
+export function stylist6CloudCompletion(response: unknown): 'complete' | 'verified_partial' | 'best_match_partial' | null {
   if (!response || typeof response !== 'object') return null;
   const body = response as Record<string, any>;
   if (body.success !== true || !isStylist6CloudVersion(body.generationVersion) ||
       !Array.isArray(body.outfits)) return null;
   if (body.status === 'complete' && body.outfits.length === 3) return 'complete';
-  if (body.status !== 'partial' || body.outfits.length < 1 ||
-      body.outfits.length > 2 || body.visualStatus !== 'NVIDIA_APPLIED') return null;
+  if (body.status !== 'partial' || body.outfits.length < 1 || body.outfits.length > 2) return null;
   const receipt = body.visualReceipt;
-  return receipt && receipt.visualApproval === 'verified_partial' &&
+  if (
+    body.visualStatus === 'NVIDIA_APPLIED' &&
+    receipt && receipt.visualApproval === 'verified_partial' &&
     receipt.displayedJudged === body.outfits.length &&
     receipt.displayedLooks === body.outfits.length &&
     body.outfits.every((look: any) => look?.fashionDiagnostics?.visualVerdict === 'JUDGED')
-    ? 'verified_partial' : null;
+  ) {
+    return 'verified_partial';
+  }
+  const hasHonestBestMatchPartial = Boolean(
+    receipt?.visualApproval === 'best_match_fallback' ||
+    body.diagnostics?.bestMatchFallback === true ||
+    body.diagnostics?.inventoryLimited === true ||
+    body.diagnostics?.sparseWardrobePartialSlots === true,
+  );
+  if (
+    hasHonestBestMatchPartial &&
+    body.outfits.every((look: any) => Array.isArray(look?.items) && look.items.length >= 1)
+  ) {
+    return 'best_match_partial';
+  }
+  return null;
 }
 
 export interface Stylist6DevAcceptance {
@@ -986,7 +999,7 @@ export interface Stylist6DevAcceptance {
   rejections: Record<string, number>;
 }
 
-const DEV_SLOTS = ['top', 'outerwear', 'bottom', 'shoes'] as const;
+const DEV_SLOTS = ['top', 'outerwear', 'bottom', 'shoes', 'dress'] as const;
 
 function isHttpsPhoto(value: unknown): boolean {
   try {
@@ -997,15 +1010,28 @@ function isHttpsPhoto(value: unknown): boolean {
   }
 }
 
-/** Structure/identity contract shared by both exact-deck acceptances. */
-function lookStructureRejection(items: unknown[]): string | null {
-  if (items.length !== 3 && items.length !== 4) return 'structure';
+/** Structure/identity contract shared by exact-deck acceptances and Stylist 6 service callers. */
+export function stylist6LookStructureReason(
+  items: unknown,
+  options?: { allowSparseWardrobe?: boolean },
+): string | null {
+  if (!Array.isArray(items) || items.length < 1 || items.length > 4) return 'structure';
   const slots = items.map((item: any) => item?.macroCategory);
   if (slots.some((slot: unknown) => !(DEV_SLOTS as readonly unknown[]).includes(slot))) {
     return 'structure';
   }
   const count = (slot: string) => slots.filter((value: unknown) => value === slot).length;
-  if (count('top') !== 1 || count('bottom') !== 1 || count('shoes') !== 1 || count('outerwear') > 1) {
+  const isStandard = (items.length === 3 || items.length === 4)
+    && count('top') === 1 && count('bottom') === 1 && count('shoes') === 1
+    && count('outerwear') <= 1 && count('dress') === 0;
+  const isDressLook = (items.length === 2 || items.length === 3)
+    && count('dress') === 1 && count('shoes') === 1
+    && count('outerwear') <= 1 && count('top') === 0 && count('bottom') === 0;
+  const isSparseWardrobeLook = options?.allowSparseWardrobe === true
+    && (items.length >= 2 || count('dress') === 1)
+    && DEV_SLOTS.every((slot) => count(slot) <= 1)
+    && (count('dress') === 0 || (count('top') === 0 && count('bottom') === 0));
+  if (!isStandard && !isDressLook && !isSparseWardrobeLook) {
     return 'structure';
   }
   if (items.some((item: any) => typeof item?.id !== 'string' || !item.id.trim())) {
@@ -1023,15 +1049,18 @@ function lookStructureRejection(items: unknown[]): string | null {
  * closest-match recovery) would rewrite or reject the ranker's signature
  * looks — fine-knit base layers in particular — so the dev path validates
  * only what the outfit card needs to render truthfully: 3-4 slotted items
- * with unique string ids, reachable photos, shop provenance and prices.
+ * (or dress + shoes, or sparse real wardrobe combinations when explicitly
+ * flagged) with unique string ids, reachable photos, shop provenance and prices.
  * Budgets are still enforced downstream by the screen's fitsCap filter;
  * anything that fails here is counted, never repaired or substituted.
  */
 export function acceptStylist6DevDeck(
   outfits: unknown,
   sourceMode?: unknown,
+  options?: { allowSparseWardrobe?: boolean },
 ): Stylist6DevAcceptance {
   const mode = normalizeBridgeSourceMode(sourceMode) ?? 'catalog';
+  const allowSparseWardrobe = mode === 'wardrobe' && options?.allowSparseWardrobe === true;
   const rejections: Record<string, number> = {};
   const reject = (reason: string) => {
     rejections[reason] = (rejections[reason] || 0) + 1;
@@ -1043,7 +1072,7 @@ export function acceptStylist6DevDeck(
       reject('structure');
       continue;
     }
-    const structural = lookStructureRejection(items);
+    const structural = stylist6LookStructureReason(items, { allowSparseWardrobe });
     if (structural) {
       reject(structural);
       continue;
@@ -1081,8 +1110,10 @@ export function acceptStylist6DevDeck(
 export function acceptStylist6CloudDeck(
   outfits: unknown,
   sourceMode: unknown,
+  options?: { allowSparseWardrobe?: boolean },
 ): Stylist6DevAcceptance {
   const mode = sourceMode === 'wardrobe' || sourceMode === 'mixed' ? sourceMode : 'catalog';
+  const allowSparseWardrobe = mode === 'wardrobe' && options?.allowSparseWardrobe === true;
   const rejections: Record<string, number> = {};
   const reject = (reason: string) => {
     rejections[reason] = (rejections[reason] || 0) + 1;
@@ -1094,7 +1125,7 @@ export function acceptStylist6CloudDeck(
       reject('structure');
       continue;
     }
-    const structural = lookStructureRejection(items);
+    const structural = stylist6LookStructureReason(items, { allowSparseWardrobe });
     if (structural) {
       reject(structural);
       continue;

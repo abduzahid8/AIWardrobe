@@ -566,14 +566,15 @@ describe('MannequinTryOnScreen', () => {
     expect(mockedRender).not.toHaveBeenCalled();
   });
 
-  it('persists one-time consent and reports the daily cap after an ordered 4-piece render request', async () => {
+  it('persists one-time consent and opens Paywall on daily cap after an ordered 4-piece render request', async () => {
     mockedRender.mockRejectedValueOnce(new MannequinServiceError('Limited', 429, 'DAILY_QUOTA_EXCEEDED'));
     const ui = render(<MannequinTryOnScreen />);
     await ui.findByTestId('mannequinBare');
     fireEvent.press(ui.getByTestId('mannequinRenderCompositeBtn'));
     await ui.findByTestId('consentAgreeBtn');
     fireEvent.press(ui.getByTestId('consentAgreeBtn'));
-    await ui.findByText(/midnight UTC/);
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('Paywall'));
+    expect(ui.queryByText(/midnight UTC/)).toBeNull();
     expect(mockedRender.mock.calls[0][0].garments.map((g: { slot: string }) => g.slot)).toEqual([
       'bottom',
       'top',

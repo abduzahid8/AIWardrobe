@@ -88,11 +88,11 @@ describe('Stylist 6 cloud default and release boundary', () => {
     expect(prodWithBridgeFlag.STYLIST6_DEV_ENABLED).toBe(false);
   });
 
-  test('explicit EXPO_PUBLIC_STYLIST6_BETA=false disables Stylist 6 Cloud in release builds', () => {
+  test('Stylist 6 Cloud stays enabled even when EXPO_PUBLIC_STYLIST6_BETA=false (Stylist 5 removed)', () => {
     (globalThis as any).__DEV__ = false;
     delete process.env.EXPO_PUBLIC_STYLIST6_DEV_BRIDGE;
     process.env.EXPO_PUBLIC_STYLIST6_BETA = 'false';
-    expect(loadDevModule().STYLIST6_CLOUD_ENABLED).toBe(false);
+    expect(loadDevModule().STYLIST6_CLOUD_ENABLED).toBe(true);
     process.env.EXPO_PUBLIC_STYLIST6_BETA = 'true';
     expect(loadDevModule().STYLIST6_CLOUD_ENABLED).toBe(true);
   });
@@ -438,10 +438,8 @@ describe('stylist6 cloud staging client', () => {
     expect(mockFrom).not.toHaveBeenCalled();
     (globalThis as any).__DEV__=false;
     process.env.EXPO_PUBLIC_STYLIST6_BETA='false';
-    const disabled=loadDevModule();
-    expect(await disabled.recoverStylist6CloudResult('qa-native-paid-request-0001'))
-      .toBeNull();
-    expect(mockFrom).not.toHaveBeenCalled();
+    const alwaysOn=loadDevModule();
+    expect(alwaysOn.STYLIST6_CLOUD_ENABLED).toBe(true);
   });
 
   test('cloud versions are recognized only with the stylist-6-cloud prefix', () => {
@@ -482,16 +480,16 @@ describe('stylist6 cloud staging client', () => {
     expect(mockInvoke.mock.calls[0][0]).toBe('aiw-stylist6-node-staging');
   });
 
-  test('cloud invoke refuses when explicitly disabled in release builds, never touching the network', async () => {
+  test('cloud invoke stays on Stylist 6 even if EXPO_PUBLIC_STYLIST6_BETA=false in release builds', async () => {
     (globalThis as any).__DEV__ = false;
     process.env.EXPO_PUBLIC_STYLIST6_DEV_BRIDGE = 'true';
     process.env.EXPO_PUBLIC_STYLIST6_BETA = 'false';
+    mockInvoke.mockResolvedValueOnce({data:{success:true,generationVersion:'stylist-6-cloud-staging-1',outfits:[]},error:null});
     const mod = loadDevModule();
-    const spy = jest.spyOn(globalThis, 'fetch' as any);
-    await expect(mod.invokeStylist6Cloud({
+    await mod.invokeStylist6Cloud({
       request: { style: 'classic', occasion: 'Work', brief: '' },
-    })).rejects.toMatchObject({ code: 'stylist6_release_disabled' });
-    expect(spy).not.toHaveBeenCalled();
+    });
+    expect(mockInvoke).toHaveBeenCalledWith('aiw-stylist6-node-staging', expect.anything());
   });
 
   test('a non-2xx FunctionsHttpError surfaces the server code and stage, not a generic label', async () => {
@@ -1166,16 +1164,7 @@ describe('Stylist 6 surgical slot swap & opt-in appearance analysis helpers', ()
     });
   });
 
-  test('requestStylist6SlotSwap enforces release gate, surfaces timeouts, and buildStylist6BridgeBody sanitizes personalization', async () => {
-    (globalThis as any).__DEV__ = false;
-    process.env.EXPO_PUBLIC_STYLIST6_BETA = 'false';
-    delete process.env.EXPO_PUBLIC_APP_STAGE;
-    const disabledMod = loadDevModule();
-    await expect(disabledMod.requestStylist6SlotSwap({
-      outfit: baseLook(),
-      targetSlot: 'shoes',
-    })).rejects.toMatchObject({ code: 'stylist6_release_disabled' });
-
+  test('requestStylist6SlotSwap stays enabled on Stylist 6, surfaces timeouts, and buildStylist6BridgeBody sanitizes personalization', async () => {
     (globalThis as any).__DEV__ = true;
     process.env.EXPO_PUBLIC_STYLIST6_DEV_BRIDGE = 'true';
     const mod = loadDevModule();
@@ -1280,8 +1269,8 @@ describe('Stylist 6 V3 simulator bridge defaults, local swap/appearance routing 
 
     process.env.EXPO_PUBLIC_STYLIST6_BETA = 'false';
     mod = loadDevModule();
-    expect(mod.defaultStylist6DevEngine()).toBe('stylist5');
-    expect(mod.STYLIST6_DEFAULT_VISUAL_ENABLED).toBe(false);
+    expect(mod.defaultStylist6DevEngine()).toBe('stylist6cloud');
+    expect(mod.STYLIST6_DEFAULT_VISUAL_ENABLED).toBe(true);
   });
 
   test('invokeStylist6Bridge forwards full personalization + visual flag and parses structured editorial notes', async () => {
@@ -1529,5 +1518,75 @@ describe('Stylist 6 V3 simulator bridge defaults, local swap/appearance routing 
       whyItFlattersYou: '',
       stylingTips: ['', '   '],
     })).toEqual({});
+  });
+});
+
+
+describe('Issue #1: best-match partial decks, dress outfits, and sparse wardrobe acceptance', () => {
+  test('stylist6CloudCompletion accepts honest best-match partial decks while still rejecting unverified partials', () => {
+    const { stylist6CloudCompletion } = loadDevModule();
+    const look = { id: 'outfit_1', items: [{ id: 'w1', macroCategory: 'top' }] };
+
+    expect(stylist6CloudCompletion({
+      success: true,
+      generationVersion: 'stylist-6-cloud-staging-1',
+      status: 'partial',
+      sourceMode: 'wardrobe',
+      visualStatus: 'NVIDIA_NOT_RUN',
+      diagnostics: { bestMatchFallback: true, inventoryLimited: true },
+      outfits: [look],
+    })).toBe('best_match_partial');
+
+    expect(stylist6CloudCompletion({
+      success: true,
+      generationVersion: 'stylist-6-cloud-staging-1',
+      status: 'partial',
+      sourceMode: 'catalog',
+      visualStatus: 'NVIDIA_EVALUATED_NO_CHANGE',
+      visualReceipt: { visualApproval: 'best_match_fallback', displayedJudged: 0, displayedLooks: 2 },
+      diagnostics: { bestMatchFallback: true, visualQualityFallback: true },
+      outfits: [look, { ...look, id: 'outfit_2' }],
+    })).toBe('best_match_partial');
+
+    // Bare unverified partial without best-match/inventoryLimited contract stays rejected
+    expect(stylist6CloudCompletion({
+      success: true,
+      generationVersion: 'stylist-6-cloud-staging-1',
+      status: 'partial',
+      visualStatus: 'NVIDIA_ABSTAINED',
+      outfits: [look],
+    })).toBeNull();
+  });
+
+  test('acceptStylist6CloudDeck accepts dress looks and sparse wardrobe partial-slot looks without relaxing safety invariants', () => {
+    const { acceptStylist6CloudDeck } = loadDevModule();
+    const owned = (id: string, macroCategory: string) => ({
+      id,
+      macroCategory,
+      name: `${macroCategory} ${id}`,
+      imageUrl: `https://example.com/${id}.jpg`,
+      isShopItem: false,
+      isWardrobe: true,
+      price: null,
+      currency: null,
+      shopUrl: null,
+    });
+
+    // Dress + shoes (+ optional outerwear) accepted in wardrobe/mixed/catalog modes
+    const dressLook = { id: 'dress_1', items: [owned('d1', 'dress'), owned('s1', 'shoes')] };
+    const layeredDressLook = { id: 'dress_2', items: [owned('d1', 'dress'), owned('o1', 'outerwear'), owned('s1', 'shoes')] };
+    expect(acceptStylist6CloudDeck([dressLook, layeredDressLook], 'wardrobe').accepted).toHaveLength(2);
+
+    // Dress + bottom remains rejected
+    const badDress = { id: 'bad_dress', items: [owned('d1', 'dress'), owned('b1', 'bottom'), owned('s1', 'shoes')] };
+    expect(acceptStylist6CloudDeck([badDress], 'wardrobe').rejections).toMatchObject({ structure: 1 });
+
+    // Sparse wardrobe look (top + bottom, 0 shoes) accepted ONLY when allowSparseWardrobe=true in wardrobe mode
+    const noShoesLook = { id: 'sparse_1', items: [owned('t1', 'top'), owned('b1', 'bottom')] };
+    expect(acceptStylist6CloudDeck([noShoesLook], 'wardrobe').accepted).toHaveLength(0);
+    expect(acceptStylist6CloudDeck([noShoesLook], 'wardrobe', { allowSparseWardrobe: true }).accepted).toHaveLength(1);
+    // Duplicate slot still rejected even under allowSparseWardrobe
+    const dupSparse = { id: 'sparse_dup', items: [owned('t1', 'top'), owned('t2', 'top')] };
+    expect(acceptStylist6CloudDeck([dupSparse], 'wardrobe', { allowSparseWardrobe: true }).rejections).toMatchObject({ structure: 1 });
   });
 });

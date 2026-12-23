@@ -632,3 +632,44 @@ test('photographed formal palette directions are real complete tailoring, not th
   const nonFormal=selectVisualDeck(envelope,verdicts,common);
   assert.equal(nonFormal.outfits.length,1,'all other contexts retain the strict architecture rule');
 });
+
+
+test('Issue #1: shortlistRetrievalDeck relaxes excluded outerwear slot and supports dress + shoes compositions', async () => {
+  // 1. Excluding all outerwear IDs must relax the outerwear slot so required-layer briefs still succeed
+  const allOuterIds = catalog.filter((i) => i.macroCategory === 'outerwear').map((i) => i.id);
+  const relaxed = await shortlistRetrievalDeck({
+    ...base,
+    request: { ...base.request, excludedIds: allOuterIds },
+  });
+  assert.ok(relaxed.shortlist.length >= 3);
+  assert.ok(relaxed.diagnostics.exclusions.relaxedSlots.includes('outerwear'));
+
+  // 2. Dress anchor builds valid dress + shoes (+ optional outerwear) looks
+  const dressCatalog = [
+    ...catalog,
+    {
+      id: 'dress-silk-0',
+      name: 'Emerald silk midi dress',
+      macroCategory: 'dress',
+      subtype: 'dress',
+      color: 'green',
+      texture: 'smooth',
+      imageUrl: 'https://example.com/p/dress-silk-0.jpg',
+      shopUrl: 'https://example.com/buy/dress-silk-0',
+      price: 210000,
+      currency: 'UZS',
+      isShopItem: true,
+      visualEvidenceVerified: true,
+    },
+  ];
+  const dressDeck = await shortlistRetrievalDeck({
+    ...base,
+    request: { ...base.request, requiredIds: ['dress-silk-0'] },
+    catalog: dressCatalog,
+  });
+  assert.ok(dressDeck.shortlist.length >= 1);
+  assert.ok(dressDeck.shortlist.every((look) =>
+    look.items.some((it) => it.id === 'dress-silk-0' && it.macroCategory === 'dress') &&
+    look.items.some((it) => it.macroCategory === 'shoes') &&
+    !look.items.some((it) => it.macroCategory === 'top' || it.macroCategory === 'bottom')));
+});

@@ -1744,8 +1744,21 @@ async function generateOutfitsHandler(req: Request, trace: GenerationTrace) {
         qualityContext.legacyFourSlot=body.compositionProtocol!=='optional-layer-v1';
         qualityContext.optionalLayer=body.compositionProtocol==='optional-layer-v1' && Deno.env.get('STYLIST_OPTIONAL_LAYER_V1')!=='false' && qualityContext.dressCode!=='formal' && !(qualityContext.weather?.temp!=null&&qualityContext.weather.temp<18) && !/winter|freezing|snow|зим|мороз/i.test(qualityContext.weather?.condition||'') && !requiredIdsFromBodyLayer();
         function requiredIdsFromBodyLayer(){return wardrobeItems.some((i:any)=>i.macroCategory==='outerwear'&&(String(i.id)===String(anchorItemId)||(selectedItemIds||[]).includes(i.id)))}
-        const eligibleCandidate = (item: any) => legacyClientCompatible(item,qualityContext) && !visualAdmissionReason(item) && !garmentContextReason(item,qualityContext) && !wornItemIds.has(String(item.id)) && !wornItemIds.has(`shop_${item.id}`) && isFourSlotCandidate(item) && !isNonOutfitItem(item) && !rejectForStyleOccasion(item, String(item.id) === String(anchorItemId || '') ? 'casual' : selectionStyle, `${occasion} ${prompt}`)
+        const baseCandidateEligible = (item: any) => legacyClientCompatible(item,qualityContext) && !visualAdmissionReason(item) && !garmentContextReason(item,qualityContext) && isFourSlotCandidate(item) && !isNonOutfitItem(item) && !rejectForStyleOccasion(item, String(item.id) === String(anchorItemId || '') ? 'casual' : selectionStyle, `${occasion} ${prompt}`)
             && !rejectForClimate(item, weather) && !rejectForRequestIntent(item, `${occasion} ${prompt}`, weather) && !rejectForActivity(item, `${occasion} ${prompt}`)
+        // Relax wear-log exclusion per slot ONLY if excluding recently worn
+        // items would empty an entire wardrobe slot (e.g. user owns 1 pair of shoes).
+        const relaxedWornSlots = new Set<string>()
+        if (wornItemIds.size > 0) {
+            for (const slot of ['top', 'outerwear', 'bottom', 'shoes']) {
+                const slotBase = wardrobeItems.filter((item: any) => item.macroCategory === slot && baseCandidateEligible(item))
+                const slotUnworn = slotBase.filter((item: any) => !wornItemIds.has(String(item.id)) && !wornItemIds.has(`shop_${item.id}`))
+                if (slotBase.length > 0 && slotUnworn.length === 0) relaxedWornSlots.add(slot)
+            }
+        }
+        const isWornBlocked = (item: any) => !relaxedWornSlots.has(String(item.macroCategory || ''))
+            && (wornItemIds.has(String(item.id)) || wornItemIds.has(`shop_${item.id}`))
+        const eligibleCandidate = (item: any) => baseCandidateEligible(item) && !isWornBlocked(item)
         const requiredIds = new Set([...(selectedItemIds || []).map(String), ...(anchorItemId ? [String(anchorItemId)] : [])])
         const blockedSelectedItemIds = wardrobeItems.filter((item: any) => requiredIds.has(String(item.id)) && !eligibleCandidate(item)).map((item: any) => String(item.id))
         if (blockedSelectedItemIds.length) return new Response(JSON.stringify({ success: false, outfits: [], code: 'no_matching_clothing',
@@ -2149,7 +2162,7 @@ async function generateOutfitsHandler(req: Request, trace: GenerationTrace) {
             if(fourSlotOutfitReason(parts,!qualityContext.optionalLayer) || requiredChoiceIds.some(id=>!parts.some(item=>item.id===id)))return fail('structure')
             if(parts.some(item=>item.macroCategory==='shoes' && isShopRow(item)
                 && !['shoes','footwear'].includes(String(item.type||'').toLowerCase())))return fail('structure')
-            if(parts.some(item=>!itemMap.has(item.id)||wornItemIds.has(item.id)))return fail('source')
+            if(parts.some(item=>!itemMap.has(item.id)||isWornBlocked(item)))return fail('source')
             if((shopOnly&&parts.some(item=>!isShopRow(item))) || (wardrobeOnly&&parts.some(isShopRow))
                 || (!shopOnly&&hasOwnedCandidates&&parts.every(isShopRow)))return fail('source')
             if(parsedBudget&&!fitsBudgetAmount(outfitShopSpend(parts,itemMap,parsedBudget.currency,parsedBudget.fx),parsedBudget.amount))return fail('budget')

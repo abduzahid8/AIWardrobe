@@ -1,6 +1,6 @@
 import i18n from 'i18next';
 import {fourSlotOutfitReason} from '../domain/outfitStructure';
-import {passesStyleJudge} from '../domain/occasionRules';
+import { isStylist6CloudVersion, stylist6CloudCompletion, stylist6Language, stylist6LookStructureReason } from './stylist6Dev';
 /**
  * AI Provider Service — Single-provider abstraction layer
  *
@@ -12,6 +12,7 @@ import {passesStyleJudge} from '../domain/occasionRules';
  * under backend/legacy-mobile.
  */
 
+import {passesStyleJudge} from '../domain/occasionRules';
 import { normalizeVisionConfidence } from '../domain/visionPolicy';
 import { supabase } from '../../lib/supabase';
 
@@ -192,11 +193,14 @@ class AIProviderService {
         const start = Date.now();
 
         try {
-            const { data, error } = await supabase.functions.invoke('generate-outfits', {
+            const { data, error } = await supabase.functions.invoke('aiw-stylist6-node-staging', {
                 body: {
-                    occasion, weather, wardrobeOnly: true,
-                    selectedItemIds: wardrobeItemIds,
+                    stylePreferences: 'Casual',
+                    occasion: occasion || 'Everyday',
+                    weather,
+                    wardrobeOnly: true,
                     limit: 1,
+                    language: stylist6Language(i18n.language),
                 },
             });
             if (error || !data?.outfits?.length) throw error || new Error('No complete outfit available');
@@ -205,7 +209,15 @@ class AIProviderService {
 
             const outfits = Array.isArray(data.outfits) ? data.outfits : [];
             const first = outfits[0] || {};
-            if(fourSlotOutfitReason(first.items)||!passesStyleJudge(first.items,first.style||'casual',occasion,weather))throw new Error('No valid four-piece outfit');
+            const isS6 = isStylist6CloudVersion(data?.generationVersion);
+            if (isS6) {
+                const allowSparseWardrobe = Boolean(data?.diagnostics?.sparseWardrobePartialSlots);
+                if (!stylist6CloudCompletion(data) || stylist6LookStructureReason(first.items, { allowSparseWardrobe })) {
+                    throw new Error('No valid Stylist 6 outfit');
+                }
+            } else if (fourSlotOutfitReason(first.items) || !passesStyleJudge(first.items, first.style || 'casual', occasion, weather)) {
+                throw new Error('No valid four-piece outfit');
+            }
             const ids: string[] = Array.isArray(first.items)
                 ? first.items.map((i: any) => String(i.id || i)).filter(Boolean)
                 : (data.itemIds || []);

@@ -1913,7 +1913,9 @@
     "grantAccess": "Ruxsat berish",
     "recording": "Yozilmoqda",
     "photo": "Rasm",
-    "video": "Video"
+    "video": "Video",
+    "panSlowlyHint": "Yaxshi natija uchun garderob bo‘ylab sekin yuring",
+    "failedRecordVideo": "Videoni yozib bo‘lmadi. Qayta urinib ko‘ring."
   },
   "chat": {
     "title": "Stilist",
@@ -2221,7 +2223,11 @@
     "chooseVideoOrPhoto": "Qurilmangizdan video yoki foto tanlang",
     "analyzingVideo": "AI videongizdan tanlangan kadrlarni tahlil qilmoqda…",
     "foundItems": "{{count}} ta narsa topildi",
-    "itemsCount": "{{count}} ta narsa"
+    "itemsCount": "{{count}} ta narsa",
+    "recordVideo": "Garderob videosini yozish",
+    "recordVideoDesc": "Kiyimlar bo‘ylab sekin kamera yuriting (15–60 soniya)",
+    "cancel": "Bekor qilish",
+    "savingProgress": "Saqlanmoqda {{done}} / {{total}}…"
   },
   "wardrobeAnalytics": {
     "featureName": "Shkaf tahlili",

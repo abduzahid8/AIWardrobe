@@ -905,9 +905,19 @@ const MyClosetScreen = () => {
                 mediaTypes: ['videos'],
                 allowsEditing: false,
                 quality: 1,
+                shouldDownloadFromNetwork: true,
+                ...(ImagePicker.VideoExportPreset?.H264_1280x720 !== undefined
+                    ? { videoExportPreset: ImagePicker.VideoExportPreset.H264_1280x720 }
+                    : {}),
             });
             if (!result.canceled && result.assets?.[0]?.uri) {
-                navigation.navigate('WardrobeVideo', { videoUri: result.assets[0].uri });
+                const asset = result.assets[0];
+                const durationMs =
+                    typeof asset.duration === 'number' && asset.duration > 0 ? asset.duration : undefined;
+                navigation.navigate('WardrobeVideo', {
+                    videoUri: asset.uri,
+                    ...(durationMs ? { durationMs } : {}),
+                });
             }
         } catch (error) {
             console.error('Failed to pick video from gallery:', error);

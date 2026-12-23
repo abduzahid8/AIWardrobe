@@ -25,6 +25,7 @@ import MannequinFitControls from '../src/components/MannequinFitControls';
 import { useAppNavigation } from '../hooks/useAppNavigation';
 import type { MannequinTryOnInputItem, RootStackParamList } from '../navigation/types';
 import {
+  isTryOnLimitError,
   mapCategoryToTryOnSlot,
   renderMultiGarmentOutfit,
   tryOnMessage,
@@ -589,13 +590,18 @@ export default function MannequinTryOnScreen() {
         setSavedUrl('');
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
       } catch (e) {
+        if (isTryOnLimitError(e)) {
+          setError('');
+          nav.navigate('Paywall');
+          return;
+        }
         setError(tryOnMessage(e, t));
       } finally {
         inProgress.current = false;
         setIsBusy(false);
       }
     },
-    [pieces, requireFeature, ensureTryOnConsent, userId, spec, fitIntent, tuckPolicy, t]
+    [pieces, requireFeature, ensureTryOnConsent, userId, spec, fitIntent, tuckPolicy, t, nav]
   );
 
   const handleSelectAngle = useCallback(
@@ -626,13 +632,18 @@ export default function MannequinTryOnScreen() {
         );
         setActiveAngle(nextAngle);
       } catch (e) {
+        if (isTryOnLimitError(e)) {
+          setError('');
+          nav.navigate('Paywall');
+          return;
+        }
         setError(tryOnMessage(e, t));
       } finally {
         angleInProgress.current = false;
         setLoadingAngle(null);
       }
     },
-    [resultsByAngle, pieces, key, spec, fitIntent, tuckPolicy, userId, t]
+    [resultsByAngle, pieces, key, spec, fitIntent, tuckPolicy, userId, t, nav]
   );
 
   // Auto-drape on mount when opened with a multi-item look containing >= 1 runnable item and prior consent

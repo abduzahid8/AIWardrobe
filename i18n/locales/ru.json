@@ -1913,7 +1913,9 @@
     "grantAccess": "Предоставить доступ",
     "recording": "Запись",
     "photo": "Фото",
-    "video": "Видео"
+    "video": "Видео",
+    "panSlowlyHint": "Медленно проведите камерой по гардеробу",
+    "failedRecordVideo": "Не удалось записать видео. Попробуйте ещё раз."
   },
   "chat": {
     "title": "Стилист",
@@ -2229,7 +2231,11 @@
     "chooseVideoOrPhoto": "Выберите видео или фото с вашего устройства",
     "analyzingVideo": "ИИ анализирует выбранные кадры вашего видео…",
     "foundItems": "Найдено {{count}} предметов",
-    "itemsCount": "{{count}} предметов"
+    "itemsCount": "{{count}} предметов",
+    "recordVideo": "Записать видео гардероба",
+    "recordVideoDesc": "Медленно проведите камерой по вещам (15–60 сек)",
+    "cancel": "Отмена",
+    "savingProgress": "Сохранение {{done}} / {{total}}…"
   },
   "wardrobeAnalytics": {
     "featureName": "Аналитика гардероба",

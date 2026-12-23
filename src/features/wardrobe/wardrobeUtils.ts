@@ -47,6 +47,46 @@ export const resolveColorHex = (colorName?: string | null, explicitHex?: string 
     return COLOR_HEX_MAP[colorId] ?? COLOR_HEX_MAP.grey;
 };
 
+export type WardrobeDbCategory = 'top' | 'bottom' | 'dress' | 'shoes' | 'outerwear' | 'accessory';
+
+/**
+ * Resolves a detected garment type and/or AI section to the canonical singular
+ * DB category (`clothing_items_category_check`), preserving `'outerwear'` and
+ * `'dress'` so downstream Stylist 6 slot matching stays accurate.
+ */
+export const resolveWardrobeItemCategory = (categoryOrType: string, section?: string): WardrobeDbCategory => {
+    const cat = (categoryOrType || '').toLowerCase().trim();
+    const sec = (section || '').toLowerCase().trim();
+
+    if (/\b(shoe|shoes|sneaker|sneakers|boot|boots|ankle boot|sandal|sandals|heel|heels|loafer|loafers|slipper|slippers|trainer|trainers|oxford|oxfords|derby|derbies|moccasin|moccasins|mule|mules|pump|pumps|flat|flats|footwear)\b/.test(cat)) {
+        return 'shoes';
+    }
+    if (/\b(trouser|trousers|pant|pants|jean|jeans|short|shorts|skirt|skirts|legging|leggings|chino|chinos|jogger|joggers|slack|slacks|cargo|culotte|culottes|bermuda|bermudas|sweatpants|bottom|bottoms|lower_body|lower-body)\b/.test(cat)) {
+        return 'bottom';
+    }
+    if (/\b(jacket|jackets|coat|coats|blazer|blazers|outerwear|parka|trench|overcoat|windbreaker|puffer|vest|gilet|sport coat|suit jacket)\b/.test(cat)) {
+        return 'outerwear';
+    }
+    if (/\b(bag|bags|backpack|backpacks|tote|totes|purse|purses|clutch|clutches|wallet|wallets|hat|hats|cap|caps|beanie|beanies|scarf|scarves|belt|belts|sunglass|sunglasses|glasses|watch|watches|jewelry|jewellery|necklace|necklaces|bracelet|bracelets|earring|earrings|ring|rings|tie|ties|bowtie|glove|gloves|sock|socks|accessory|accessories)\b/.test(cat)) {
+        return 'accessory';
+    }
+    // Check tops BEFORE dress so "dress shirt" maps to 'top' rather than 'dress'.
+    if (/\b(shirt|shirts|t-shirt|tshirt|t-shirt_top|tee|tees|top|tops|blouse|blouses|polo|polos|tank|tanks|camisole|sweater|sweaters|pullover|pullovers|hoodie|hoodies|cardigan|cardigans|sweatshirt|sweatshirts|knit|turtleneck|upper_clothes|upper_body|upper-body)\b/.test(cat)) {
+        return 'top';
+    }
+    if (/\b(dress|dresses|gown|gowns|jumpsuit|jumpsuits|romper|rompers|overalls)\b/.test(cat)) {
+        return 'dress';
+    }
+
+    if (sec === 'outerwear') return 'outerwear';
+    if (sec === 'dresses' || sec === 'dress' || sec === 'full') return 'dress';
+    if (sec === 'bottoms' || sec === 'bottom' || sec === 'lower' || sec === 'lower_body' || sec === 'lower-body') return 'bottom';
+    if (sec === 'shoes' || sec === 'shoe' || sec === 'feet' || sec === 'footwear') return 'shoes';
+    if (sec === 'accessories' || sec === 'accessory') return 'accessory';
+
+    return 'top';
+};
+
 /**
  * Maps a detected garment type and/or AI section to the 4 closet filter buckets
  * (`tops`, `bottoms`, `shoes`, `accessories`), keeping outerwear and dresses mapped

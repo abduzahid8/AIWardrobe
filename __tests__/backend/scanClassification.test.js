@@ -33,7 +33,7 @@ test.each(['fetch','body'])('classification deadline covers a stalled %s',async 
    return phase==='fetch'?stalled():{ok:true,text:stalled};
   });
   const pending=handler(request());
-  for(let n=0;n<12;n++)await Promise.resolve();
+  for(let n=0;n<30;n++)await Promise.resolve();
   expect(fetchMock).toHaveBeenCalledTimes(1);
   await jest.advanceTimersByTimeAsync(45000);
   const response=await pending;expect(response.status).toBe(503);

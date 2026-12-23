@@ -1,4 +1,4 @@
-import { ExternalAIService } from '../../src/services/externalAIService';
+import { buildImageDataUrl, ExternalAIService } from '../../src/services/externalAIService';
 import { supabase } from '../../lib/supabase';
 
 jest.mock('../../lib/supabase', () => ({
@@ -149,7 +149,7 @@ describe('digitizeWardrobeFrames batch contract', () => {
     cropDataUrl: `data:image/jpeg;base64,crop-${idx}`,
   });
 
-  it('chunks frames into batches of up to 6 and preserves global frameIndex & timestampsMs', async () => {
+  it('chunks frames into batches of up to 8 (saving daily quota) and preserves global frameIndex & timestampsMs', async () => {
     const frames = Array.from({ length: 14 }, (_, i) => `frame-${i}`);
     const timestamps = frames.map((_, i) => (i + 1) * 1000);
 
@@ -157,7 +157,7 @@ describe('digitizeWardrobeFrames batch contract', () => {
       .mockResolvedValueOnce({
         data: {
           success: true,
-          frames: Array.from({ length: 6 }, (_, i) => ({
+          frames: Array.from({ length: 8 }, (_, i) => ({
             frameIndex: i,
             timestampMs: timestamps[i],
             items: [sampleItem('shirt', 'tops', i)],
@@ -170,19 +170,8 @@ describe('digitizeWardrobeFrames batch contract', () => {
           success: true,
           frames: Array.from({ length: 6 }, (_, i) => ({
             frameIndex: i,
-            timestampMs: timestamps[6 + i],
-            items: i === 2 ? [] : [sampleItem('pants', 'bottoms', 6 + i)],
-          })),
-        },
-        error: null,
-      })
-      .mockResolvedValueOnce({
-        data: {
-          success: true,
-          frames: Array.from({ length: 2 }, (_, i) => ({
-            frameIndex: i,
-            timestampMs: timestamps[12 + i],
-            items: [sampleItem('jacket', 'outerwear', 12 + i)],
+            timestampMs: timestamps[8 + i],
+            items: i === 0 ? [] : [sampleItem('jacket', 'outerwear', 8 + i)],
           })),
         },
         error: null,
@@ -192,21 +181,16 @@ describe('digitizeWardrobeFrames batch contract', () => {
 
     expect(response.success).toBe(true);
     expect(response.frames).toHaveLength(14);
-    expect(mockedInvoke).toHaveBeenCalledTimes(3);
+    expect(mockedInvoke).toHaveBeenCalledTimes(2);
     expect(mockedInvoke.mock.calls[0][1].body).toEqual({
       operation: 'digitize_wardrobe_frames',
-      frames: frames.slice(0, 6),
-      timestampsMs: timestamps.slice(0, 6),
+      frames: frames.slice(0, 8),
+      timestampsMs: timestamps.slice(0, 8),
     });
     expect(mockedInvoke.mock.calls[1][1].body).toEqual({
       operation: 'digitize_wardrobe_frames',
-      frames: frames.slice(6, 12),
-      timestampsMs: timestamps.slice(6, 12),
-    });
-    expect(mockedInvoke.mock.calls[2][1].body).toEqual({
-      operation: 'digitize_wardrobe_frames',
-      frames: frames.slice(12, 14),
-      timestampsMs: timestamps.slice(12, 14),
+      frames: frames.slice(8, 14),
+      timestampsMs: timestamps.slice(8, 14),
     });
     expect(response.frames[8].items).toEqual([]);
     expect(response.frames[13].frameIndex).toBe(13);
@@ -259,6 +243,103 @@ describe('digitizeWardrobeFrames batch contract', () => {
     await stalledRejection;
     expect(jest.getTimerCount()).toBe(0);
     jest.useRealTimers();
+  });
+
+  it('preserves completed earlier chunks if a later chunk hits 403 feature_limit_reached or transient 503, while rejecting chunk-1 quota denial with status/code', async () => {
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const frames = Array.from({ length: 12 }, (_, i) => `frame-${i}`);
+      const timestamps = frames.map((_, i) => (i + 1) * 1000);
+
+      // Chunk 1 succeeds, chunk 2 hits 403 feature_limit_reached -> returns chunk 1 frames instead of discarding burned quota
+      mockedInvoke
+        .mockResolvedValueOnce({
+          data: {
+            success: true,
+            frames: Array.from({ length: 8 }, (_, i) => ({
+              frameIndex: i,
+              timestampMs: timestamps[i],
+              items: [sampleItem('shirt', 'tops', i)],
+            })),
+          },
+          error: null,
+        })
+        .mockResolvedValueOnce({
+          data: null,
+          error: Object.assign(new Error('Edge Function returned a non-2xx status code'), {
+            context: {
+              status: 403,
+              json: async () => ({ error: 'feature_limit_reached' }),
+            },
+          }),
+        });
+
+      const chunkUpdates: Array<[number, number]> = [];
+      const partialRes = await ExternalAIService.digitizeWardrobeFrames(
+        frames,
+        timestamps,
+        undefined,
+        (done, total) => chunkUpdates.push([done, total])
+      );
+      expect(partialRes.success).toBe(true);
+      expect(partialRes.frames).toHaveLength(8);
+      expect(chunkUpdates).toEqual([[8, 12]]);
+
+      // Chunk 1 itself failing with 403 feature_limit_reached MUST throw with status & code
+      mockedInvoke.mockResolvedValueOnce({
+        data: null,
+        error: Object.assign(new Error('Edge Function returned a non-2xx status code'), {
+          context: {
+            status: 403,
+            json: async () => ({ error: 'feature_limit_reached' }),
+          },
+        }),
+      });
+      await expect(ExternalAIService.digitizeWardrobeFrames(['f0'])).rejects.toMatchObject({
+        message: 'feature_limit_reached',
+        code: 'feature_limit_reached',
+        status: 403,
+      });
+
+      // Chunk 1 empty (0 items) + Chunk 2 hits 403/429 MUST throw instead of returning empty frames ("No clothing found")
+      for (const [status, code] of [
+        [403, 'feature_limit_reached'],
+        [429, 'rate_limited'],
+      ] as const) {
+        mockedInvoke
+          .mockResolvedValueOnce({
+            data: {
+              success: true,
+              frames: Array.from({ length: 8 }, (_, i) => ({
+                frameIndex: i,
+                timestampMs: timestamps[i],
+                items: [],
+              })),
+            },
+            error: null,
+          })
+          .mockResolvedValueOnce({
+            data: null,
+            error: Object.assign(new Error('Edge Function returned a non-2xx status code'), {
+              context: {
+                status,
+                json: async () => ({ error: code }),
+              },
+            }),
+          });
+
+        await expect(ExternalAIService.digitizeWardrobeFrames(frames, timestamps)).rejects.toMatchObject({
+          message: code,
+          code,
+          status,
+        });
+      }
+
+      // buildImageDataUrl normalizes image/jpg to image/jpeg
+      expect(buildImageDataUrl('data:image/jpg;base64,AA==')).toBe('data:image/jpeg;base64,AA==');
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 });
 

@@ -46,14 +46,11 @@ function compiled(expression, args, asynchronous = false) {
   return Function(...Object.keys(args), js)(...Object.values(args));
 }
 
-test('explicit TestFlight release feature chooses Stylist 6 Cloud; regular App Store stays Stylist 5', () => {
-  const choose = enabled => compiled(defaultEngine, {
-    STYLIST6_CLOUD_ENABLED: enabled, useState: value => [value, () => {}],
-  })[0];
-  expect(choose(true)).toBe('stylist6cloud');
-  expect(choose(false)).toBe('stylist5');
+test('all builds default to Stylist 6 Cloud (Stylist 5 removed)', () => {
+  expect(source).toContain("const [devEngine, setDevEngine] = useState<DevEngine>('stylist6cloud')");
   expect(source).toContain('const serverMeteredCloudQA = STYLIST6_CLOUD_ENABLED');
   expect(source).toContain("let s6CloudActive = STYLIST6_CLOUD_ENABLED");
+  expect(source).not.toContain("supabase.functions.invoke('generate-outfits'");
 });
 
 test('three complete server-ranked Stylist 6 Cloud looks bypass legacy deck reconstruction', () => {
@@ -103,12 +100,10 @@ test('server-admitted cloud success does not trigger a second client quota consu
   expect(quota).toHaveBeenCalledWith('aiOutfits', { cancelSignal: undefined });
 });
 
-test('Stylist 6 cloud beta defaults to independent full-photo fashion review; production Stylist 5 stays unchanged', () => {
-  // This is a source-contract test: the real screen must default to visual
-  // judgement ONLY inside the explicit Stylist 6 cloud beta (never S5).
-  expect(source).toContain('const [nvidiaVisual, setNvidiaVisual] = useState(STYLIST6_CLOUD_ENABLED)');
+test('Stylist 6 cloud defaults to independent full-photo fashion review with Stylist 5 removed', () => {
+  expect(source).toContain('const [nvidiaVisual, setNvidiaVisual] = useState(true)');
   expect(source).toContain('enableVisual: nvidiaVisual === true');
-  expect(source).toContain("const [devEngine, setDevEngine] = useState<DevEngine>(STYLIST6_CLOUD_ENABLED ? 'stylist6cloud' : 'stylist5')");
+  expect(source).toContain("const [devEngine, setDevEngine] = useState<DevEngine>('stylist6cloud')");
   expect(source).toContain('NVIDIA visual review (optional)');
 });
 

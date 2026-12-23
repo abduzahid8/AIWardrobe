@@ -83,6 +83,7 @@ export interface DigitizeWardrobeVideoOptions {
   isCurrent?: () => boolean;
   onProgress?: (progress: WardrobeDigitizationProgress) => void;
   maxKeyframes?: number;
+  fallbackDurationMs?: number;
 }
 
 export interface FrameGarmentObservationInput {
@@ -1231,6 +1232,101 @@ function normalizeAliceVisionResult(
   };
 }
 
+const MAX_LOCAL_CROP_EDGE = 640;
+
+async function applyLocalBboxCropsToUncroppedItems(
+  items: DigitizedWardrobeItem[],
+  signal?: AbortSignal
+): Promise<DigitizedWardrobeItem[]> {
+  const needsCrop = items.some(
+    (item) =>
+      item.cropDataUrl === item.frameImage &&
+      (item.bbox[2] < 0.92 || item.bbox[3] < 0.92) &&
+      typeof item.frameImage === 'string' &&
+      item.frameImage.length > 0
+  );
+  if (!needsCrop) return items;
+
+  let manip: typeof import('expo-image-manipulator') | null = null;
+  let fsLegacy: typeof import('expo-file-system/legacy') | null = null;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    manip = require('expo-image-manipulator') as typeof import('expo-image-manipulator');
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    fsLegacy = require('expo-file-system/legacy') as typeof import('expo-file-system/legacy');
+  } catch {
+    return items;
+  }
+  if (typeof manip?.ImageManipulator?.manipulate !== 'function') {
+    return items;
+  }
+
+  const updated: DigitizedWardrobeItem[] = [];
+  for (const item of items) {
+    if (signal?.aborted) break;
+    const isFullUncropped =
+      item.cropDataUrl === item.frameImage && (item.bbox[2] < 0.92 || item.bbox[3] < 0.92);
+    if (!isFullUncropped) {
+      updated.push(item);
+      continue;
+    }
+
+    const context: ReturnType<typeof manip.ImageManipulator.manipulate> = manip.ImageManipulator.manipulate(item.frameImage);
+    let rendered: any;
+    let tempUri: string | undefined;
+    try {
+      rendered = await context.renderAsync();
+      const imgW = rendered.width;
+      const imgH = rendered.height;
+      rendered.release();
+      rendered = undefined;
+
+      if (typeof imgW === 'number' && typeof imgH === 'number' && imgW >= 32 && imgH >= 32) {
+        const [bx, by, bw, bh] = normalizeBbox(item.bbox);
+        const padX = bw * 0.06;
+        const padY = bh * 0.06;
+        const x1 = Math.max(0, Math.floor((bx - padX) * imgW));
+        const y1 = Math.max(0, Math.floor((by - padY) * imgH));
+        const x2 = Math.min(imgW, Math.ceil((bx + bw + padX) * imgW));
+        const y2 = Math.min(imgH, Math.ceil((by + bh + padY) * imgH));
+        const cropW = Math.max(Math.min(imgW, 32), x2 - x1);
+        const cropH = Math.max(Math.min(imgH, 32), y2 - y1);
+        const safeOriginX = Math.max(0, Math.min(imgW - cropW, x1));
+        const safeOriginY = Math.max(0, Math.min(imgH - cropH, y1));
+
+        context.crop({ originX: safeOriginX, originY: safeOriginY, width: cropW, height: cropH });
+        if (Math.max(cropW, cropH) > MAX_LOCAL_CROP_EDGE) {
+          context.resize(
+            cropW >= cropH ? { width: MAX_LOCAL_CROP_EDGE } : { height: MAX_LOCAL_CROP_EDGE }
+          );
+        }
+        rendered = await context.renderAsync();
+        const saved = await rendered.saveAsync({
+          format: manip.SaveFormat.JPEG,
+          compress: 0.82,
+          base64: true,
+        });
+        tempUri = saved?.uri;
+        if (saved?.base64) {
+          const croppedUrl = buildImageDataUrl(saved.base64);
+          updated.push({ ...item, cropDataUrl: croppedUrl, frameImage: croppedUrl });
+          continue;
+        }
+      }
+      updated.push(item);
+    } catch {
+      updated.push(item);
+    } finally {
+      try { rendered?.release?.(); } catch { /* ignore */ }
+      try { context?.release?.(); } catch { /* ignore */ }
+      if (tempUri && fsLegacy?.deleteAsync) {
+        await fsLegacy.deleteAsync(tempUri, { idempotent: true }).catch(() => undefined);
+      }
+    }
+  }
+  return updated.length === items.length ? updated : items;
+}
+
 /**
  * Digitize an entire closet walkthrough video into deduplicated wardrobe items.
  * Prefers a healthy AliceVision service when EXPO_PUBLIC_ALICEVISION_URL is set,
@@ -1258,7 +1354,10 @@ export async function digitizeWardrobeFromVideo(
   emit('sampling', 'Sampling video frames across closet...', 0, maxKeyframes, 0.05);
   const sampledFrames = await readWardrobeVideoFrames(videoUri, signal, {
     maxFrames: Math.max(maxKeyframes, 24),
-    maxDimension: 1280,
+    maxDimension: 1024,
+    ...(typeof options?.fallbackDurationMs === 'number' && options.fallbackDurationMs > 0
+      ? { fallbackDurationMs: options.fallbackDurationMs }
+      : {}),
     onFrameProgress: (done, total) => {
       emit('sampling', `Extracting frame ${done} of ${total}...`, done, total, 0.05 + 0.3 * (done / Math.max(1, total)));
     },
@@ -1317,11 +1416,24 @@ export async function digitizeWardrobeFromVideo(
   assertActive(signal, isCurrent);
   emit('analyzing', `Detecting garments across ${keyframes.length} keyframes...`, 0, keyframes.length, 0.5);
 
-  const batchResponse = await ExternalAIService.digitizeWardrobeFrames(
-    keyframes.map(k => k.base64),
-    keyframes.map(k => k.timeMs),
-    signal
-  );
+  const framePayloads = keyframes.map(k => k.base64);
+  const frameTimestamps = keyframes.map(k => k.timeMs);
+  const batchResponse = onProgress
+    ? await ExternalAIService.digitizeWardrobeFrames(
+        framePayloads,
+        frameTimestamps,
+        signal,
+        (done, total) => {
+          emit(
+            'analyzing',
+            `Detecting garments (${done}/${total} keyframes)...`,
+            done,
+            total,
+            0.5 + 0.32 * (done / Math.max(1, total))
+          );
+        }
+      )
+    : await ExternalAIService.digitizeWardrobeFrames(framePayloads, frameTimestamps, signal);
   assertActive(signal, isCurrent);
 
   emit('deduplicating', 'Tracking and deduplicating garments across frames...', 0, batchResponse.frames.length, 0.85);
@@ -1343,10 +1455,13 @@ export async function digitizeWardrobeFromVideo(
   const deduplicated = deduplicateDetectedWardrobeItems(frameDetections);
   assertActive(signal, isCurrent);
 
-  emit('complete', `Digitized ${deduplicated.items.length} unique garments`, deduplicated.items.length, deduplicated.items.length, 1);
+  const finalItems = await applyLocalBboxCropsToUncroppedItems(deduplicated.items, signal);
+  assertActive(signal, isCurrent);
+
+  emit('complete', `Digitized ${finalItems.length} unique garments`, finalItems.length, finalItems.length, 1);
 
   return {
-    items: deduplicated.items,
+    items: finalItems,
     stats: {
       framesSampled: sampledFrames.length,
       keyframesAnalyzed: keyframes.length,

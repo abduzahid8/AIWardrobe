@@ -181,4 +181,19 @@ describe('videoFrameQuality', () => {
     expect(capped8[0].frameIndex).toBe(0);
     expect(capped8[capped8.length - 1].frameIndex).toBe(23);
   });
+
+  it('decodes real JPEGs without global Node Buffer (Hermes iOS/Android compatibility)', () => {
+    const sample = makeSharpGarmentJpeg([190, 40, 45], [220, 60, 65]);
+    const originalBuffer = (globalThis as any).Buffer;
+    (globalThis as any).Buffer = undefined;
+    try {
+      const metrics = analyzeFrameQuality(sample);
+      expect(metrics.decodedFromJpeg).toBe(true);
+      expect(metrics.sharpness).toBeGreaterThan(0);
+      expect(metrics.dHash).toMatch(/^[0-9a-f]{16}$/);
+      expect(colorHexDistance(metrics.dominantColorHex, '#BE282D')).toBeLessThan(80);
+    } finally {
+      (globalThis as any).Buffer = originalBuffer;
+    }
+  });
 });

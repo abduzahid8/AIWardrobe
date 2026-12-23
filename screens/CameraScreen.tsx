@@ -37,9 +37,28 @@ const CameraScreen = () => {
         route.params?.initialMode === 'video' ? 'video' : 'photo'
     );
     const [isRecording, setIsRecording] = useState(false);
+    const [recordingSeconds, setRecordingSeconds] = useState(0);
     const [flash, setFlash] = useState(false);
 
     const recordScale = useSharedValue(1);
+
+    // Track elapsed recording seconds via effect so startRecording stays isolated.
+    useEffect(() => {
+        if (!isRecording) {
+            setRecordingSeconds(0);
+            return;
+        }
+        const interval = setInterval(() => {
+            setRecordingSeconds((prev) => (prev < 60 ? prev + 1 : 60));
+        }, 1000);
+        return () => clearInterval(interval);
+    }, [isRecording]);
+
+    const formatTimer = (totalSeconds: number) => {
+        const mins = Math.floor(totalSeconds / 60);
+        const secs = totalSeconds % 60;
+        return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    };
 
     // Request permissions on mount
     useEffect(() => {
@@ -112,16 +131,19 @@ const CameraScreen = () => {
                 if (mediaPermission?.granted) {
                     try {
                         await MediaLibrary.saveToLibraryAsync(video.uri);
-                        Alert.alert(t('cameraScreen.videoSaved'), t('cameraScreen.videoSavedGallery'));
                     } catch {
                         // Gallery storage is optional; analysis uses the captured local file.
                     }
                 }
-                // Navigate to WardrobeVideo to analyze
+                // Navigate to WardrobeVideo immediately to analyze
                 navigation.navigate('WardrobeVideo', { videoUri: video.uri });
             }
         } catch (error) {
             console.error('Error recording video:', error);
+            Alert.alert(
+                t('common.error'),
+                t('camera.failedRecordVideo', { defaultValue: 'Failed to record video. Please try again.' })
+            );
         } finally {
             setIsRecording(false);
             recordScale.value = withSpring(1);
@@ -152,15 +174,24 @@ const CameraScreen = () => {
         try {
             // Always allow both images and videos
             const result = await ImagePicker.launchImageLibraryAsync({
-                mediaTypes: ImagePicker.MediaTypeOptions.All,
+                mediaTypes: ['images', 'videos'],
                 allowsEditing: false,
                 quality: 1,
+                shouldDownloadFromNetwork: true,
+                ...(ImagePicker.VideoExportPreset?.H264_1280x720 !== undefined
+                    ? { videoExportPreset: ImagePicker.VideoExportPreset.H264_1280x720 }
+                    : {}),
             });
 
             if (!result.canceled && result.assets[0]) {
                 const asset = result.assets[0];
                 if (asset.type === 'video') {
-                    navigation.navigate('WardrobeVideo', { videoUri: asset.uri });
+                    const durationMs =
+                        typeof asset.duration === 'number' && asset.duration > 0 ? asset.duration : undefined;
+                    navigation.navigate('WardrobeVideo', {
+                        videoUri: asset.uri,
+                        ...(durationMs ? { durationMs } : {}),
+                    });
                 } else {
                     navigation.navigate('WardrobeVideo', { imageUri: asset.uri });
                 }
@@ -196,6 +227,8 @@ const CameraScreen = () => {
             <CameraView
                 ref={cameraRef}
                 style={styles.camera}
+                mode={mode === 'video' ? 'video' : 'picture'}
+                videoQuality="720p"
                 facing={facing}
                 flash={flash ? 'on' : 'off'}
             >
@@ -211,12 +244,21 @@ const CameraScreen = () => {
                 </SafeAreaView>
 
                 {/* Recording Indicator */}
-                {isRecording && (
+                {isRecording ? (
                     <Animated.View entering={FadeIn} style={styles.recordingIndicator}>
                         <View style={styles.recordingDot} />
-                        <ScaledText style={styles.recordingText}>{t('camera.recording')}</ScaledText>
+                        <ScaledText style={styles.recordingText}>
+                            {`${t('camera.recording')} ${formatTimer(recordingSeconds)} / 01:00`}
+                        </ScaledText>
                     </Animated.View>
-                )}
+                ) : mode === 'video' ? (
+                    <Animated.View entering={FadeIn} style={styles.hintPill}>
+                        <Ionicons name="videocam-outline" size={14} color="#fff" style={{ marginRight: 6 }} />
+                        <ScaledText style={styles.hintText}>
+                            {t('camera.panSlowlyHint', { defaultValue: 'Pan slowly across your closet for best results' })}
+                        </ScaledText>
+                    </Animated.View>
+                ) : null}
 
                 {/* Bottom Controls */}
                 <View style={styles.bottomControls}>
@@ -224,6 +266,7 @@ const CameraScreen = () => {
                     <View style={styles.modeToggle}>
                         <TouchableOpacity
                             style={[styles.modeButton, mode === 'photo' && styles.modeButtonActive]}
+                            disabled={isRecording}
                             onPress={() => {
                                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                                 setMode('photo');
@@ -233,6 +276,7 @@ const CameraScreen = () => {
                         </TouchableOpacity>
                         <TouchableOpacity
                             style={[styles.modeButton, mode === 'video' && styles.modeButtonActive]}
+                            disabled={isRecording}
                             onPress={() => {
                                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                                 setMode('video');
@@ -245,7 +289,7 @@ const CameraScreen = () => {
                     {/* Capture Controls */}
                     <View style={styles.captureRow}>
                         {/* Gallery Button */}
-                        <TouchableOpacity style={styles.galleryButton} onPress={pickFromGallery}>
+                        <TouchableOpacity style={styles.galleryButton} onPress={pickFromGallery} disabled={isRecording}>
                             <Ionicons name="images-outline" size={28} color="#fff" />
                         </TouchableOpacity>
 
@@ -264,7 +308,7 @@ const CameraScreen = () => {
                         </TouchableOpacity>
 
                         {/* Flip Camera */}
-                        <TouchableOpacity style={styles.flipButton} onPress={toggleCameraFacing}>
+                        <TouchableOpacity style={styles.flipButton} onPress={toggleCameraFacing} disabled={isRecording}>
                             <Ionicons name="camera-reverse-outline" size={28} color="#fff" />
                         </TouchableOpacity>
                     </View>
@@ -347,6 +391,22 @@ const styles = StyleSheet.create({
         color: '#fff',
         fontWeight: '600',
         fontSize: 14,
+    },
+    hintPill: {
+        position: 'absolute',
+        top: 100,
+        alignSelf: 'center',
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: 'rgba(10,25,49,0.68)',
+        paddingHorizontal: 14,
+        paddingVertical: 8,
+        borderRadius: 18,
+    },
+    hintText: {
+        color: '#fff',
+        fontWeight: '500',
+        fontSize: 13,
     },
 
     // Bottom Controls

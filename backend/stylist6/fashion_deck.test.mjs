@@ -162,18 +162,35 @@ test('subzero catalog outfits cannot treat a down vest as a protective coat', ()
   assert.equal(freezingCatalogVestReason(vest, { ...cold, sourceMode: 'mixed' }), null);
 });
 
-test('cold-weather classic office cannot serve a blazer plus loafers as winter protection',async()=>{
+test('cold-weather classic office prioritizes winter coats/boots strictly, and falls back honestly when catalog lacks winter gear',async()=>{
   const request={sourceMode:'catalog',style:'classic',occasion:'Work',weather:{temp:-2,condition:'snow'},optionalLayer:true};
-  const invalidCatalog=[
+  const winterCatalog=[
     ...products.filter(p=>['top','bottom','shoes','outerwear'].includes(p.macroCategory)),
+    garment('winter-coat-1','Charcoal Insulated Wool Overcoat','outerwear','coat','charcoal'),
+    garment('winter-coat-2','Navy Quilted Down Parka','outerwear','coat','navy'),
+    garment('winter-coat-3','Camel Heavy Wool Topcoat','outerwear','coat','beige'),
+    garment('winter-boot-1','Black Leather Chelsea Winter Boots','shoes','boot','black'),
+    garment('winter-boot-2','Brown Suede Insulated Chelsea Boots','shoes','boot','brown'),
+    garment('winter-boot-3','Dark Brown Leather Winter Boots','shoes','boot','brown'),
   ];
-  const r=await recommendFashionDeck({ ...base, request, catalog:invalidCatalog,
+  const strict=await recommendFashionDeck({ ...base, request, catalog:winterCatalog,
     referenceBriefs:[],hardGate:async()=>({ok:true}) });
-  assert.ok((r.outfits||[]).every(o=>
+  assert.equal(strict.status,'complete');
+  assert.equal(strict.diagnostics.bestMatchFallback,undefined);
+  assert.ok(strict.outfits.every(o=>
     o.items.some(i=>/\b(?:puffer|parka|insulated|overcoat|topcoat|quilted)\b/i.test(i.name)) &&
     o.items.some(i=>/\b(?:boot|chelsea|winter)\b/i.test(i.name))),
-    'no suit blazer and lightweight loafer can be a claimed -2°C winter outfit');
-  assert.equal(r.outfits.length,0,'the mock inventory lacks coats/boots and must fail honestly');
+    'when winter coats & boots exist, strict Tier 0 must choose them exclusively');
+
+  const noWinterCatalog=[
+    ...products.filter(p=>['top','bottom','shoes','outerwear'].includes(p.macroCategory)),
+  ];
+  const fallback=await recommendFashionDeck({ ...base, request, catalog:noWinterCatalog,
+    referenceBriefs:[],hardGate:async()=>({ok:true}) });
+  assert.ok(fallback.outfits.length >= 1,
+    'when inventory lacks coats/boots entirely, progressive best-match fallback returns best available real outfits');
+  assert.equal(fallback.diagnostics.bestMatchFallback, true);
+  assert.ok(fallback.diagnostics.relaxedConstraints.includes('climate_gates'));
 });
 
 test('Old Money Work retrieves office-clean roles before the hosted critic, without weakening casual use', () => {
@@ -280,20 +297,36 @@ test('cold looks retain layers and an infeasible budget never gains a fallback o
   assert.deepEqual(impossible.outfits, []);
 });
 
-test('current cached color can exclude a garment and a stale profile cannot', async () => {
+test('current cached color excludes unpinned avoided items and flags fallback for pinned anchor, while stale profile does not', async () => {
   const item = garment('anchor', 'Cotton shirt', 'top', 'shirt');
   const sourceHash = 'a'.repeat(32);
   const visualFashion = {
     version: 1, imageUrl: item.imageUrl, imageSha256: 'b'.repeat(64), sourceHash, model: 'fixture', revision: 'one',
     attributes: { color: { value: 'black', confidence: .95, margin: .4, evidence: 'image-model' } },
   };
+  // Unpinned: fresh cached color 'black' is excluded under avoidColors=['black'].
+  const unpinnedFresh = await recommendFashionDeck({
+    ...base,
+    request: { ...base.request, requiredIds: [] },
+    catalog: [...products, { ...item, visualFashion, visualSourceHash: sourceHash }],
+  });
+  assert.ok(unpinnedFresh.outfits.length > 0);
+  assert.ok(unpinnedFresh.outfits.every(({ items }) => items.every(({ id }) => id !== 'anchor')),
+    'fresh cached avoided color must exclude an unpinned garment');
+
+  // Pinned: fresh cached color trips strict Tier 0 and rescues the user-pinned anchor via Tier 2;
+  // stale profile ignores cached color so strict Tier 0 succeeds directly.
   const request = { ...base.request, requiredIds: ['anchor'] };
   const run = (visualSourceHash) => recommendFashionDeck({
     ...base, request, catalog: [...products, { ...item, visualFashion, visualSourceHash }],
   });
-  assert.deepEqual((await run(sourceHash)).outfits, []);
+  const freshPinned = await run(sourceHash);
+  assert.ok(freshPinned.outfits.length > 0);
+  assert.equal(freshPinned.diagnostics.bestMatchFallback, true);
+  assert.ok(freshPinned.outfits.every(({ items }) => items.some(({ id }) => id === 'anchor')));
   const stale = await run('c'.repeat(32));
   assert.ok(stale.outfits.length > 0);
+  assert.equal(stale.diagnostics.bestMatchFallback, undefined);
   assert.ok(stale.outfits.every(({ items, fashion }) => items.some(({ id }) => id === 'anchor') && fashion.imageSupportedItems === 0));
 });
 
@@ -632,7 +665,7 @@ test('two visually approved looks produce a truthful partial result, no unreview
   assert.ok(result.outfits.every(look => look.items.every(item => item.price > 0)));
 });
 
-test('cloud whole-deck review does not approve beautiful colors with a genuinely wrong occasion', async () => {
+test('cloud whole-deck review records occasion_mismatch honestly (0 approved) and falls back to best available candidates', async () => {
   const testRequest={...base.request,style:'semi_classic',occasion:'Date night',
     weather:{temp:17},sourceMode:'catalog',referenceId:undefined,
     requiredIds:[],budget:{amount:1800000,currency:'UZS'}};
@@ -644,14 +677,17 @@ test('cloud whole-deck review does not approve beautiful colors with a genuinely
       confidence:.97,referenceFidelity:.97,
     })),
   });
-  assert.equal(result.status,'no_feasible_looks',
-    'a style/occasion mismatch must never be rescued by a 0.97 palette score');
-  assert.equal(result.outfits.length,0);
+  assert.ok(result.outfits.length >= 1, 'zero-approval critique must fall back to best available real candidates');
   assert.equal(result.diagnostics.visualReviewCoverage.approved,0);
+  assert.equal(result.diagnostics.visualReviewCoverage.displayedEvidence,0);
+  assert.equal(result.diagnostics.bestMatchFallback,true);
+  assert.equal(result.diagnostics.visualQualityFallback,true);
   assert.ok(result.diagnostics.visualQualityDecisions.some(x=>x.reason==='occasion_mismatch'));
+  assert.ok(result.outfits.every(look => !Array.isArray(look.visualEvidence)),
+    'best-match fallback looks must never pretend to be strictly visually approved');
 });
 
-test('valid visual verdicts rejecting every finalist fail closed rather than showing weak outfits', async () => {
+test('valid visual verdicts rejecting every finalist return best available candidates honestly with 0 approvals', async () => {
   const result = await recommendFashionDeck({
     ...base, visualDeckReview: true, canJudgeOutfit: async () => true,
     visualCritic: async candidates => candidates.map(candidate =>
@@ -660,10 +696,12 @@ test('valid visual verdicts rejecting every finalist fail closed rather than sho
         occasionFit: 0.15, formalityFit: 0.15, confidence: 0.95,
       })),
   });
-  assert.equal(result.status, 'no_feasible_looks');
-  assert.deepEqual(result.outfits, []);
+  assert.ok(result.outfits.length >= 1);
   assert.equal(result.diagnostics.visualVerdict, 'JUDGED');
   assert.equal(result.diagnostics.visualReviewCoverage.approved, 0);
+  assert.equal(result.diagnostics.visualReviewCoverage.displayedEvidence, 0);
+  assert.equal(result.diagnostics.bestMatchFallback, true);
+  assert.equal(result.diagnostics.visualQualityFallback, true);
 });
 
 test('invalid or timed-out visual verdicts never claim review and keep deterministic fallback explicit', async () => {
@@ -3242,4 +3280,95 @@ test('visualAtelierCompose respects photo-rights gate (skipped_unlicensed), appl
     referenceBriefs: [],
   });
   assert.equal(notConfigured.diagnostics.visualAtelierStatus, 'not_configured');
+});
+
+
+test('Issue #1: progressive fallback rescues recency/outerwear exhaustion and strict style/workout mismatch without regressing strict Tier 0', async () => {
+  // 1. Strict Tier 0 still runs untouched when good matches exist (zero fallback flags)
+  const strictRes = await recommendFashionDeck(base);
+  assert.equal(strictRes.status, 'complete');
+  assert.equal(strictRes.outfits.length, 3);
+  assert.equal(strictRes.diagnostics.bestMatchFallback, undefined);
+
+  // 2. Recency exclusions covering ALL outerwear + shoes in cold weather -> Tier 1 relaxes exclusions
+  const allOuterAndShoes = products
+    .filter((p) => p.macroCategory === 'outerwear' || p.macroCategory === 'shoes')
+    .map((p) => p.id);
+  const recencyRes = await recommendFashionDeck({
+    ...base,
+    request: {
+      ...base.request,
+      weather: { temp: 8, condition: 'clear' },
+      budget: { amount: 1_200_000, currency: 'UZS' },
+      excludedIds: allOuterAndShoes,
+    },
+  });
+  assert.equal(recencyRes.status, 'complete');
+  assert.equal(recencyRes.outfits.length, 3);
+  assert.ok(recencyRes.outfits.every((look) => look.items.length === 4));
+
+  // 3. Strict Workout occasion against classic-only inventory -> Tier 2 progressively relaxes and returns best real matches
+  const workoutMismatch = await recommendFashionDeck({
+    ...base,
+    request: {
+      sourceMode: 'catalog',
+      style: 'sport',
+      occasion: 'Gym workout',
+      weather: { temp: 20, condition: 'clear' },
+      optionalLayer: true,
+    },
+    referenceBriefs: [],
+  });
+  assert.equal(workoutMismatch.status, 'complete');
+  assert.equal(workoutMismatch.outfits.length, 3);
+  assert.equal(workoutMismatch.diagnostics.bestMatchFallback, true);
+  assert.ok(workoutMismatch.diagnostics.fallbackTier >= 2);
+  // Real catalog items only — never fabricated
+  const validIds = new Set(products.map((p) => p.id));
+  assert.ok(workoutMismatch.outfits.every((look) => look.items.every((it) => validIds.has(it.id))));
+});
+
+
+test('Issue #1 audit (#18): 0-approval visual rescue strictly ranks clean looks ahead of a higher-fashion-score photo_quality_defect look', async () => {
+  let defectiveLeadId = null;
+  const result = await recommendFashionDeck({
+    ...base,
+    request: { ...base.request, requiredIds: [], optionalLayer: true },
+    referenceBriefs: [],
+    visualDeckReview: true,
+    canJudgeOutfit: async () => true,
+    visualCritic: async (batch) => {
+      defectiveLeadId = batch[0]?.id;
+      return batch.map((candidate, idx) => admittedVisualVerdict(candidate, idx === 0
+        ? {
+            visualCohesion: 0.2,
+            referenceFidelity: 0.2,
+            styleFit: 0.2,
+            occasionFit: 0.2,
+            formalityFit: 0.2,
+            defectCategory: 'photo_quality_defect',
+            reject: true,
+            confidence: 0.96,
+          }
+        : {
+            visualCohesion: 0.9,
+            referenceFidelity: 0.9,
+            styleFit: 0.9,
+            occasionFit: 0.55,
+            formalityFit: 0.9,
+            defectCategory: 'none',
+            reject: false,
+            confidence: 0.96,
+          }));
+    },
+  });
+  assert.ok(defectiveLeadId, 'expected deterministic lead candidate to be audited first');
+  assert.equal(result.status, 'complete');
+  assert.equal(result.outfits.length, 3);
+  assert.equal(result.diagnostics.visualQualityFallback, true);
+  assert.equal(result.diagnostics.visualReviewCoverage.approved, 0);
+  assert.ok(
+    !result.outfits.some((look) => look.id === defectiveLeadId),
+    'clean non-defective looks must rank ahead of a photo_quality_defect look even when the defective look had the highest deterministic fashion.score',
+  );
 });

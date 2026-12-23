@@ -10,7 +10,7 @@ import {
   readWardrobeVideoFrames,
 } from '../../src/services/videoFrameSampling';
 jest.mock('expo-video', () => ({ createVideoPlayer: jest.fn() }));
-jest.mock('expo-file-system/legacy',()=>({deleteAsync:jest.fn().mockResolvedValue(undefined)}));
+jest.mock('expo-file-system/legacy',()=>({deleteAsync:jest.fn().mockResolvedValue(undefined),readAsStringAsync:jest.fn().mockResolvedValue('raw-fallback-b64')}));
 jest.mock('expo-image-manipulator',()=>({ImageManipulator:{manipulate:jest.fn()},SaveFormat:{JPEG:'jpeg'}}));
 const platformOsDescriptor = Object.getOwnPropertyDescriptor(Platform, 'OS')!;
 function fixture() {
@@ -359,6 +359,131 @@ describe('readWardrobeVideoFrames', () => {
       expect(mockVideo.pause).toHaveBeenCalled();
     } finally {
       (globalThis as any).document = originalDocument;
+    }
+  });
+
+  it('tolerates partial thumbnail arrays and single-frame encode failures during wardrobe sampling', async () => {
+    const { player, events } = fixture();
+    // Simulate iOS AVAssetImageGenerator returning 4 thumbnails for 6 requested timestamps
+    const thumbnails = [
+      { requestedTime: 0.96, release: jest.fn() },
+      { requestedTime: 5.5, release: jest.fn() },
+      { requestedTime: 12.0, release: jest.fn() },
+      { requestedTime: 23.04, release: jest.fn() },
+    ];
+    player.generateThumbnailsAsync.mockResolvedValue(thumbnails);
+
+    let encodeIdx = 0;
+    const image = {
+      saveAsync: jest.fn().mockImplementation(async () => {
+        encodeIdx++;
+        if (encodeIdx === 2) throw new Error('corrupt frame');
+        return { uri: `file:///partial-${encodeIdx}.jpg`, base64: `b64-${encodeIdx}` };
+      }),
+      release: jest.fn(),
+    };
+    const context = { renderAsync: jest.fn().mockResolvedValue(image), release: jest.fn() };
+    (ImageManipulator.manipulate as jest.Mock).mockReturnValue(context);
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    try {
+      const pending = readWardrobeVideoFrames('file:///vfr-closet.mov', undefined, { maxFrames: 6 });
+      events.sourceLoad({ videoSource: { uri: 'file:///vfr-closet.mov' }, duration: 24 });
+      const frames = await pending;
+
+      expect(frames).toEqual([
+        { timeMs: 960, base64: 'b64-1' },
+        { timeMs: 12000, base64: 'b64-3' },
+        { timeMs: 23040, base64: 'b64-4' },
+      ]);
+      thumbnails.forEach(t => expect(t.release).toHaveBeenCalledTimes(1));
+      expect(player.release).toHaveBeenCalledTimes(1);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('falls back to expo-video-thumbnails when ExpoVideo generateThumbnailsAsync fails on native', async () => {
+    const { player, events } = fixture();
+    player.generateThumbnailsAsync.mockRejectedValueOnce(new Error('AVAssetImageGenerator failed'));
+
+    const VideoThumbnails = require('expo-video-thumbnails') as typeof import('expo-video-thumbnails');
+    const thumbSpy = jest
+      .spyOn(VideoThumbnails, 'getThumbnailAsync')
+      .mockImplementation(async (_uri, opts) => ({
+        uri: `file:///fallback-${opts?.time ?? 0}.jpg`,
+        width: 1920,
+        height: 1080,
+      }));
+    const resize = jest.fn();
+    const image = {
+      saveAsync: jest.fn().mockResolvedValue({ uri: 'file:///fallback-resized.jpg', base64: 'fallback-b64' }),
+      release: jest.fn(),
+    };
+    const context = { resize, renderAsync: jest.fn().mockResolvedValue(image), release: jest.fn() };
+    (ImageManipulator.manipulate as jest.Mock).mockReturnValue(context);
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    try {
+      const pending = readWardrobeVideoFrames('file:///hevc-closet.mov', undefined, {
+        maxFrames: 4,
+        maxDimension: 1024,
+      });
+      events.sourceLoad({ videoSource: { uri: 'file:///hevc-closet.mov' }, duration: 10 });
+      const frames = await pending;
+
+      expect(frames).toHaveLength(4);
+      expect(thumbSpy).toHaveBeenCalledTimes(4);
+      expect(resize).toHaveBeenCalledWith({ width: 1024 });
+      expect(frames.every(f => f.base64 === 'fallback-b64')).toBe(true);
+      expect(player.release).toHaveBeenCalledTimes(1);
+
+      // Also verify ImageManipulator failure inside fallback reads raw thumbnail file via FileSystem
+      const { player: player2, events: events2 } = fixture();
+      player2.generateThumbnailsAsync.mockRejectedValueOnce(new Error('AVAssetImageGenerator failed'));
+      (ImageManipulator.manipulate as jest.Mock).mockImplementationOnce(() => {
+        throw new Error('manipulator crashed');
+      });
+      const pending2 = readWardrobeVideoFrames('file:///raw-fallback.mov', undefined, { maxFrames: 1 });
+      events2.sourceLoad({ videoSource: { uri: 'file:///raw-fallback.mov' }, duration: 5 });
+      const frames2 = await pending2;
+      expect(frames2).toEqual([{ timeMs: 2500, base64: 'raw-fallback-b64' }]);
+      expect(FileSystem.readAsStringAsync).toHaveBeenCalledWith('file:///fallback-2500.jpg', { encoding: 'base64' });
+    } finally {
+      thumbSpy.mockRestore();
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('falls back to expo-video-thumbnails when ExpoVideo metadata loading fails using fallbackDurationMs', async () => {
+    const VideoThumbnails = require('expo-video-thumbnails');
+    const thumbSpy = jest.spyOn(VideoThumbnails, 'getThumbnailAsync').mockImplementation(async (_uri: any, opts: any) => ({
+      uri: `file:///meta-fallback-${opts.time}.jpg`,
+      width: 720,
+      height: 1280,
+    }));
+    const { player } = fixture();
+    player.replaceAsync.mockRejectedValueOnce(new Error('Unable to load video metadata'));
+    const image = {
+      saveAsync: jest.fn().mockResolvedValue({ uri: 'file:///meta-fallback-resized.jpg', base64: 'meta-fallback-b64' }),
+      release: jest.fn(),
+    };
+    const context = { resize: jest.fn(), renderAsync: jest.fn().mockResolvedValue(image), release: jest.fn() };
+    (ImageManipulator.manipulate as jest.Mock).mockReturnValue(context);
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    try {
+      const frames = await readWardrobeVideoFrames('file:///unreadable-meta.mov', undefined, {
+        maxFrames: 4,
+        fallbackDurationMs: 10000,
+      });
+      expect(frames).toHaveLength(4);
+      expect(thumbSpy).toHaveBeenCalledTimes(4);
+      expect(frames.every(f => f.base64 === 'meta-fallback-b64')).toBe(true);
+      expect(player.release).toHaveBeenCalledTimes(1);
+    } finally {
+      thumbSpy.mockRestore();
+      warnSpy.mockRestore();
     }
   });
 });

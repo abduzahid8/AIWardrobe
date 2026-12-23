@@ -75,14 +75,14 @@ export interface EnhancePhotoResult {
   failureKind?: 'network' | 'timeout' | 'provider';
 }
 
-const WARDROBE_FRAME_CHUNK_SIZE = 6;
+const WARDROBE_FRAME_CHUNK_SIZE = 8;
 
 const createAbortError = (): Error =>
   Object.assign(new Error('AI request cancelled'), { name: 'AbortError' });
 
 export const buildImageDataUrl = (imageBase64: string) =>
   imageBase64.startsWith('data:')
-    ? imageBase64
+    ? imageBase64.replace(/^data:image\/jpg;/i, 'data:image/jpeg;')
     : `data:image/jpeg;base64,${imageBase64}`;
 
 function classifyFailureKind(error: any): 'network' | 'timeout' | 'provider' {
@@ -93,14 +93,39 @@ function classifyFailureKind(error: any): 'network' | 'timeout' | 'provider' {
       : 'provider';
 }
 
+async function extractEdgeFunctionError(error: any): Promise<Error & { status?: number; code?: string }> {
+  const status = typeof error?.context?.status === 'number' ? error.context.status : undefined;
+  let details: any = null;
+  if (error?.context && typeof error.context.json === 'function') {
+    details = await error.context.json().catch(() => null);
+  }
+  if (!details && error?.context && typeof error.context.text === 'function') {
+    const rawText = await error.context.text().catch(() => '');
+    if (rawText) {
+      try {
+        details = JSON.parse(rawText);
+      } catch {
+        details = null;
+      }
+    }
+  }
+  if (typeof details?.error === 'string' && details.error.trim()) {
+    const errCode = details.error.trim();
+    return Object.assign(new Error(errCode), {
+      name: error?.name || 'Error',
+      code: errCode,
+      ...(status !== undefined ? { status } : {}),
+    });
+  }
+  if (status !== undefined && error && typeof error === 'object') {
+    return Object.assign(error instanceof Error ? error : new Error(String(error)), { status });
+  }
+  return error instanceof Error ? error : new Error(String(error || 'AI processing failed'));
+}
+
 async function throwEdgeFunctionError(operationName: string, error: any): Promise<never> {
   console.error(`[ExternalAI] Edge Function error for ${operationName}:`, error);
-  // Supabase HTTP errors keep the server explanation in the response body.
-  if (error.context && typeof error.context.json === 'function') {
-    const details = await error.context.json().catch(() => null);
-    if (typeof details?.error === 'string') throw new Error(details.error);
-  }
-  throw error;
+  throw await extractEdgeFunctionError(error);
 }
 
 /** Bound the complete SDK call, including a stalled response body or auth refresh. */
@@ -372,13 +397,15 @@ export const ExternalAIService = {
   },
 
   /**
-   * Detect all garments across a wardrobe video's keyframes in chunks of up to 6 frames,
+   * Detect all garments across a wardrobe video's keyframes in chunks of up to 8 frames
+   * (matching the server batch cap to minimize daily quota consumption per video),
    * returning server-cropped garment data URLs and normalized bounding boxes.
    */
   async digitizeWardrobeFrames(
     frames: string[],
     timestampsMs?: number[],
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    onChunkComplete?: (processedFrames: number, totalFrames: number) => void
   ): Promise<DigitizeFramesBatchResponse> {
     if (!Array.isArray(frames) || frames.length < 1 || frames.some(frame => typeof frame !== 'string' || !frame.trim())) {
       throw new Error('Invalid video frames');
@@ -409,20 +436,55 @@ export const ExternalAIService = {
       }
 
       const timeoutMs = Math.max(60_000, chunkFrames.length * 30_000 + 15_000);
-      const { data, error } = await invokeWithDeadline(body, timeoutMs, signal);
+      let data: any;
+      let error: any;
+      try {
+        ({ data, error } = await invokeWithDeadline(body, timeoutMs, signal));
+      } catch (invokeErr: any) {
+        if (invokeErr?.name === 'AbortError' || signal?.aborted) {
+          throw invokeErr;
+        }
+        // Preserve earlier completed chunks if a later chunk stalls or loses connectivity and items were already found.
+        if (start > 0 && aggregatedFrames.some(frame => frame.items.length > 0)) {
+          console.warn('[ExternalAI] Later video chunk failed after prior detections; preserving completed chunks:', invokeErr?.message || invokeErr);
+          break;
+        }
+        throw invokeErr;
+      }
 
       if (error) {
-        if (error.context && typeof error.context.json === 'function') {
-          const details = await error.context.json().catch(() => null);
-          if (typeof details?.error === 'string') {
-            throw Object.assign(new Error(details.error), { name: error.name || 'Error' });
-          }
+        const parsedError = await extractEdgeFunctionError(error);
+        const hasPriorDetections = start > 0 && aggregatedFrames.some(frame => frame.items.length > 0);
+        const isQuotaOrRateLimit =
+          parsedError.code === 'feature_limit_reached' ||
+          parsedError.code === 'rate_limited' ||
+          parsedError.status === 403 ||
+          parsedError.status === 429;
+        const isTransientLaterChunk =
+          parsedError.code === 'ai_classification_unavailable' ||
+          parsedError.status === 503 ||
+          parsedError.status === 502 ||
+          parsedError.status === 504 ||
+          classifyFailureKind(parsedError) !== 'provider';
+
+        if (hasPriorDetections && (isQuotaOrRateLimit || isTransientLaterChunk)) {
+          console.warn('[ExternalAI] Stopping remaining video chunks cleanly after partial progress:', parsedError.message);
+          break;
         }
-        throw error;
+        throw parsedError;
       }
 
       if (!data?.success || !Array.isArray(data.frames) || data.frames.length !== chunkFrames.length) {
-        throw new Error(data?.error || 'Incomplete wardrobe video analysis');
+        const chunkErr = new Error(data?.error || 'Incomplete wardrobe video analysis');
+        if (
+          start > 0 &&
+          aggregatedFrames.some(frame => frame.items.length > 0) &&
+          data?.error === 'ai_classification_unavailable'
+        ) {
+          console.warn('[ExternalAI] Later video chunk returned ai_classification_unavailable; preserving earlier chunks');
+          break;
+        }
+        throw chunkErr;
       }
 
       const seenLocalIndices = new Set<number>();
@@ -455,6 +517,7 @@ export const ExternalAIService = {
       }
 
       aggregatedFrames.push(...chunkResults);
+      onChunkComplete?.(aggregatedFrames.length, frames.length);
     }
 
     return {

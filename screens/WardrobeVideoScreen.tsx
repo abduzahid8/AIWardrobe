@@ -12,6 +12,7 @@ import { View, TouchableOpacity, StyleSheet, ScrollView, Alert, Platform, Dimens
 import { ScaledText } from '../components/ui/ScaledText';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import { useRoute, RouteProp } from '@react-navigation/native';
 import { useAppNavigation } from '../hooks/useAppNavigation';
@@ -51,6 +52,7 @@ import {
     findLikelyClosetDuplicate,
     mapToClosetCategory,
     resolveColorHex,
+    resolveWardrobeItemCategory,
     type ClosetFilterCategory,
 } from '../src/features/wardrobe/wardrobeUtils';
 import { createLogger } from '../src/utils/logger';
@@ -166,7 +168,8 @@ const WardrobeVideoScreen = () => {
     const navigation = useAppNavigation();
     const route = useRoute<RouteProp<RootStackParamList, 'WardrobeVideo'>>();
 
-    const { analyzing, progress, results, analyzeVideo, analyzeImage, reset, restoreReview } = useVideoAnalysis();
+    const { analyzing, progress, results, error, analyzeVideo, analyzeImage, reset, restoreReview } = useVideoAnalysis();
+    const lastAttemptRef = useRef<{ type: 'video' | 'image'; uri: string; durationMs?: number } | null>(null);
 
     const reviewOwner = useAuthStore(state => state.user?.id);
     const [savedReviews, setSavedReviews] = useState<ScanReviewSummary[]>([]);
@@ -222,6 +225,8 @@ const WardrobeVideoScreen = () => {
     const [preferCutout, setPreferCutout] = useState(true);
     const [editedItems, setEditedItems] = useState<Record<number, Partial<DetectedItem>>>({});
     const [isSavingBatch, setIsSavingBatch] = useState(false);
+    const [savingProgress, setSavingProgress] = useState<{ done: number; total: number } | null>(null);
+    const handledRouteMediaRef = useRef<string | null>(null);
 
     useEffect(() => {
         setActiveCategoryFilter('all');
@@ -240,16 +245,32 @@ const WardrobeVideoScreen = () => {
         setSelectedIndices(initialSelection);
     }, [results]);
 
-    // Auto-start if params provided
+    // Auto-start if params provided (once per unique URI so returning from editor never wipes results)
     React.useEffect(() => {
-        if (route.params?.videoUri) {
+        const videoUri = route.params?.videoUri;
+        const imageUri = route.params?.imageUri;
+        const mediaKey = videoUri ? `video:${videoUri}` : imageUri ? `image:${imageUri}` : null;
+        if (!mediaKey || handledRouteMediaRef.current === mediaKey) return;
+        handledRouteMediaRef.current = mediaKey;
+
+        if (videoUri) {
             initialMediaPending.current = true;
-            void analyzeVideo(route.params.videoUri).finally(() => { initialMediaPending.current = false; });
-        } else if (route.params?.imageUri) {
+            const durationMs =
+                typeof route.params?.durationMs === 'number' && route.params.durationMs > 0
+                    ? route.params.durationMs
+                    : undefined;
+            lastAttemptRef.current = { type: 'video', uri: videoUri, ...(durationMs ? { durationMs } : {}) };
+            void analyzeVideo(videoUri, durationMs ? { durationMs } : undefined).finally(() => {
+                initialMediaPending.current = false;
+            });
+        } else if (imageUri) {
             initialMediaPending.current = true;
-            void analyzeImage(route.params.imageUri).finally(() => { initialMediaPending.current = false; });
+            lastAttemptRef.current = { type: 'image', uri: imageUri };
+            void analyzeImage(imageUri).finally(() => {
+                initialMediaPending.current = false;
+            });
         }
-    }, [route.params]);
+    }, [route.params?.videoUri, route.params?.imageUri, route.params?.durationMs]);
 
     const requestPermissions = async (): Promise<boolean> => {
         if (Platform.OS === 'web') {
@@ -258,8 +279,15 @@ const WardrobeVideoScreen = () => {
         }
         
         try {
-            const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-            logger.debug('Media library permission status', status);
+            const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+            const status = permission.status;
+            const accessPrivileges = (permission as { accessPrivileges?: string }).accessPrivileges;
+            logger.debug('Media library permission status', { status, accessPrivileges });
+            
+            // Handle iOS Limited Photo Library access cleanly — PHPicker can still return selected videos/photos.
+            if (status === 'granted' || (status as string) === 'limited' || accessPrivileges === 'limited' || accessPrivileges === 'all') {
+                return true;
+            }
             
             // Handle Expo Go limitations
             if (status === 'denied') {
@@ -274,12 +302,8 @@ const WardrobeVideoScreen = () => {
                 return false;
             }
             
-            if (status !== 'granted') {
-                logger.warn('Permission not granted', status);
-                return false;
-            }
-            
-            return true;
+            logger.warn('Permission not granted', status);
+            return false;
         } catch (error) {
             console.error('Permission request error:', error);
             // In Expo Go, sometimes permissions work differently
@@ -363,23 +387,37 @@ const WardrobeVideoScreen = () => {
         try {
             logger.debug('Native: Attempting to launch image library...');
             
-            // Try different approaches for Expo Go vs development builds
+            // Launch library with both images and videos; enable iCloud download on iOS
+            // and export 4K HEVC videos at 720p H.264 so frame decoding and offline staging stay fast.
             let result;
+            const iosVideoOptions = Platform.OS === 'ios'
+                ? {
+                    shouldDownloadFromNetwork: true,
+                    ...(ImagePicker.VideoExportPreset?.H264_1280x720 !== undefined
+                        ? { videoExportPreset: ImagePicker.VideoExportPreset.H264_1280x720 }
+                        : {}),
+                }
+                : {};
             try {
-                // First try with All media types
                 result = await ImagePicker.launchImageLibraryAsync({
                     mediaTypes: ['images', 'videos'],
                     allowsEditing: false,
                     quality: 1,
+                    ...iosVideoOptions,
                 });
             } catch (error) {
-                console.warn('All media types failed, trying images only:', error);
-                // Fallback to images only for Expo Go
-                result = await ImagePicker.launchImageLibraryAsync({
-                    mediaTypes: ['images'],
-                    allowsEditing: false,
-                    quality: 1,
-                });
+                console.warn('Modern mediaTypes array failed, trying legacy All mediaTypes:', error);
+                const legacyAll = (ImagePicker as any).MediaTypeOptions?.All;
+                if (legacyAll !== undefined) {
+                    result = await ImagePicker.launchImageLibraryAsync({
+                        mediaTypes: legacyAll,
+                        allowsEditing: false,
+                        quality: 1,
+                        ...iosVideoOptions,
+                    });
+                } else {
+                    throw error;
+                }
             }
             
             logger.debug('Native: ImagePicker result received', result);
@@ -395,21 +433,29 @@ const WardrobeVideoScreen = () => {
                 });
                 
                 if (asset.uri) {
-                    // Determine if video or image based on mimeType or duration
-                    const isVideo = asset.mimeType?.includes('video') || asset.duration || asset.type === 'video';
+                    // Determine if video or image based on type, mimeType, duration, or file extension
+                    const isVideo =
+                        asset.type === 'video' ||
+                        Boolean(asset.mimeType?.toLowerCase().includes('video')) ||
+                        (typeof asset.duration === 'number' && asset.duration > 0) ||
+                        /\.(mp4|mov|m4v|webm|avi|mkv|3gp)$/i.test(asset.fileName || asset.uri);
                     
                     if (isVideo) {
                         logger.debug('Native: Detected video file, analyzing as video');
-                        analyzeVideo(asset.uri);
+                        const durationMs =
+                            typeof asset.duration === 'number' && asset.duration > 0 ? asset.duration : undefined;
+                        lastAttemptRef.current = { type: 'video', uri: asset.uri, ...(durationMs ? { durationMs } : {}) };
+                        analyzeVideo(asset.uri, durationMs ? { durationMs } : undefined);
                     } else {
                         logger.debug('Native: Detected image file, analyzing as image');
+                        lastAttemptRef.current = { type: 'image', uri: asset.uri };
                         analyzeImage(asset.uri);
                     }
                 }
+            } else if (result.canceled) {
+                logger.debug('Native: User cancelled media selection');
             } else {
-                logger.debug('Native: User cancelled selection or no assets found');
-                
-                // Provide helpful message for Expo Go users
+                logger.debug('Native: No assets returned from picker');
                 if (__DEV__) {
                     Alert.alert(
                         t('wardrobeVideo.noMediaSelected'),
@@ -446,7 +492,7 @@ const WardrobeVideoScreen = () => {
         // Navigate to detail editor with detected data
         navigation.navigate('ClothingDetailEditor', {
             imageUri: imgUrl,
-            detectedType: mapCategoryToType(selectedItem.itemType),
+            detectedType: mapCategoryToType(selectedItem.specificType || selectedItem.itemType, selectedItem.section),
             detectedColor: selectedItem.color?.toLowerCase(),
             detectedMaterial: selectedItem.material,
             detectedStyle: selectedItem.style,
@@ -482,6 +528,7 @@ const WardrobeVideoScreen = () => {
 
         const saveRevision = authEvents.getRevision();
         setIsSavingBatch(true);
+        setSavingProgress({ done: 0, total: selectedEntries.length });
         const savedReviewItemIds: string[] = [];
 
         try {
@@ -498,12 +545,15 @@ const WardrobeVideoScreen = () => {
                 logger.warn('Profile metadata upsert skipped during local save', profileErr);
             }
 
+            let savedCount = 0;
             for (const { item } of selectedEntries) {
                 if (authEvents.getRevision() !== saveRevision) return;
-                const imgUrl = item.cutoutImage || item.frameImage || '';
+                const imgUrl = preferCutout
+                    ? item.cutoutImage || item.frameImage || ''
+                    : item.frameImage || item.cutoutImage || '';
                 const resolvedColorHex = resolveColorHex(item.color, item.colorHex);
                 const resolvedPattern = item.pattern || 'solid';
-                const resolvedCategory = mapToClosetCategory(item.itemType, item.section);
+                const resolvedCategory = resolveWardrobeItemCategory(item.specificType || item.itemType, item.section);
                 const subCategory = item.specificType || item.itemType;
 
                 logger.info('Adding item to queue', subCategory);
@@ -529,6 +579,8 @@ const WardrobeVideoScreen = () => {
                         : undefined
                 );
 
+                savedCount += 1;
+                setSavingProgress({ done: savedCount, total: selectedEntries.length });
                 if (item.reviewItemId) {
                     savedReviewItemIds.push(item.reviewItemId);
                 }
@@ -579,6 +631,7 @@ const WardrobeVideoScreen = () => {
             }
         } finally {
             setIsSavingBatch(false);
+            setSavingProgress(null);
         }
     };
 
@@ -731,7 +784,66 @@ const WardrobeVideoScreen = () => {
 
                     {/* ─── Upload CTA ─── */}
                     {!analyzing && !results && (
-                        <Animated.View entering={FadeInUp.delay(500).springify().damping(16)}>
+                        <Animated.View entering={FadeInUp.delay(500).springify().damping(16)} style={{ gap: 14 }}>
+                            {error ? (
+                                <View style={styles.errorCard}>
+                                    <Ionicons name="alert-circle-outline" size={22} color="#B42318" />
+                                    <View style={{ flex: 1 }}>
+                                        <ScaledText style={styles.errorCardText}>{error}</ScaledText>
+                                    </View>
+                                    {lastAttemptRef.current ? (
+                                        <TouchableOpacity
+                                            testID="wardrobe-video-retry-btn"
+                                            style={styles.errorRetryBtn}
+                                            activeOpacity={0.8}
+                                            onPress={() => {
+                                                const attempt = lastAttemptRef.current;
+                                                if (!attempt) return;
+                                                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                                                if (attempt.type === 'video') {
+                                                    void analyzeVideo(attempt.uri, attempt.durationMs ? { durationMs: attempt.durationMs } : undefined);
+                                                } else {
+                                                    void analyzeImage(attempt.uri);
+                                                }
+                                            }}
+                                        >
+                                            <ScaledText style={styles.errorRetryText}>
+                                                {t('wardrobeVideo.retry', { defaultValue: 'Try Again' })}
+                                            </ScaledText>
+                                        </TouchableOpacity>
+                                    ) : null}
+                                </View>
+                            ) : null}
+                            <TouchableOpacity
+                                testID="wardrobe-video-record-btn"
+                                style={styles.recordCard}
+                                onPress={() => {
+                                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                                    navigation.navigate('Camera', { initialMode: 'video' });
+                                }}
+                                activeOpacity={0.85}
+                            >
+                                <LinearGradient
+                                    colors={[GLASS.accent, '#5856D6']}
+                                    start={{ x: 0, y: 0 }}
+                                    end={{ x: 1, y: 1 }}
+                                    style={styles.recordGradient}
+                                >
+                                    <View style={styles.recordIconCircle}>
+                                        <Ionicons name="videocam" size={26} color="#fff" />
+                                    </View>
+                                    <View style={{ flex: 1 }}>
+                                        <ScaledText style={styles.recordTitle}>
+                                            {t('wardrobeVideo.recordVideo', { defaultValue: 'Record Closet Video' })}
+                                        </ScaledText>
+                                        <ScaledText style={styles.recordSubtitle}>
+                                            {t('wardrobeVideo.recordVideoDesc', { defaultValue: 'Pan slowly across your rack in 15–60s' })}
+                                        </ScaledText>
+                                    </View>
+                                    <Ionicons name="chevron-forward" size={20} color="rgba(255,255,255,0.85)" />
+                                </LinearGradient>
+                            </TouchableOpacity>
+
                             <TouchableOpacity
                                 style={styles.uploadCard}
                                 onPress={pickVideo}
@@ -771,6 +883,20 @@ const WardrobeVideoScreen = () => {
                             <Animated.Text entering={FadeIn.delay(500)} style={styles.analyzingSubtext}>
                                 {t('wardrobeVideo.analyzingVideo')}
                             </Animated.Text>
+                            <TouchableOpacity
+                                testID="wardrobe-video-cancel-btn"
+                                style={styles.cancelAnalyzingBtn}
+                                onPress={() => {
+                                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                                    reset();
+                                }}
+                                activeOpacity={0.75}
+                                accessibilityRole="button"
+                            >
+                                <ScaledText style={styles.cancelAnalyzingText}>
+                                    {t('wardrobeVideo.cancel', { defaultValue: 'Cancel' })}
+                                </ScaledText>
+                            </TouchableOpacity>
                         </Animated.View>
                     )}
 
@@ -1060,10 +1186,16 @@ const WardrobeVideoScreen = () => {
                                             <ActivityIndicator size="small" color="#fff" style={{ marginRight: 10 }} />
                                         ) : null}
                                         <ScaledText style={styles.saveText}>
-                                            {t('wardrobeVideo.saveSelected', {
-                                                defaultValue: 'Save Selected ({{count}})',
-                                                count: selectedCount,
-                                            })}
+                                            {isSavingBatch && savingProgress
+                                                ? t('wardrobeVideo.savingProgress', {
+                                                      defaultValue: 'Saving {{done}} / {{total}}…',
+                                                      done: savingProgress.done,
+                                                      total: savingProgress.total,
+                                                  })
+                                                : t('wardrobeVideo.saveSelected', {
+                                                      defaultValue: 'Save Selected ({{count}})',
+                                                      count: selectedCount,
+                                                  })}
                                         </ScaledText>
                                         <View style={styles.saveArrow}>
                                             <Ionicons name="checkmark" size={18} color="#fff" />
@@ -1187,6 +1319,83 @@ const styles = StyleSheet.create({
     },
 
     // Upload CTA
+    errorCard: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        paddingHorizontal: 14,
+        paddingVertical: 12,
+        borderRadius: 16,
+        backgroundColor: 'rgba(254,242,242,0.95)',
+        borderWidth: 1,
+        borderColor: 'rgba(180,35,24,0.2)',
+    },
+    errorCardText: {
+        fontSize: 13,
+        color: '#7A271A',
+        lineHeight: 18,
+    },
+    errorRetryBtn: {
+        paddingHorizontal: 12,
+        paddingVertical: 7,
+        borderRadius: 12,
+        backgroundColor: '#B42318',
+    },
+    errorRetryText: {
+        fontSize: 12,
+        fontWeight: '700',
+        color: '#fff',
+    },
+    recordCard: {
+        width: '100%',
+        borderRadius: 22,
+        overflow: 'hidden',
+        shadowColor: GLASS.accent,
+        shadowOffset: { width: 0, height: 8 },
+        shadowOpacity: 0.24,
+        shadowRadius: 18,
+        elevation: 6,
+    },
+    recordGradient: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 20,
+        paddingVertical: 18,
+        gap: 14,
+    },
+    recordIconCircle: {
+        width: 48,
+        height: 48,
+        borderRadius: 24,
+        backgroundColor: 'rgba(255,255,255,0.2)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    recordTitle: {
+        fontSize: 17,
+        fontWeight: '700',
+        color: '#fff',
+        marginBottom: 2,
+        letterSpacing: -0.2,
+    },
+    recordSubtitle: {
+        fontSize: 13,
+        color: 'rgba(255,255,255,0.86)',
+    },
+    cancelAnalyzingBtn: {
+        marginTop: 22,
+        paddingHorizontal: 22,
+        paddingVertical: 10,
+        borderRadius: 18,
+        backgroundColor: 'rgba(255,255,255,0.8)',
+        borderWidth: 0.5,
+        borderColor: GLASS.border,
+    },
+    cancelAnalyzingText: {
+        fontSize: 14,
+        fontWeight: '600',
+        color: GLASS.textPrimary,
+    },
     uploadCard: {
         width: '100%',
         borderRadius: 24,

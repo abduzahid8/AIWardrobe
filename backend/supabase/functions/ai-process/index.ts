@@ -13,12 +13,30 @@ const corsHeaders = {
 
 // NVIDIA NIM API endpoint (correct base URL from build.nvidia.com)
 const NVIDIA_API_URL = 'https://integrate.api.nvidia.com/v1/chat/completions'
+const OPENROUTER_API_URL = 'https://openrouter.ai/api/v1/chat/completions'
+const OPENROUTER_VISION_MODEL = 'qwen/qwen4-35b-a3b'
+const OPENROUTER_FALLBACK_VISION_MODELS = [
+  'qwen/qwen4-35b-a3b',
+  'google/gemini-2.5-flash-lite',
+  'google/gemini-3-flash-preview',
+  'google/gemma-4-31b-it:free',
+]
+const CLOUDFLARE_VISION_MODELS = [
+  '@cf/mistralai/mistral-small-3.1-24b-instruct',
+  '@cf/meta/llama-4-scout-17b-16e-instruct',
+  '@cf/google/gemma-4-26b-a4b-it',
+]
+const OPENAI_API_URL = 'https://api.openai.com/v1/chat/completions'
+const OPENAI_VISION_MODEL = 'gpt-4.1-mini'
+const GEMINI_VISION_MODEL = 'gemini-2.5-flash'
+const NVIDIA_FALLBACK_VISION_MODELS = ['qwen/qwen4-35b-a3b']
 const NVIDIA_GROUNDING_DINO_URL = 'https://ai.api.nvidia.com/v1/cv/nvidia/nv-grounding-dino'
 const NVIDIA_STATUS_URL = 'https://ai.api.nvidia.com/v1/status'
 
 const ALLOWED_OPERATIONS = new Set([
   'classify',
   'classify_frames',
+  'digitize_wardrobe_frames',
   'describe',
   'all',
   'studio_photo',
@@ -26,6 +44,9 @@ const ALLOWED_OPERATIONS = new Set([
   'enhance_photo',
 ])
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024
+const MAX_MULTI_GARMENT_BATCH_BYTES = 24 * 1024 * 1024
+const MAX_MULTI_GARMENT_CROP_EDGE = 640
+const MAX_BATCH_CROP_CPU_MS = 1_100
 const MAX_PROVIDER_OUTPUT_BYTES = 20 * 1024 * 1024
 const MAX_ENHANCE_PIXELS = 25_000_000
 const MAX_POSTPROCESS_PIXELS = 4_500_000
@@ -79,16 +100,12 @@ function normalizeMimeType(value: string): 'image/png' | 'image/jpeg' {
 }
 
 function base64ToBytes(value: string): Uint8Array {
-  return Uint8Array.from(atob(stripDataUri(value)), (c) => c.charCodeAt(0))
+  const buf = Buffer.from(stripDataUri(value), 'base64')
+  return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
 }
 
 function bytesToBase64(bytes: Uint8Array): string {
-  const chunkSize = 0x8000
-  let binary = ''
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize))
-  }
-  return btoa(binary)
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64')
 }
 
 type DecodedImage = {
@@ -98,8 +115,13 @@ type DecodedImage = {
   mime: 'image/png' | 'image/jpeg'
 }
 
-function decodeImageDataUrl(image: string): DecodedImage {
+function decodeImageDataUrl(image: string, options: { maxPixels?: number } = {}): DecodedImage {
   const bytes = base64ToBytes(image)
+  const header = inspectInputRasterHeader(bytes)
+  const maxPixels = options.maxPixels ?? MAX_ENHANCE_PIXELS
+  if (header && header.width * header.height > maxPixels) {
+    throw new Error(`Image exceeds safe pixel budget (${header.width}x${header.height})`)
+  }
   const isPngMagic =
     bytes.length >= 8 &&
     bytes[0] === 0x89 &&
@@ -109,20 +131,31 @@ function decodeImageDataUrl(image: string): DecodedImage {
   const mime = isPngMagic ? 'image/png' : normalizeMimeType(image)
 
   if (mime === 'image/png') {
-    const png = PNG.sync.read(Buffer.from(bytes))
+    const png = PNG.sync.read(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength))
+    if (!png?.width || !png?.height || png.width * png.height > maxPixels) {
+      throw new Error('Decoded PNG exceeds safe pixel budget')
+    }
     return {
       width: png.width,
       height: png.height,
-      data: new Uint8ClampedArray(png.data),
+      data: new Uint8ClampedArray(png.data.buffer, png.data.byteOffset, png.data.byteLength),
       mime,
     }
   }
 
-  const decoded = jpeg.decode(bytes, { useTArray: true })
+  const decoded = jpeg.decode(bytes, {
+    useTArray: true,
+    tolerantDecoding: true,
+    maxResolutionInMP: Math.max(1, Math.ceil(maxPixels / 1_000_000)),
+    maxMemoryUsageInMB: 128,
+  })
+  if (!decoded?.width || !decoded?.height || decoded.width * decoded.height > maxPixels) {
+    throw new Error('Decoded JPEG exceeds safe pixel budget')
+  }
   return {
     width: decoded.width,
     height: decoded.height,
-    data: new Uint8ClampedArray(decoded.data),
+    data: new Uint8ClampedArray(decoded.data.buffer, decoded.data.byteOffset, decoded.data.byteLength),
     mime,
   }
 }
@@ -1502,6 +1535,202 @@ function parseNvidiaResponseText(responseText: string): any {
   return {}
 }
 
+function extractAssistantContentText(envelope: any): string | null {
+  const content = envelope?.choices?.[0]?.message?.content
+  if (typeof content === 'string') return content
+  if (Array.isArray(content)) {
+    const joined = content
+      .map((part: any) => (typeof part === 'string' ? part : typeof part?.text === 'string' ? part.text : ''))
+      .join('\n')
+      .trim()
+    return joined || null
+  }
+  return null
+}
+
+function stripTrailingJsonCommas(text: string): string {
+  return text.replace(/,\s*([}\]])/g, '$1')
+}
+
+function tryParseJsonCandidate(raw: string): unknown | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  try {
+    return JSON.parse(trimmed)
+  } catch {
+    try {
+      return JSON.parse(stripTrailingJsonCommas(trimmed))
+    } catch {
+      return null
+    }
+  }
+}
+
+function extractBalancedJsonSlices(text: string): string[] {
+  const slices: string[] = []
+  let i = 0
+  while (i < text.length) {
+    const ch = text[i]
+    if (ch !== '{' && ch !== '[') {
+      i++
+      continue
+    }
+    const open = ch
+    const close = ch === '{' ? '}' : ']'
+    let depth = 0
+    let inString = false
+    let escaped = false
+    let end = -1
+    for (let j = i; j < text.length; j++) {
+      const c = text[j]
+      if (inString) {
+        if (escaped) {
+          escaped = false
+        } else if (c === '\\') {
+          escaped = true
+        } else if (c === '"') {
+          inString = false
+        }
+        continue
+      }
+      if (c === '"') {
+        inString = true
+      } else if (c === open) {
+        depth++
+      } else if (c === close) {
+        depth--
+        if (depth === 0) {
+          end = j
+          break
+        }
+      }
+    }
+    if (end !== -1) {
+      slices.push(text.slice(i, end + 1))
+      i = end + 1
+    } else {
+      i++
+    }
+  }
+  return slices
+}
+
+function recoverTruncatedItemsArray(text: string): Record<string, unknown>[] | null {
+  const itemsMatch = /"items"\s*:\s*\[/i.exec(text)
+  if (!itemsMatch) return null
+  const startIdx = itemsMatch.index + itemsMatch[0].length
+  const recovered: Record<string, unknown>[] = []
+  let i = startIdx
+  while (i < text.length) {
+    while (i < text.length && /[\s,]/.test(text[i])) i++
+    if (i >= text.length || text[i] === ']') break
+    if (text[i] !== '{') break
+    let depth = 0
+    let inString = false
+    let escaped = false
+    let end = -1
+    for (let j = i; j < text.length; j++) {
+      const c = text[j]
+      if (inString) {
+        if (escaped) {
+          escaped = false
+        } else if (c === '\\') {
+          escaped = true
+        } else if (c === '"') {
+          inString = false
+        }
+        continue
+      }
+      if (c === '"') {
+        inString = true
+      } else if (c === '{') {
+        depth++
+      } else if (c === '}') {
+        depth--
+        if (depth === 0) {
+          end = j
+          break
+        }
+      }
+    }
+    if (end === -1) break
+    const parsed = tryParseJsonCandidate(text.slice(i, end + 1))
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      recovered.push(parsed as Record<string, unknown>)
+    }
+    i = end + 1
+  }
+  return recovered.length > 0 ? recovered : null
+}
+
+function coerceMultiGarmentPayload(
+  parsed: unknown,
+  allowSingleObject = true,
+): Record<string, unknown> | null {
+  if (Array.isArray(parsed)) {
+    if (parsed.every((entry) => entry && typeof entry === 'object' && !Array.isArray(entry))) {
+      return { items: parsed }
+    }
+    return null
+  }
+  if (!parsed || typeof parsed !== 'object') return null
+  const obj = parsed as Record<string, unknown>
+  if (Array.isArray(obj.items)) {
+    return obj
+  }
+  if (
+    allowSingleObject &&
+    obj.items === undefined &&
+    typeof obj.category === 'string' &&
+    obj.category.trim().length > 0 &&
+    (Array.isArray(obj.bbox) || Array.isArray(obj.bbox_xyxy) || Array.isArray(obj.box_2d))
+  ) {
+    return { items: [obj] }
+  }
+  return null
+}
+
+function parseMultiGarmentContent(content: string): Record<string, unknown> | null {
+  let cleaned = content.replace(/<think>[\s\S]*?<\/think>/gi, '').trim()
+  if (!cleaned) return null
+  if (/<think>/i.test(cleaned)) {
+    const withoutOpenThink = cleaned.replace(/^[\s\S]*?<think>/i, '')
+    const firstJsonIdx = withoutOpenThink.search(/[\[{]/)
+    if (firstJsonIdx >= 0) {
+      cleaned = withoutOpenThink.slice(firstJsonIdx).trim()
+    }
+  }
+
+  const fenceRegex = /```(?:json)?\s*([\s\S]*?)```/gi
+  let fenceMatch: RegExpExecArray | null
+  while ((fenceMatch = fenceRegex.exec(cleaned)) !== null) {
+    const parsedFence = tryParseJsonCandidate(fenceMatch[1])
+    const coerced = coerceMultiGarmentPayload(parsedFence, true)
+    if (coerced) return coerced
+  }
+
+  const direct = coerceMultiGarmentPayload(tryParseJsonCandidate(cleaned), true)
+  if (direct) return direct
+
+  const slices = extractBalancedJsonSlices(cleaned)
+  for (const slice of slices) {
+    const coerced = coerceMultiGarmentPayload(tryParseJsonCandidate(slice), false)
+    if (coerced) return coerced
+  }
+
+  const recovered = recoverTruncatedItemsArray(cleaned)
+  if (recovered) {
+    return { items: recovered }
+  }
+
+  for (const slice of slices) {
+    const coerced = coerceMultiGarmentPayload(tryParseJsonCandidate(slice), true)
+    if (coerced) return coerced
+  }
+
+  return null
+}
+
 function parseClassificationContent(content: string): any {
   try {
     const cleaned = content.replace(/<think>[\s\S]*?<\/think>/gi, '')
@@ -1722,12 +1951,14 @@ function normalizeBBoxFromItem(item: Record<string, unknown>): MultiGarmentBBox 
     } else if (maxV > 1005) {
       return null
     }
-    x1 = clamp(x1, 0, 1); y1 = clamp(y1, 0, 1)
-    x2 = clamp(x2, 0, 1); y2 = clamp(y2, 0, 1)
-    const w = Math.max(0, x2 - x1)
-    const h = Math.max(0, y2 - y1)
+    const minX = clamp(Math.min(x1, x2), 0, 1)
+    const minY = clamp(Math.min(y1, y2), 0, 1)
+    const maxX = clamp(Math.max(x1, x2), 0, 1)
+    const maxY = clamp(Math.max(y1, y2), 0, 1)
+    const w = Math.max(0, maxX - minX)
+    const h = Math.max(0, maxY - minY)
     if (w <= 0 || h <= 0) return null
-    return [round4(x1), round4(y1), round4(w), round4(h)]
+    return [round4(minX), round4(minY), round4(w), round4(h)]
   }
 
   const raw = item.bbox
@@ -1776,10 +2007,15 @@ function normalizeMultiGarmentItem(raw: unknown): DetectedMultiGarmentItem | nul
   const material = normalizeMaterial(item.material)
 
   const description = rawDescription || `${color} ${specificType}`
-  const confidence =
-    typeof item.confidence === 'number' && Number.isFinite(item.confidence)
-      ? clamp(item.confidence, 0, 1)
-      : 0
+  const parsedConfidence =
+    typeof item.confidence === 'number'
+      ? item.confidence
+      : typeof item.confidence === 'string' && item.confidence.trim()
+        ? Number(item.confidence)
+        : NaN
+  const confidence = Number.isFinite(parsedConfidence)
+    ? clamp(parsedConfidence, 0, 1)
+    : 0
 
   return {
     category,
@@ -1800,43 +2036,679 @@ class ClassificationUnavailableError extends Error {
   constructor() { super('ai_classification_unavailable'); this.name = 'ClassificationUnavailableError' }
 }
 
-async function callNvidiaVisionJson(
-  nvidiaToken: string,
+interface VisionFallbackKeys {
+  primaryProvider: 'nvidia' | 'cloudflare' | 'openrouter' | 'gemini' | 'openai'
+  cloudflareAccountId: string | null
+  cloudflareApiToken: string | null
+  cloudflareVisionModel: string | null
+  cloudflareProxyUrl: string | null
+  cloudflareProxySecret: string | null
+  openrouterKey: string | null
+  openrouterModel: string | null
+  geminiKey: string | null
+  openaiKey: string | null
+}
+
+function isUsableApiKey(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length >= 20
+}
+
+function isUsableCloudflareAccountId(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-f0-9]{32}$/i.test(value.trim())
+}
+
+function isUsableHttpsUrl(value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  const trimmed = value.trim()
+  return /^https:\/\/[^\s/$.?#].[^\s]*$/i.test(trimmed)
+}
+
+function normalizePrimaryVisionProvider(value: unknown): VisionFallbackKeys['primaryProvider'] {
+  const raw = typeof value === 'string' ? value.trim().toLowerCase() : ''
+  if (raw === 'cloudflare' || raw === 'openrouter' || raw === 'gemini' || raw === 'openai') {
+    return raw
+  }
+  return 'nvidia'
+}
+
+function hasCloudflareDirectConfig(keys: VisionFallbackKeys): boolean {
+  return Boolean(keys.cloudflareAccountId && keys.cloudflareApiToken)
+}
+
+function hasCloudflareProxyConfig(keys: VisionFallbackKeys): boolean {
+  return Boolean(keys.cloudflareProxyUrl && keys.cloudflareProxySecret)
+}
+
+function hasAnyVisionFallbackKey(keys: VisionFallbackKeys): boolean {
+  return Boolean(
+    hasCloudflareProxyConfig(keys) ||
+      hasCloudflareDirectConfig(keys) ||
+      keys.openrouterKey ||
+      keys.geminiKey ||
+      keys.openaiKey,
+  )
+}
+
+function convertMessagesToGeminiContents(messages: Array<{ role: string; content: unknown }>) {
+  return messages.map((msg) => {
+    const role = msg.role === 'assistant' ? 'model' : 'user'
+    if (typeof msg.content === 'string') {
+      return { role, parts: [{ text: msg.content }] }
+    }
+    if (Array.isArray(msg.content)) {
+      const parts: Array<Record<string, unknown>> = []
+      for (const part of msg.content) {
+        if (!part || typeof part !== 'object') continue
+        const p = part as Record<string, any>
+        if (p.type === 'text' && typeof p.text === 'string') {
+          parts.push({ text: p.text })
+        } else if (p.type === 'image_url' && typeof p.image_url?.url === 'string') {
+          const match = p.image_url.url.match(/^data:([^;,]+);base64,([\s\S]+)$/)
+          if (match) {
+            parts.push({
+              inlineData: {
+                mimeType: match[1].trim().toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].trim().toLowerCase(),
+                data: match[2].replace(/\s+/g, ''),
+              },
+            })
+          }
+        }
+      }
+      return { role, parts }
+    }
+    return { role, parts: [] }
+  })
+}
+
+async function resolveVisionFallbackKeys(supabaseAdmin: any): Promise<VisionFallbackKeys> {
+  const envPrimary = (Deno.env.get('VISION_PRIMARY_PROVIDER') || '').trim()
+  const envCfAccount = (Deno.env.get('CLOUDFLARE_ACCOUNT_ID') || '').trim()
+  const envCfToken = (Deno.env.get('CLOUDFLARE_API_TOKEN') || '').trim()
+  const envCfModel = (Deno.env.get('CLOUDFLARE_VISION_MODEL') || '').trim()
+  const envCfProxyUrl = (Deno.env.get('CLOUDFLARE_AI_PROXY_URL') || '').trim()
+  const envCfProxySecret = (Deno.env.get('CLOUDFLARE_AI_PROXY_SECRET') || '').trim()
+  const envOpenRouter = (Deno.env.get('OPENROUTER_API_KEY') || '').trim()
+  const envOpenRouterModel = (Deno.env.get('OPENROUTER_VISION_MODEL') || '').trim()
+  const envGemini = (Deno.env.get('GEMINI_API_KEY') || '').trim()
+  const envOpenAi = (Deno.env.get('OPENAI_API_KEY') || '').trim()
+
+  let primaryProvider = normalizePrimaryVisionProvider(envPrimary)
+  let cloudflareAccountId = isUsableCloudflareAccountId(envCfAccount) ? envCfAccount : null
+  let cloudflareApiToken = isUsableApiKey(envCfToken) ? envCfToken : null
+  let cloudflareVisionModel = envCfModel.startsWith('@cf/') ? envCfModel : null
+  let cloudflareProxyUrl = isUsableHttpsUrl(envCfProxyUrl) ? envCfProxyUrl.replace(/\/+$/, '') : null
+  let cloudflareProxySecret = isUsableApiKey(envCfProxySecret) ? envCfProxySecret : null
+  let openrouterKey = isUsableApiKey(envOpenRouter) ? envOpenRouter : null
+  let openrouterModel = envOpenRouterModel.includes('/') ? envOpenRouterModel : null
+  let geminiKey = isUsableApiKey(envGemini) ? envGemini : null
+  let openaiKey = isUsableApiKey(envOpenAi) ? envOpenAi : null
+
+  if (
+    (!cloudflareAccountId ||
+      !cloudflareApiToken ||
+      !cloudflareProxyUrl ||
+      !cloudflareProxySecret ||
+      !openrouterKey ||
+      !geminiKey ||
+      !openaiKey ||
+      !envPrimary) &&
+    supabaseAdmin
+  ) {
+    const queries: Array<Promise<{ key: string; value: string | null }>> = []
+    if (!envPrimary) {
+      queries.push(
+        readAppConfigValue(supabaseAdmin, 'vision_primary_provider').then((r) => ({ key: 'vision_primary_provider', value: r.value })),
+      )
+    }
+    if (!cloudflareAccountId) {
+      queries.push(
+        readAppConfigValue(supabaseAdmin, 'cloudflare_account_id').then((r) => ({ key: 'cloudflare_account_id', value: r.value })),
+      )
+    }
+    if (!cloudflareApiToken) {
+      queries.push(
+        readAppConfigValue(supabaseAdmin, 'cloudflare_api_token').then((r) => ({ key: 'cloudflare_api_token', value: r.value })),
+      )
+    }
+    if (!cloudflareVisionModel) {
+      queries.push(
+        readAppConfigValue(supabaseAdmin, 'cloudflare_vision_model').then((r) => ({ key: 'cloudflare_vision_model', value: r.value })),
+      )
+    }
+    if (!cloudflareProxyUrl) {
+      queries.push(
+        readAppConfigValue(supabaseAdmin, 'cloudflare_ai_proxy_url').then((r) => ({ key: 'cloudflare_ai_proxy_url', value: r.value })),
+      )
+    }
+    if (!cloudflareProxySecret) {
+      queries.push(
+        readAppConfigValue(supabaseAdmin, 'cloudflare_ai_proxy_secret').then((r) => ({ key: 'cloudflare_ai_proxy_secret', value: r.value })),
+      )
+    }
+    if (!openrouterKey) {
+      queries.push(
+        readAppConfigValue(supabaseAdmin, 'openrouter_api_key').then((r) => ({ key: 'openrouter_api_key', value: r.value })),
+      )
+    }
+    if (!openrouterModel) {
+      queries.push(
+        readAppConfigValue(supabaseAdmin, 'openrouter_vision_model').then((r) => ({ key: 'openrouter_vision_model', value: r.value })),
+      )
+    }
+    if (!geminiKey) {
+      queries.push(
+        readAppConfigValue(supabaseAdmin, 'gemini_api_key').then((r) => ({ key: 'gemini_api_key', value: r.value })),
+        readAppConfigValue(supabaseAdmin, 'gemini_token').then((r) => ({ key: 'gemini_token', value: r.value })),
+      )
+    }
+    if (!openaiKey) {
+      queries.push(
+        readAppConfigValue(supabaseAdmin, 'openai_api_key').then((r) => ({ key: 'openai_api_key', value: r.value })),
+      )
+    }
+    const results = await Promise.all(queries)
+    for (const r of results) {
+      if (r.key === 'vision_primary_provider' && !envPrimary && r.value) {
+        primaryProvider = normalizePrimaryVisionProvider(r.value)
+      }
+      if (r.key === 'cloudflare_account_id' && !cloudflareAccountId && isUsableCloudflareAccountId(r.value)) {
+        cloudflareAccountId = r.value.trim()
+      }
+      if (r.key === 'cloudflare_api_token' && !cloudflareApiToken && isUsableApiKey(r.value)) {
+        cloudflareApiToken = r.value.trim()
+      }
+      if (r.key === 'cloudflare_vision_model' && !cloudflareVisionModel && typeof r.value === 'string' && r.value.trim().startsWith('@cf/')) {
+        cloudflareVisionModel = r.value.trim()
+      }
+      if (r.key === 'cloudflare_ai_proxy_url' && !cloudflareProxyUrl && isUsableHttpsUrl(r.value)) {
+        cloudflareProxyUrl = r.value.trim().replace(/\/+$/, '')
+      }
+      if (r.key === 'cloudflare_ai_proxy_secret' && !cloudflareProxySecret && isUsableApiKey(r.value)) {
+        cloudflareProxySecret = r.value.trim()
+      }
+      if (r.key === 'openrouter_api_key' && !openrouterKey && isUsableApiKey(r.value)) {
+        openrouterKey = r.value.trim()
+      }
+      if (r.key === 'openrouter_vision_model' && !openrouterModel && typeof r.value === 'string' && r.value.trim().includes('/')) {
+        openrouterModel = r.value.trim()
+      }
+      if ((r.key === 'gemini_api_key' || r.key === 'gemini_token') && !geminiKey && isUsableApiKey(r.value)) {
+        geminiKey = r.value.trim()
+      }
+      if (r.key === 'openai_api_key' && !openaiKey && isUsableApiKey(r.value)) {
+        openaiKey = r.value.trim()
+      }
+    }
+  }
+  return {
+    primaryProvider,
+    cloudflareAccountId,
+    cloudflareApiToken,
+    cloudflareVisionModel,
+    cloudflareProxyUrl,
+    cloudflareProxySecret,
+    openrouterKey,
+    openrouterModel,
+    geminiKey,
+    openaiKey,
+  }
+}
+
+async function callCloudflareVisionFallback(
+  keys: VisionFallbackKeys,
   messages: Array<{ role: string; content: unknown }>,
   maxTokens: number,
-): Promise<Record<string, unknown>> {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 45000)
-  try {
-    const response = await fetch(NVIDIA_API_URL, {
+  parseContent: (content: string) => any,
+  signal: AbortSignal,
+): Promise<Record<string, unknown> | null> {
+  const models = Array.from(
+    new Set([
+      ...(keys.cloudflareVisionModel ? [keys.cloudflareVisionModel] : []),
+      ...CLOUDFLARE_VISION_MODELS,
+    ]),
+  )
+
+  const tryEndpoint = async (
+    url: string,
+    headers: Record<string, string>,
+    model: string,
+    mode: 'proxy' | 'direct',
+  ): Promise<Record<string, unknown> | null> => {
+    const response = await fetch(url, {
       method: 'POST',
-      signal: controller.signal,
+      signal,
       headers: {
-        Authorization: `Bearer ${nvidiaToken}`,
         'Content-Type': 'application/json',
         Accept: 'application/json',
+        ...headers,
       },
       body: JSON.stringify({
-        // The previous Llama 3.2 endpoint returns provider HTTP 404.
-        model: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
-        chat_template_kwargs: { enable_thinking: false },
+        model,
         messages,
         max_tokens: maxTokens,
         temperature: 0,
       }),
     })
     if (!response.ok) {
-      console.error('NVIDIA classification request failed:', response.status)
-      throw new ClassificationUnavailableError()
+      let errorSnippet = ''
+      if (typeof response.text === 'function') {
+        errorSnippet = (await response.text().catch(() => '')).replace(/\s+/g, ' ').trim().slice(0, 240)
+      } else {
+        await response.body?.cancel?.().catch(() => {})
+      }
+      console.error(`Cloudflare (${mode}) vision (${model}) failed:`, response.status, errorSnippet || undefined)
+      return null
     }
     const envelope = parseNvidiaResponseText(await response.text())
-    const content = envelope?.choices?.[0]?.message?.content
-    if (typeof content !== 'string') throw new ClassificationUnavailableError()
-    const parsed = parseClassificationContent(content)
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw new ClassificationUnavailableError()
+    let content = extractAssistantContentText(envelope)
+    if (typeof content !== 'string' && envelope?.result) {
+      content = extractAssistantContentText(envelope.result)
     }
-    return parsed as Record<string, unknown>
+    if (typeof content !== 'string' && typeof envelope?.result?.response === 'string') {
+      content = envelope.result.response.trim()
+    }
+    if (typeof content !== 'string' && envelope?.result?.response && typeof envelope.result.response === 'object') {
+      content = JSON.stringify(envelope.result.response)
+    }
+    if (typeof content !== 'string' || !content) return null
+    const parsed = parseContent(content)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null
+  }
+
+  for (const model of models) {
+    if (signal.aborted) break
+    if (hasCloudflareProxyConfig(keys)) {
+      const result = await tryEndpoint(
+        `${keys.cloudflareProxyUrl}/`,
+        { 'x-proxy-secret': keys.cloudflareProxySecret! },
+        model,
+        'proxy',
+      ).catch(() => null)
+      if (result) return result
+    }
+    if (signal.aborted) break
+    if (hasCloudflareDirectConfig(keys)) {
+      const result = await tryEndpoint(
+        `https://api.cloudflare.com/client/v4/accounts/${keys.cloudflareAccountId}/ai/v1/chat/completions`,
+        { Authorization: `Bearer ${keys.cloudflareApiToken!}` },
+        model,
+        'direct',
+      ).catch(() => null)
+      if (result) return result
+    }
+  }
+  return null
+}
+
+async function callOpenAiVisionFallback(
+  openaiKey: string,
+  messages: Array<{ role: string; content: unknown }>,
+  maxTokens: number,
+  parseContent: (content: string) => any,
+  signal: AbortSignal,
+): Promise<Record<string, unknown> | null> {
+  const envModel = (Deno.env.get('OPENAI_VISION_MODEL') || '').trim()
+  const targetModel = /^gpt-/i.test(envModel) ? envModel : OPENAI_VISION_MODEL
+  const response = await fetch(OPENAI_API_URL, {
+    method: 'POST',
+    signal,
+    headers: {
+      Authorization: `Bearer ${openaiKey}`,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({
+      model: targetModel,
+      messages,
+      max_tokens: maxTokens,
+      temperature: 0,
+    }),
+  })
+  if (!response.ok) {
+    let errorSnippet = ''
+    if (typeof response.text === 'function') {
+      errorSnippet = (await response.text().catch(() => '')).replace(/\s+/g, ' ').trim().slice(0, 240)
+    } else {
+      await response.body?.cancel?.().catch(() => {})
+    }
+    console.error('OpenAI vision fallback failed:', response.status, errorSnippet || undefined)
+    return null
+  }
+  const envelope = parseNvidiaResponseText(await response.text())
+  const content = extractAssistantContentText(envelope)
+  if (typeof content !== 'string') return null
+  const parsed = parseContent(content)
+  return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+    ? (parsed as Record<string, unknown>)
+    : null
+}
+
+async function callOpenRouterVisionFallback(
+  openrouterKey: string,
+  messages: Array<{ role: string; content: unknown }>,
+  maxTokens: number,
+  parseContent: (content: string) => any,
+  signal: AbortSignal,
+  preferredModel?: string | null,
+): Promise<Record<string, unknown> | null> {
+  const envModel = (Deno.env.get('OPENROUTER_VISION_MODEL') || '').trim()
+  const explicitModel =
+    typeof preferredModel === 'string' && preferredModel.includes('/')
+      ? preferredModel
+      : envModel.includes('/')
+        ? envModel
+        : OPENROUTER_VISION_MODEL
+  const models = Array.from(new Set([explicitModel, ...OPENROUTER_FALLBACK_VISION_MODELS]))
+  for (const targetModel of models) {
+    if (signal.aborted) break
+    const response = await fetch(OPENROUTER_API_URL, {
+      method: 'POST',
+      signal,
+      headers: {
+        Authorization: `Bearer ${openrouterKey}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'HTTP-Referer': 'https://aiwardrobe.app',
+        'X-Title': 'AIWardrobe-ai-process',
+      },
+      body: JSON.stringify({
+        model: targetModel,
+        messages,
+        max_tokens: maxTokens,
+        temperature: 0,
+      }),
+    })
+    if (!response.ok) {
+      let errorSnippet = ''
+      if (typeof response.text === 'function') {
+        errorSnippet = (await response.text().catch(() => '')).replace(/\s+/g, ' ').trim().slice(0, 240)
+      } else {
+        await response.body?.cancel?.().catch(() => {})
+      }
+      console.error(`OpenRouter vision fallback (${targetModel}) failed:`, response.status, errorSnippet || undefined)
+      continue
+    }
+    const envelope = parseNvidiaResponseText(await response.text())
+    const content = extractAssistantContentText(envelope)
+    if (typeof content !== 'string') continue
+    const parsed = parseContent(content)
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>
+    }
+  }
+  return null
+}
+
+async function callGeminiVisionFallback(
+  geminiKey: string,
+  messages: Array<{ role: string; content: unknown }>,
+  maxTokens: number,
+  parseContent: (content: string) => any,
+  signal: AbortSignal,
+): Promise<Record<string, unknown> | null> {
+  const envModel = (Deno.env.get('GEMINI_VISION_MODEL') || '').trim()
+  const targetModel = /^gemini-/i.test(envModel) ? envModel : GEMINI_VISION_MODEL
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent`
+  const response = await fetch(url, {
+    method: 'POST',
+    signal,
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': geminiKey,
+    },
+    body: JSON.stringify({
+      contents: convertMessagesToGeminiContents(messages),
+      generationConfig: {
+        temperature: 0,
+        maxOutputTokens: maxTokens,
+        ...(/^gemini-2\.5-/i.test(targetModel) ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+      },
+    }),
+  })
+  if (!response.ok) {
+    let errorSnippet = ''
+    if (typeof response.text === 'function') {
+      errorSnippet = (await response.text().catch(() => '')).replace(/\s+/g, ' ').trim().slice(0, 240)
+    } else {
+      await response.body?.cancel?.().catch(() => {})
+    }
+    console.error('Gemini vision fallback failed:', response.status, errorSnippet || undefined)
+    return null
+  }
+  const payload = await response.json().catch(() => null)
+  const parts = payload?.candidates?.[0]?.content?.parts
+  const text = Array.isArray(parts)
+    ? parts.map((p: any) => (typeof p?.text === 'string' ? p.text : '')).join('\n').trim()
+    : ''
+  if (!text) return null
+  const parsed = parseContent(text)
+  return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+    ? (parsed as Record<string, unknown>)
+    : null
+}
+
+async function callNvidiaVisionJson(
+  nvidiaToken: string | null,
+  messages: Array<{ role: string; content: unknown }>,
+  maxTokens: number,
+  parseContent: (content: string) => any = parseClassificationContent,
+  getFallbackKeys?: () => Promise<VisionFallbackKeys>,
+  primaryProviderHint?: VisionFallbackKeys['primaryProvider'],
+): Promise<Record<string, unknown>> {
+  const timeoutMs = 45_000
+  const deadlineAt = Date.now() + timeoutMs
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  const callOpenAiCompat = async (url: string, token: string, model: string, extraHeaders: Record<string, string> = {}) => {
+    const body = JSON.stringify({
+      model,
+      chat_template_kwargs: { enable_thinking: false },
+      messages,
+      max_tokens: maxTokens,
+      temperature: 0,
+    })
+    return fetch(url, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        ...extraHeaders,
+      },
+      body,
+    })
+  }
+  try {
+    let sawScreeningOutage = false
+    let canTrySecondaryNvidia = false
+    let cachedFallbackKeys: VisionFallbackKeys | null = null
+    const loadFallbackKeys = async (): Promise<VisionFallbackKeys> => {
+      if (!cachedFallbackKeys) {
+        cachedFallbackKeys = getFallbackKeys
+          ? await getFallbackKeys().catch(() => ({
+              primaryProvider: 'nvidia' as const,
+              cloudflareAccountId: null,
+              cloudflareApiToken: null,
+              cloudflareVisionModel: null,
+              cloudflareProxyUrl: null,
+              cloudflareProxySecret: null,
+              openrouterKey: null,
+              openrouterModel: null,
+              geminiKey: null,
+              openaiKey: null,
+            }))
+          : {
+              primaryProvider: 'nvidia' as const,
+              cloudflareAccountId: null,
+              cloudflareApiToken: null,
+              cloudflareVisionModel: null,
+              cloudflareProxyUrl: null,
+              cloudflareProxySecret: null,
+              openrouterKey: null,
+              openrouterModel: null,
+              geminiKey: null,
+              openaiKey: null,
+            }
+      }
+      return cachedFallbackKeys
+    }
+
+    let attemptedCloudflarePrimary = false
+    const envPrimaryProvider = normalizePrimaryVisionProvider(
+      Deno.env.get('VISION_PRIMARY_PROVIDER') || primaryProviderHint,
+    )
+    if (envPrimaryProvider === 'cloudflare' && getFallbackKeys && !controller.signal.aborted && deadlineAt - Date.now() > 5_000) {
+      const keys = await loadFallbackKeys()
+      if (hasCloudflareProxyConfig(keys) || hasCloudflareDirectConfig(keys)) {
+        attemptedCloudflarePrimary = true
+        const cfPrimaryResult = await callCloudflareVisionFallback(
+          keys,
+          messages,
+          maxTokens,
+          parseContent,
+          controller.signal,
+        ).catch(() => null)
+        if (cfPrimaryResult) return cfPrimaryResult
+      }
+    }
+
+    if (nvidiaToken) {
+      // Primary: NVIDIA Nemotron 3.5 Super VL 120B
+      // (The previous Llama 3.2 endpoint returns provider HTTP 404.)
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const response = await callOpenAiCompat(
+          NVIDIA_API_URL,
+          nvidiaToken,
+          'nvidia/nemotron-3.5-super-vl-120b-a12b',
+        )
+        if (!response.ok) {
+          const isTransientGateway = response.status === 502 || response.status === 503 || response.status === 504
+          if (isTransientGateway || response.status === 404) {
+            canTrySecondaryNvidia = true
+          }
+          let errorSnippet = ''
+          if (typeof response.text === 'function') {
+            errorSnippet = (await response.text().catch(() => '')).replace(/\s+/g, ' ').trim().slice(0, 240)
+          } else {
+            await response.body?.cancel?.().catch(() => {})
+          }
+          if (response.status === 503 && /content safety screening is temporarily unavailable/i.test(errorSnippet)) {
+            sawScreeningOutage = true
+          }
+          console.error(
+            'NVIDIA classification request failed:',
+            response.status,
+            errorSnippet || undefined,
+          )
+          if (
+            attempt === 0 &&
+            isTransientGateway &&
+            !sawScreeningOutage &&
+            !controller.signal.aborted &&
+            deadlineAt - Date.now() > 5_000
+          ) {
+            await sleep(350)
+            if (controller.signal.aborted) break
+            continue
+          }
+          break
+        }
+        const envelope = parseNvidiaResponseText(await response.text())
+        const content = extractAssistantContentText(envelope)
+        if (typeof content !== 'string') {
+          canTrySecondaryNvidia = true
+          break
+        }
+        const parsed = parseContent(content)
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          canTrySecondaryNvidia = true
+          break
+        }
+        return parsed as Record<string, unknown>
+      }
+
+      // Secondary NVIDIA model only when failure is gateway/404/parse error and not the shared screening outage
+      if (canTrySecondaryNvidia && !sawScreeningOutage && !controller.signal.aborted && deadlineAt - Date.now() > 8_000) {
+        for (const fallbackModel of NVIDIA_FALLBACK_VISION_MODELS) {
+          if (controller.signal.aborted) break
+          const response = await callOpenAiCompat(NVIDIA_API_URL, nvidiaToken, fallbackModel)
+          if (!response.ok) {
+            let errorSnippet = ''
+            if (typeof response.text === 'function') {
+              errorSnippet = (await response.text().catch(() => '')).replace(/\s+/g, ' ').trim().slice(0, 240)
+            } else {
+              await response.body?.cancel?.().catch(() => {})
+            }
+            console.error(`NVIDIA fallback (${fallbackModel}) failed:`, response.status, errorSnippet || undefined)
+            continue
+          }
+          const envelope = parseNvidiaResponseText(await response.text())
+          const content = extractAssistantContentText(envelope)
+          if (typeof content === 'string') {
+            const parsed = parseContent(content)
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+              return parsed as Record<string, unknown>
+            }
+          }
+        }
+      }
+    }
+
+    // Cross-provider vision fallback (Cloudflare Workers AI -> OpenRouter -> Google Gemini -> OpenAI)
+    if (getFallbackKeys && !controller.signal.aborted && deadlineAt - Date.now() > 5_000) {
+      const keys = await loadFallbackKeys()
+      if (
+        !attemptedCloudflarePrimary &&
+        (hasCloudflareProxyConfig(keys) || hasCloudflareDirectConfig(keys)) &&
+        !controller.signal.aborted &&
+        deadlineAt - Date.now() > 3_000
+      ) {
+        const result = await callCloudflareVisionFallback(
+          keys,
+          messages,
+          maxTokens,
+          parseContent,
+          controller.signal,
+        ).catch(() => null)
+        if (result) return result
+      }
+      if (keys.openrouterKey && !controller.signal.aborted && deadlineAt - Date.now() > 3_000) {
+        const result = await callOpenRouterVisionFallback(
+          keys.openrouterKey,
+          messages,
+          maxTokens,
+          parseContent,
+          controller.signal,
+          keys.openrouterModel,
+        ).catch(() => null)
+        if (result) return result
+      }
+      if (keys.geminiKey && !controller.signal.aborted && deadlineAt - Date.now() > 3_000) {
+        const result = await callGeminiVisionFallback(
+          keys.geminiKey,
+          messages,
+          maxTokens,
+          parseContent,
+          controller.signal,
+        ).catch(() => null)
+        if (result) return result
+      }
+      if (keys.openaiKey && !controller.signal.aborted && deadlineAt - Date.now() > 3_000) {
+        const result = await callOpenAiVisionFallback(
+          keys.openaiKey,
+          messages,
+          maxTokens,
+          parseContent,
+          controller.signal,
+        ).catch(() => null)
+        if (result) return result
+      }
+    }
+
+    throw new ClassificationUnavailableError()
   } catch {
     throw new ClassificationUnavailableError()
   } finally {
@@ -1844,7 +2716,12 @@ async function callNvidiaVisionJson(
   }
 }
 
-async function classifyClothingWithNvidia(nvidiaToken: string, imageDataUrl: string): Promise<{
+async function classifyClothingWithNvidia(
+  nvidiaToken: string | null,
+  imageDataUrl: string,
+  getFallbackKeys?: () => Promise<VisionFallbackKeys>,
+  primaryProviderHint?: VisionFallbackKeys['primaryProvider'],
+): Promise<{
   classification: { category: string; section: string; confidence: number; attributes: { style: string; color: string; material: string | null; shoeType?: string } }
   description: string
 }> {
@@ -1862,6 +2739,9 @@ async function classifyClothingWithNvidia(nvidiaToken: string, imageDataUrl: str
       },
     ],
     300,
+    parseClassificationContent,
+    getFallbackKeys,
+    primaryProviderHint,
   )
   const normalized = (value: unknown) => typeof value === 'string' ? value.trim().toLowerCase() : ''
   const category = normalized(parsed.category)
@@ -1896,8 +2776,10 @@ async function classifyClothingWithNvidia(nvidiaToken: string, imageDataUrl: str
 }
 
 async function detectMultipleGarmentsWithNvidia(
-  nvidiaToken: string,
+  nvidiaToken: string | null,
   imageDataUrl: string,
+  getFallbackKeys?: () => Promise<VisionFallbackKeys>,
+  primaryProviderHint?: VisionFallbackKeys['primaryProvider'],
 ): Promise<DetectedMultiGarmentItem[]> {
   const parsed = await callNvidiaVisionJson(
     nvidiaToken,
@@ -1919,6 +2801,9 @@ async function detectMultipleGarmentsWithNvidia(
       },
     ],
     1400,
+    parseMultiGarmentContent,
+    getFallbackKeys,
+    primaryProviderHint,
   )
 
   if (!Array.isArray(parsed.items)) {
@@ -2578,10 +3463,52 @@ function extractRgbaRegion(
   return cropped
 }
 
+function downscaleRgbaBilinear(
+  src: Uint8ClampedArray,
+  srcW: number,
+  srcH: number,
+  dstW: number,
+  dstH: number,
+): Uint8ClampedArray {
+  const dst = new Uint8ClampedArray(dstW * dstH * 4)
+  const scaleX = srcW / dstW
+  const scaleY = srcH / dstH
+  for (let y = 0; y < dstH; y++) {
+    const fy = (y + 0.5) * scaleY - 0.5
+    const y0 = clamp(Math.floor(fy), 0, srcH - 1)
+    const y1 = Math.min(srcH - 1, y0 + 1)
+    const wy = clamp(fy - y0, 0, 1)
+    const row0 = y0 * srcW
+    const row1 = y1 * srcW
+    const dstRow = y * dstW
+    for (let x = 0; x < dstW; x++) {
+      const fx = (x + 0.5) * scaleX - 0.5
+      const x0 = clamp(Math.floor(fx), 0, srcW - 1)
+      const x1 = Math.min(srcW - 1, x0 + 1)
+      const wx = clamp(fx - x0, 0, 1)
+      const i00 = (row0 + x0) * 4
+      const i10 = (row0 + x1) * 4
+      const i01 = (row1 + x0) * 4
+      const i11 = (row1 + x1) * 4
+      const w00 = (1 - wx) * (1 - wy)
+      const w10 = wx * (1 - wy)
+      const w01 = (1 - wx) * wy
+      const w11 = wx * wy
+      const outIdx = (dstRow + x) * 4
+      dst[outIdx] = Math.round(src[i00] * w00 + src[i10] * w10 + src[i01] * w01 + src[i11] * w11)
+      dst[outIdx + 1] = Math.round(src[i00 + 1] * w00 + src[i10 + 1] * w10 + src[i01 + 1] * w01 + src[i11 + 1] * w11)
+      dst[outIdx + 2] = Math.round(src[i00 + 2] * w00 + src[i10 + 2] * w10 + src[i01 + 2] * w01 + src[i11 + 2] * w11)
+      dst[outIdx + 3] = 255
+    }
+  }
+  return dst
+}
+
 function cropDecodedImageToJpegDataUrl(
   decoded: DecodedImage,
   bbox: MultiGarmentBBox,
-  quality = 88,
+  quality = 80,
+  maxEdge = MAX_MULTI_GARMENT_CROP_EDGE,
 ): string {
   const [nx, ny, nw, nh] = bbox
   const rawX = nx * decoded.width
@@ -2609,9 +3536,9 @@ function cropDecodedImageToJpegDataUrl(
     y2 = y1 + minH
   }
 
-  const cropWidth = x2 - x1
-  const cropHeight = y2 - y1
-  const cropped = extractRgbaRegion(decoded, x1, y1, cropWidth, cropHeight)
+  let cropWidth = x2 - x1
+  let cropHeight = y2 - y1
+  let cropped = extractRgbaRegion(decoded, x1, y1, cropWidth, cropHeight)
   if (decoded.mime === 'image/png') {
     for (let i = 0; i < cropped.length; i += 4) {
       const alpha = cropped[i + 3]
@@ -2623,6 +3550,15 @@ function cropDecodedImageToJpegDataUrl(
         cropped[i + 3] = 255
       }
     }
+  }
+  const longestEdge = Math.max(cropWidth, cropHeight)
+  if (maxEdge > 0 && longestEdge > maxEdge) {
+    const scale = maxEdge / longestEdge
+    const targetW = Math.max(1, Math.round(cropWidth * scale))
+    const targetH = Math.max(1, Math.round(cropHeight * scale))
+    cropped = downscaleRgbaBilinear(cropped, cropWidth, cropHeight, targetW, targetH)
+    cropWidth = targetW
+    cropHeight = targetH
   }
   const encoded = jpeg.encode({ data: cropped, width: cropWidth, height: cropHeight }, quality)
   const jpegBytes = encoded.data instanceof Uint8Array ? encoded.data : new Uint8Array(encoded.data)
@@ -2714,24 +3650,61 @@ async function createLocalStudioCutout(
   }
 }
 
-function isValidBase64Payload(payload: string): boolean {
-  const compact = payload.replace(/[\r\n]/g, '')
-  if (compact.length === 0 || compact.length % 4 === 1) return false
-  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(compact)) return false
-  if (compact.includes('=') && compact.length % 4 !== 0) return false
-  return true
+/**
+ * Validate a single base64 frame (optional `data:image/...;base64,` prefix) and
+ * compute its decoded byte length in a single zero-copy pass to avoid duplicating
+ * multi-megabyte strings under Edge Function / test worker heap limits.
+ */
+function validateAndEstimateFrameBytes(frame: unknown): number | null {
+  if (typeof frame !== 'string' || frame.length === 0 || frame.length > 8_000_000) {
+    return null
+  }
+  let start = 0
+  if (
+    frame.length >= 5 &&
+    (frame.charCodeAt(0) | 32) === 100 &&
+    (frame.charCodeAt(1) | 32) === 97 &&
+    (frame.charCodeAt(2) | 32) === 116 &&
+    (frame.charCodeAt(3) | 32) === 97 &&
+    frame.charCodeAt(4) === 58
+  ) {
+    const commaIdx = frame.indexOf(',')
+    if (commaIdx === -1 || commaIdx > 256) return null
+    const header = frame.slice(0, commaIdx + 1)
+    if (!/^data:image\/[a-z0-9.+-]+(?:;[^;,]+)*;base64,$/i.test(header)) {
+      return null
+    }
+    start = commaIdx + 1
+  }
+  let nonWsLen = 0
+  let padding = 0
+  let seenPadding = false
+  for (let i = start; i < frame.length; i++) {
+    const code = frame.charCodeAt(i)
+    if (code === 10 || code === 13) continue
+    if (code === 61) {
+      seenPadding = true
+      padding++
+      if (padding > 2) return null
+    } else {
+      if (seenPadding) return null
+      const isBase64Char =
+        (code >= 65 && code <= 90) ||
+        (code >= 97 && code <= 122) ||
+        (code >= 48 && code <= 57) ||
+        code === 43 ||
+        code === 47
+      if (!isBase64Char) return null
+    }
+    nonWsLen++
+  }
+  if (nonWsLen === 0 || nonWsLen % 4 === 1) return null
+  if (padding > 0 && nonWsLen % 4 !== 0) return null
+  return Math.floor((nonWsLen * 3) / 4) - padding
 }
 
 function isValidFrameString(frame: unknown): frame is string {
-  if (typeof frame !== 'string' || frame.length === 0 || frame.length > 8_000_000) {
-    return false
-  }
-  if (frame.toLowerCase().startsWith('data:')) {
-    const match = frame.match(/^data:image\/[a-z0-9.+-]+(?:;[^;,]+)*;base64,([\s\S]+)$/i)
-    if (!match) return false
-    return isValidBase64Payload(match[1])
-  }
-  return isValidBase64Payload(frame)
+  return validateAndEstimateFrameBytes(frame) !== null
 }
 
 async function mapWithConcurrency<T, R>(
@@ -2793,18 +3766,33 @@ serve(async (req) => {
 
     if (isMultiGarmentBatch) {
       const timestampsMs = body?.timestampsMs
-      const hasValidFrames =
+      let hasValidFrames =
         Array.isArray(frames) &&
         frames.length >= 1 &&
-        frames.length <= 8 &&
-        frames.every((frame: unknown) => isValidFrameString(frame))
+        frames.length <= 8
+      let totalBatchBytes = 0
+      if (hasValidFrames) {
+        for (const frame of frames as unknown[]) {
+          const frameBytes = validateAndEstimateFrameBytes(frame)
+          if (frameBytes === null) {
+            hasValidFrames = false
+            break
+          }
+          totalBatchBytes += frameBytes
+        }
+      }
       const hasValidTimestamps =
         timestampsMs === undefined ||
         (Array.isArray(timestampsMs) &&
           timestampsMs.length === frames?.length &&
           timestampsMs.every((t: unknown) => typeof t === 'number' && Number.isFinite(t) && t >= 0))
 
-      if (body?.image !== undefined || !hasValidFrames || !hasValidTimestamps) {
+      if (
+        body?.image !== undefined ||
+        !hasValidFrames ||
+        !hasValidTimestamps ||
+        totalBatchBytes > MAX_MULTI_GARMENT_BATCH_BYTES
+      ) {
         return new Response(
           JSON.stringify({ error: 'Invalid wardrobe digitization frame batch' }),
           { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
@@ -2880,33 +3868,45 @@ serve(async (req) => {
 
     // Only fetch replicate_token for legacy operations that actually use Replicate.
     const needsReplicateToken = operation === 'all' || operation === 'remove_bg'
-    const [nvidiaConfigRes, replicateConfigRes] = needsReplicateToken
-      ? await Promise.all([
-          supabaseAdmin.from('app_config').select('value').eq('key', 'nvidia_token').single(),
-          supabaseAdmin.from('app_config').select('value').eq('key', 'replicate_token').single(),
-        ])
-      : [
-          await supabaseAdmin.from('app_config').select('value').eq('key', 'nvidia_token').single(),
-          null,
-        ]
+    const [nvidiaConfigRes, primaryProviderRes, replicateConfigRes] = await Promise.all([
+      supabaseAdmin.from('app_config').select('value').eq('key', 'nvidia_token').single(),
+      readAppConfigValue(supabaseAdmin, 'vision_primary_provider'),
+      needsReplicateToken
+        ? supabaseAdmin.from('app_config').select('value').eq('key', 'replicate_token').single()
+        : Promise.resolve(null),
+    ])
 
     const nvidiaConfig = nvidiaConfigRes?.data
     const nvidiaError = nvidiaConfigRes?.error
     const replicateConfig = replicateConfigRes?.data
+    const VISION_PRIMARY_PROVIDER = normalizePrimaryVisionProvider(
+      Deno.env.get('VISION_PRIMARY_PROVIDER') || primaryProviderRes?.value,
+    )
 
     console.log('NVIDIA config loaded:', { hasValue: !!nvidiaConfig?.value, hasError: !!nvidiaError })
 
-    const NVIDIA_TOKEN = nvidiaConfig?.value
+    const NVIDIA_TOKEN = nvidiaConfig?.value ?? null
     const REPLICATE_TOKEN = replicateConfig?.value
+
+    let cachedFallbackKeysPromise: Promise<VisionFallbackKeys> | null = null
+    const getVisionFallbackKeys = () => {
+      if (!cachedFallbackKeysPromise) {
+        cachedFallbackKeysPromise = resolveVisionFallbackKeys(supabaseAdmin)
+      }
+      return cachedFallbackKeysPromise
+    }
 
     console.log('Tokens loaded:', { hasNvidia: !!NVIDIA_TOKEN, hasReplicate: !!REPLICATE_TOKEN })
 
     if (!NVIDIA_TOKEN) {
-      console.error('NVIDIA token missing from app_config')
-      return jsonResponse(
-        { error: 'NVIDIA API key not configured. Add to app_config table with key "nvidia_token"' },
-        500,
-      )
+      const fallbackKeys = await getVisionFallbackKeys()
+      if (!hasAnyVisionFallbackKey(fallbackKeys)) {
+        console.error('NVIDIA token missing from app_config and no vision fallback configured')
+        return jsonResponse(
+          { error: 'NVIDIA API key not configured. Add to app_config table with key "nvidia_token"' },
+          500,
+        )
+      }
     }
 
     // One admitted video scan, bounded provider work. Never expose a partial
@@ -2916,7 +3916,12 @@ serve(async (req) => {
       for (let frameIndex = 0; frameIndex < frames.length; frameIndex++) {
         const frame = frames[frameIndex]
         const imageUrl = frame.startsWith('data:') ? frame : `data:image/jpeg;base64,${frame}`
-        const classified = await classifyClothingWithNvidia(NVIDIA_TOKEN, imageUrl)
+        const classified = await classifyClothingWithNvidia(
+          NVIDIA_TOKEN,
+          imageUrl,
+          getVisionFallbackKeys,
+          VISION_PRIMARY_PROVIDER,
+        )
         frameResults.push({ frameIndex, ...classified })
       }
       return new Response(JSON.stringify({ success: true, frames: frameResults }), {
@@ -2926,24 +3931,38 @@ serve(async (req) => {
 
     if (isMultiGarmentBatch) {
       const timestampsMs: number[] | undefined = body?.timestampsMs
+      let totalCropCpuMs = 0
       const frameResults = await mapWithConcurrency(frames as string[], 3, async (frame, frameIndex) => {
-        const imageUrl = frame.startsWith('data:') ? frame : `data:image/jpeg;base64,${frame}`
-        const detectedItems = await detectMultipleGarmentsWithNvidia(NVIDIA_TOKEN, imageUrl)
+        const normalizedFrame = frame.startsWith('data:')
+          ? frame.replace(/^data:image\/jpg;/i, 'data:image/jpeg;')
+          : `data:image/jpeg;base64,${frame}`
+        const detectedItems = await detectMultipleGarmentsWithNvidia(
+          NVIDIA_TOKEN,
+          normalizedFrame,
+          getVisionFallbackKeys,
+          VISION_PRIMARY_PROVIDER,
+        )
         let decoded: DecodedImage | null = null
-        if (detectedItems.length > 0) {
+        if (detectedItems.length > 0 && totalCropCpuMs < MAX_BATCH_CROP_CPU_MS) {
+          const decodeStart = Date.now()
           try {
-            decoded = decodeImageDataUrl(imageUrl)
+            decoded = decodeImageDataUrl(normalizedFrame, { maxPixels: MAX_POSTPROCESS_PIXELS })
           } catch (decodeError) {
             console.warn('Frame image decode failed, falling back to full frame:', decodeError)
+          } finally {
+            totalCropCpuMs += Date.now() - decodeStart
           }
         }
         const items = detectedItems.map((item) => {
-          let cropDataUrl = imageUrl
-          if (decoded && decoded.width > 0 && decoded.height > 0) {
+          let cropDataUrl = normalizedFrame
+          if (decoded && decoded.width > 0 && decoded.height > 0 && totalCropCpuMs < MAX_BATCH_CROP_CPU_MS) {
+            const cropStart = Date.now()
             try {
               cropDataUrl = cropDecodedImageToJpegDataUrl(decoded, item.bbox)
             } catch (cropError) {
               console.warn('Item crop encoding failed, falling back to full frame:', cropError)
+            } finally {
+              totalCropCpuMs += Date.now() - cropStart
             }
           }
           return {
@@ -2951,6 +3970,7 @@ serve(async (req) => {
             cropDataUrl,
           }
         })
+        decoded = null
         return {
           frameIndex,
           ...(timestampsMs !== undefined ? { timestampMs: timestampsMs[frameIndex] } : {}),
@@ -2988,6 +4008,8 @@ serve(async (req) => {
       const classificationResult = await classifyClothingWithNvidia(
         NVIDIA_TOKEN,
         classificationImageDataUrl,
+        getVisionFallbackKeys,
+        VISION_PRIMARY_PROVIDER,
       )
 
       result.classification = classificationResult.classification

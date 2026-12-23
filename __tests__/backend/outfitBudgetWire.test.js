@@ -725,12 +725,22 @@ test('an exchange-rate outage still permits a verified native-currency deck',asy
  for(const outfit of data.outfits){expect(outfit.items.every(item=>item.currency==='USD')).toBe(true);expect(outfit.items.reduce((sum,item)=>sum+item.price,0)).toBeLessThanOrEqual(250);}
 });
 
-test('recently worn clothing cannot return through generation or fallback',async()=>{
+test('recently worn clothing is skipped when unworn alternatives exist, and relaxes only when all items in a slot were worn',async()=>{
+ const altShoes={...owned.find(item=>item.id==='wardrobe-shoes'),id:'wardrobe-shoes-alt',name:'Black leather oxford dress shoes',imageUrl:'https://example.invalid/wardrobe-shoes-alt.jpg'};
+ const {handler:handlerWithAlt}=load(undefined,null,null,null,null,null,[{item_ids:['wardrobe-shoes']}]);
+ const altRes=await handlerWithAlt(request(null,[...owned,altShoes]));
+ expect(altRes.status).toBe(200);
+ const altBody=await altRes.json();
+ expect(altBody.outfits.length).toBeGreaterThan(0);
+ expect(altBody.outfits[0].items.map(item=>item.id)).toContain('wardrobe-shoes-alt');
+ expect(altBody.outfits[0].items.map(item=>item.id)).not.toContain('wardrobe-shoes');
+
  const {handler}=load(undefined,null,null,null,null,null,[{item_ids:['wardrobe-shoes']}]);
  const response=await handler(request(null));
+ expect(response.status).toBe(200);
  const body=await response.json();
- expect(response.status).toBe(422);
- expect(body.outfits).toEqual([]);
+ expect(body.outfits.length).toBeGreaterThan(0);
+ expect(body.outfits[0].items.map(item=>item.id)).toContain('wardrobe-shoes');
 });
 
 test('worn clothing becomes eligible after five other worn outfits',async()=>{
